@@ -18,6 +18,9 @@ inline constexpr size_t kMaxAlignedTensors = 32U;
 /// @brief Fixed byte width of the `GGUF` header prefix (`magic`, `version`, counts).
 inline constexpr size_t kGgufHeaderPrefixBytes = 24U;
 
+/// @brief Maximum accepted `GGUF` metadata key-value entry count inside a header prefix.
+inline constexpr uint64_t kMaxGgufMetadataKvCount = 65536ULL;
+
 /// @brief Little-endian magic tag identifying a `GGUF` model container (`"GGUF"`).
 inline constexpr uint32_t kGgufMagicLe = 0x46554747U;
 
@@ -103,16 +106,20 @@ static_assert(sizeof(GgufHeaderPrefixWire) == 24U, "GgufHeaderPrefixWire must eq
     return true;
 }
 
-/// @brief Validate the `24 B` `GGUF` prefix magic, format version, and bounded tensor count.
+/// @brief Validate the `24 B` `GGUF` prefix magic, format version, tensor count, and metadata count.
 /// @satisfies REQ-ID-006-03
 /// @param wire Fixed `24 B` header prefix bytes.
 /// @param outTensorCount Destination decoded tensor count when valid.
+/// @param outMetadataKvCount Optional destination receiving decoded metadata key-value count.
 /// @return `AlignStatus::Ok`, `InvalidHeader`, or `TooManyTensors`.
 [[nodiscard]] constexpr AlignStatus validateGgufPrefix(
-    const GgufHeaderPrefixWire& wire, uint64_t& outTensorCount) noexcept
+    const GgufHeaderPrefixWire& wire, uint64_t& outTensorCount, uint64_t* outMetadataKvCount = nullptr) noexcept
 {
     outTensorCount = 0ULL;
-    auto readLe32  = [&](size_t off) constexpr noexcept -> uint32_t {
+    if (outMetadataKvCount != nullptr) {
+        *outMetadataKvCount = 0ULL;
+    }
+    auto readLe32 = [&](size_t off) constexpr noexcept -> uint32_t {
         uint32_t value = 0U;
         for (size_t b = 0U; b < 4U; ++b) {
             value = value | (static_cast<uint32_t>(wire.bytes[off + b]) << (b * 8U));
@@ -126,16 +133,21 @@ static_assert(sizeof(GgufHeaderPrefixWire) == 24U, "GgufHeaderPrefixWire must eq
         }
         return value;
     };
-    const uint32_t magic       = readLe32(0U);
-    const uint32_t version     = readLe32(4U);
-    const uint64_t tensorCount = readLe64(8U);
-    if ((magic != kGgufMagicLe) || ((version != 2U) && (version != 3U))) {
+    const uint32_t magic           = readLe32(0U);
+    const uint32_t version         = readLe32(4U);
+    const uint64_t tensorCount     = readLe64(8U);
+    const uint64_t metadataKvCount = readLe64(16U);
+    if ((magic != kGgufMagicLe) || ((version != 2U) && (version != 3U))
+        || (metadataKvCount > kMaxGgufMetadataKvCount)) {
         return AlignStatus::InvalidHeader;
     }
     if (tensorCount > static_cast<uint64_t>(kMaxAlignedTensors)) {
         return AlignStatus::TooManyTensors;
     }
     outTensorCount = tensorCount;
+    if (outMetadataKvCount != nullptr) {
+        *outMetadataKvCount = metadataKvCount;
+    }
     return AlignStatus::Ok;
 }
 
@@ -219,6 +231,7 @@ static_assert(sizeof(GgufHeaderPrefixWire) == 24U, "GgufHeaderPrefixWire must eq
 /// @param alloc Extent allocator providing physical blocks atomically.
 /// @param outPlan Output complete alignment plan populated on success.
 /// @return `AlignStatus::Ok` or fail-closed status leaving `alloc` unmodified.
+// clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr AlignStatus planGgufTensorLayout(uint64_t headerBytes, const TensorSliceSpec* specs,
     size_t specCount, cow::ExtentAllocator& alloc, AlignedExtentPlan& outPlan) noexcept
 {
@@ -244,14 +257,47 @@ static_assert(sizeof(GgufHeaderPrefixWire) == 24U, "GgufHeaderPrefixWire must eq
     outPlan.headerBytes       = headerBytes;
     outPlan.dataSectionOffset = dataStart;
     uint64_t cursor           = dataStart;
+    size_t placedCount        = 0U;
+    AlignStatus failRc        = AlignStatus::Ok;
     for (size_t i = 0U; i < specCount; ++i) {
         const AlignStatus rc = planAlignedTensor(cursor, specs[i], alloc, outPlan.placements[i]);
         if (rc != AlignStatus::Ok) {
-            outPlan = AlignedExtentPlan { };
-            return rc;
+            failRc = rc;
+            break;
         }
+        ++placedCount;
         cursor = outPlan.placements[i].alignedFileOffset
             + (outPlan.placements[i].physicalExtent.blockCount * static_cast<uint64_t>(kTensorAlignBytes));
+    }
+    if (failRc != AlignStatus::Ok) {
+        while (placedCount > 0U) {
+            --placedCount;
+            const cow::ExtentRange ext = outPlan.placements[placedCount].physicalExtent;
+            const bool isTail          = ((ext.startBlock + ext.blockCount) == alloc.nextFreeBlock);
+            for (size_t e = 0U; e < alloc.entryCount; ++e) {
+                if (!alloc.entries[e].active || (alloc.entries[e].range.startBlock != ext.startBlock)
+                    || (alloc.entries[e].range.blockCount != ext.blockCount) || (alloc.entries[e].refCount != 1ULL)) {
+                    continue;
+                }
+                if (isTail) {
+                    alloc.entries[e]    = cow::ExtentRefEntry { };
+                    alloc.nextFreeBlock = ext.startBlock;
+                } else {
+                    alloc.entries[e].active           = false;
+                    alloc.entries[e].quarantined      = false;
+                    alloc.entries[e].refCount         = 0ULL;
+                    alloc.entries[e].retireGeneration = 0ULL;
+                }
+                break;
+            }
+            while ((alloc.entryCount > 0U) && !alloc.entries[alloc.entryCount - 1U].active
+                && !alloc.entries[alloc.entryCount - 1U].quarantined
+                && (alloc.entries[alloc.entryCount - 1U].range.blockCount == 0ULL)) {
+                --alloc.entryCount;
+            }
+        }
+        outPlan = AlignedExtentPlan { };
+        return failRc;
     }
     outPlan.totalFileBytes = cursor;
     outPlan.tensorCount    = specCount;

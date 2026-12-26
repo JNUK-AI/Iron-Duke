@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <vector>
 
 namespace {
 
@@ -454,8 +455,19 @@ TEST(Phase003Fault, TopologyRejectionQuorumCollapseAndWriteHoles)
 
     badLabels[1] = makeSignedLabel(poolA, 1U, 2U, RaidProfile::Raid0, RaidProfile::Raid1, 1ULL, 512ULL);
     EXPECT_EQ(assemblePool(badLabels, 2U, topo), TopologyStatus::PolicyMismatch);
+    // Stale member in RAID-1 keeps quorum and assembles with the coherent higher-generation drive.
     badLabels[1] = makeSignedLabel(poolA, 1U, 2U, RaidProfile::Raid1, RaidProfile::Raid1, 2ULL, 512ULL);
+    ASSERT_EQ(assemblePool(badLabels, 2U, topo), TopologyStatus::Ok);
+    EXPECT_EQ(topo.activeGeneration, 2ULL);
+    EXPECT_EQ(topo.boundMembers, 1U);
+    EXPECT_EQ(topo.staleMembers, 1U);
+    EXPECT_TRUE(topo.slotPresent[1]);
+    EXPECT_FALSE(topo.slotPresent[0]);
+    // Stale member in RAID-0 collapses quorum and rejects assembly.
+    badLabels[0] = makeSignedLabel(poolA, 0U, 2U, RaidProfile::Raid0, RaidProfile::Raid0, 1ULL, 512ULL);
+    badLabels[1] = makeSignedLabel(poolA, 1U, 2U, RaidProfile::Raid0, RaidProfile::Raid0, 2ULL, 512ULL);
     EXPECT_EQ(assemblePool(badLabels, 2U, topo), TopologyStatus::DuplicateOrStaleSlot);
+    badLabels[0] = makeSignedLabel(poolA, 0U, 2U, RaidProfile::Raid1, RaidProfile::Raid1, 1ULL, 512ULL);
     badLabels[1] = makeSignedLabel(poolA, 0U, 2U, RaidProfile::Raid1, RaidProfile::Raid1, 1ULL, 512ULL);
     EXPECT_EQ(assemblePool(badLabels, 2U, topo), TopologyStatus::DuplicateOrStaleSlot);
     badLabels[1]            = makeSignedLabel(poolA, 1U, 2U, RaidProfile::Raid1, RaidProfile::Raid1, 1ULL, 512ULL);
@@ -521,6 +533,8 @@ TEST(Phase003Fault, TopologyRejectionQuorumCollapseAndWriteHoles)
     ResilverCursor cur { };
     EXPECT_EQ(initResilverCursor(rsState, 5U, 1ULL, cur), ResilverStatus::InvalidArguments);
     EXPECT_EQ(initResilverCursor(rsState, 0U, 1ULL, cur), ResilverStatus::QuorumLost);
+    // Failing quorum check must not fault a healthy member.
+    EXPECT_EQ(rsState.members[0], MemberHealth::Online);
     ResilverReport rep { };
     EXPECT_EQ(resilverBatch(rsState, cur, nullptr, 1U, rep), ResilverStatus::InvalidArguments);
     initHealthyPool(rsState, 4U, RaidProfile::RaidZ1, RaidProfile::RaidZ1);
@@ -590,6 +604,127 @@ TEST(Phase003Fault, DegradedRaidZWritesSucceedAndFailuresDoNotClobber)
     z2.memberBuffers[3] = nullptr;
     EXPECT_EQ(writeFullStripe(z2, 2ULL, 2ULL, z2Ptrs, 4U), RaidZStatus::NullShard);
     EXPECT_EQ(memcmp(z2Bufs[0].bytes, savedOnline.bytes, sizeof(BlockBuffer)), 0);
+}
+
+TEST(Phase003Integration, DeviceMirrorRoutingSplitPolicyStaleRaidZ1AndBitmapResilver)
+{
+    struct MockRaidDisk {
+        std::vector<uint8_t> bytes;
+        uint32_t flushes { 0U };
+
+        uint64_t sectorCount() const noexcept
+        {
+            return bytes.size() / 512U;
+        }
+        uint32_t sectorBytes() const noexcept
+        {
+            return 512U;
+        }
+        bool isInitialised() const noexcept
+        {
+            return true;
+        }
+        uint32_t readSectors(uint64_t lba, uint32_t count, uint8_t* dst, size_t len) const noexcept
+        {
+            const size_t n = static_cast<size_t>(count) * 512U;
+            if ((dst == nullptr) || (len < n) || (((lba * 512U) + n) > bytes.size())) {
+                return 0U;
+            }
+            memcpy(dst, bytes.data() + (lba * 512U), n);
+            return count;
+        }
+        uint32_t writeSectors(uint64_t lba, uint32_t count, const uint8_t* src, size_t len) noexcept
+        {
+            const size_t n = static_cast<size_t>(count) * 512U;
+            if ((src == nullptr) || (len < n) || (((lba * 512U) + n) > bytes.size())) {
+                return 0U;
+            }
+            memcpy(bytes.data() + (lba * 512U), src, n);
+            return count;
+        }
+        bool flush() noexcept
+        {
+            ++flushes;
+            return true;
+        }
+    };
+
+    // 4-drive RAID-Z1 assembly succeeds when discovered[0] is stale (gen 3 vs gen 5).
+    const Uuid128 poolUuid = makeUuid(0x77U, 1U);
+    VdevUuidLabel zLabels[4] { };
+    zLabels[0] = makeSignedLabel(poolUuid, 0U, 4U, RaidProfile::Raid1, RaidProfile::RaidZ1, 3ULL, 512ULL);
+    zLabels[1] = makeSignedLabel(poolUuid, 1U, 4U, RaidProfile::Raid1, RaidProfile::RaidZ1, 5ULL, 512ULL);
+    zLabels[2] = makeSignedLabel(poolUuid, 2U, 4U, RaidProfile::Raid1, RaidProfile::RaidZ1, 5ULL, 512ULL);
+    zLabels[3] = makeSignedLabel(poolUuid, 3U, 4U, RaidProfile::Raid1, RaidProfile::RaidZ1, 5ULL, 512ULL);
+    PoolTopology topo { };
+    ASSERT_EQ(assemblePool(zLabels, 4U, topo), TopologyStatus::Ok);
+    EXPECT_EQ(topo.activeGeneration, 5ULL);
+    EXPECT_EQ(topo.boundMembers, 3U);
+    EXPECT_EQ(topo.staleMembers, 1U);
+
+    // Split-policy routing picks metadataProfile (Raid1) vs dataProfile (RaidZ1).
+    ExtentRoute metaRoute { };
+    ASSERT_EQ(ironduke::raid::routePolicyExtent(topo, true, 42ULL, metaRoute), RouteStatus::Ok);
+    EXPECT_EQ(metaRoute.profile, RaidProfile::Raid1);
+    EXPECT_EQ(metaRoute.physicalBlock, 42ULL);
+    ExtentRoute dataRoute { };
+    EXPECT_EQ(ironduke::raid::routePolicyExtent(topo, false, 42ULL, dataRoute), RouteStatus::InvalidProfile);
+
+    // Device-backed mirrored write & heal honours non-zero route.physicalBlock.
+    MockRaidDisk disks[4] {
+        { std::vector<uint8_t>(256U * 4096U, 0U) },
+        { std::vector<uint8_t>(256U * 4096U, 0U) },
+        { std::vector<uint8_t>(256U * 4096U, 0U) },
+        { std::vector<uint8_t>(256U * 4096U, 0U) },
+    };
+    MockRaidDisk* devPtrs[kMaxPoolDevices] { &disks[0], &disks[1], &disks[2], &disks[3] };
+    bool online[kMaxPoolDevices] { true, true, true, true };
+    BlockBuffer payload { };
+    fillPattern(payload, 0x5AU);
+    const BlockIdentity id { 1ULL, 42ULL, 7ULL };
+    const ParentPointer parent { id, computeBlockMerkleDigest(payload, id) };
+    ASSERT_EQ(ironduke::raid::writeMirroredOnDevices(devPtrs, online, metaRoute, payload), RouteStatus::Ok);
+    // Corrupt replica 0 at block 42 and confirm readWithHealOnDevices heals it on disk.
+    disks[0].bytes[(42U * 4096U) + 19U] ^= 0xFFU;
+    BlockBuffer verified { };
+    ASSERT_EQ(ironduke::raid::readWithHealOnDevices(devPtrs, online, metaRoute, parent, verified), RouteStatus::Healed);
+    EXPECT_EQ(memcmp(verified.bytes, payload.bytes, 4096U), 0);
+    EXPECT_EQ(memcmp(disks[0].bytes.data() + (42U * 4096U), payload.bytes, 4096U), 0);
+
+    // Bitmap-driven resilver ignores caller entry.allocated boolean.
+    PoolHealthState health { };
+    initHealthyPool(health, 4U, RaidProfile::Raid1, RaidProfile::Raid1);
+    const uint64_t bitmap[1] = { 0x2ULL }; // Only stripe 1 allocated; stripe 0 free.
+    ResilverCursor cur { };
+    ASSERT_EQ(initResilverCursor(health, 3U, 2ULL, cur), ResilverStatus::InProgress);
+    cur.allocationBitmap      = bitmap;
+    cur.allocationBitmapWords = 1U;
+    BlockBuffer bufs[4] { };
+    for (uint8_t m = 0U; m < 4U; ++m) {
+        bufs[m] = payload;
+    }
+    MemberFrameView fv { };
+    for (uint8_t m = 0U; m < 4U; ++m) {
+        fv.memberBlocks[m] = &bufs[m];
+        fv.memberOnline[m] = (m != 3U);
+    }
+    ResilverStripeEntry entries[2] { };
+    entries[0].stripeIndex   = 0ULL;
+    entries[0].allocated     = true; // Overridden to FREE by bitmap bit 0 == 0.
+    entries[0].isRaidZ       = false;
+    entries[0].mirrorRoute   = metaRoute;
+    entries[0].mirrorParent  = parent;
+    entries[0].mirrorMembers = &fv;
+    entries[1].stripeIndex   = 1ULL;
+    entries[1].allocated     = false; // Overridden to ALLOCATED by bitmap bit 1 == 1.
+    entries[1].isRaidZ       = false;
+    entries[1].mirrorRoute   = metaRoute;
+    entries[1].mirrorParent  = parent;
+    entries[1].mirrorMembers = &fv;
+    ResilverReport rep { };
+    ASSERT_EQ(resilverBatch(health, cur, entries, 2U, rep), ResilverStatus::Completed);
+    EXPECT_EQ(rep.freeStripesSkipped, 1U);
+    EXPECT_EQ(rep.allocatedStripesRebuilt, 1U);
 }
 
 } // namespace

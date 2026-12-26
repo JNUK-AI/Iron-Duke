@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ironduke/boot/VerifiedBootLoader.hpp"
 #include "ironduke/cow/SubvolumeRootTree.hpp"
 #include "ironduke/security/Blake3Hasher.hpp"
 
@@ -149,6 +150,79 @@ struct BootSelection {
             continue;
         }
         if (!isRoleHealthy(roles[i], trialHealthy, activeHealthy, fallbackHealthy)) {
+            continue;
+        }
+        out.status      = BootSelectStatus::Selected;
+        out.chosenRole  = roles[i];
+        out.subvolumeId = ids[i];
+        out.generation  = rootEntry.generation;
+        out.rootDigest  = rootEntry.rootDigest;
+        return out;
+    }
+    out.status = BootSelectStatus::AllEnvironmentsFailed;
+    return out;
+}
+
+/// @brief Candidate kernel image specification and destination buffer for verified boot selection.
+/// @satisfies REQ-ID-011-03
+struct BootEnvCandidate {
+    /// @brief Expected kernel artefact layout and Merkle digests for this slot.
+    BootArtefactSpec kernelSpec { };
+    /// @brief Destination buffer receiving verified executable bytes.
+    uint8_t* outImage { nullptr };
+    /// @brief Byte capacity of `outImage`.
+    size_t outCapacity { 0U };
+};
+
+/// @brief Select the first slot whose kernel passes real Merkle and digest verification.
+/// @satisfies REQ-ID-011-03
+/// @tparam Reader Const read-only `UEFI` firmware block reader type.
+/// @param reader Const read-only firmware reader instance.
+/// @param media Partition-bounded firmware media descriptor.
+/// @param tree Subvolume root directory locating candidate roots.
+/// @param ioPins Boot Environment pins; disarms `trialArmed` once tried.
+/// @param candidates Per-role (`Trial`, `Active`, `Fallback`) kernel load descriptors.
+/// @return `BootSelection` naming the winning verified slot or `AllEnvironmentsFailed`.
+template <typename Reader>
+// clean-allow: CC-004
+[[nodiscard]] inline BootSelection selectVerifiedBootSubvolume(const Reader& reader,
+    const FirmwareMediaDescriptor& media, const cow::SubvolumeRootTree& tree, BootEnvPins& ioPins,
+    const BootEnvCandidate (&candidates)[kMaxBootAttempts]) noexcept
+{
+    BootSelection out { };
+    if (!isValidBootEnvPins(ioPins)) {
+        out.status = BootSelectStatus::InvalidPins;
+        return out;
+    }
+    const BootSlotRole roles[kMaxBootAttempts] = { BootSlotRole::Trial, BootSlotRole::Active, BootSlotRole::Fallback };
+    const cow::SubvolumeId ids[kMaxBootAttempts]
+        = { ioPins.trialSubvolume, ioPins.activeSubvolume, ioPins.fallbackSubvolume };
+    const bool armed[kMaxBootAttempts] = { ioPins.trialArmed, true, ioPins.fallbackSubvolume.value != 0ULL };
+    for (size_t i = 0U; i < kMaxBootAttempts; ++i) {
+        if (!armed[i]) {
+            continue;
+        }
+        bool duplicate = false;
+        for (size_t prev = 0U; prev < i; ++prev) {
+            if (armed[prev] && (ids[prev].value == ids[i].value)) {
+                duplicate = true;
+            }
+        }
+        if (duplicate) {
+            continue;
+        }
+        if (roles[i] == BootSlotRole::Trial) {
+            ioPins.trialArmed = false;
+            out.trialConsumed = true;
+        }
+        ++out.attemptsTried;
+        cow::SubvolumeRootEntry rootEntry { };
+        if (cow::findRoot(tree, ids[i], rootEntry) != cow::SubvolumeStatus::Ok) {
+            continue;
+        }
+        const LoadedArtefactSummary loaded = loadVerifiedArtefact(
+            reader, media, candidates[i].kernelSpec, candidates[i].outImage, candidates[i].outCapacity);
+        if (!loaded.executableReady) {
             continue;
         }
         out.status      = BootSelectStatus::Selected;

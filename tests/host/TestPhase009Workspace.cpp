@@ -561,4 +561,335 @@ TEST(Phase009Fault, ConflictCommitAndTamperedStreamFailClosed)
     EXPECT_EQ(dstSnaps.snapshotCount, 0U);
 }
 
+TEST(Phase009Unit, StageR2cLineageRollbackMirrorSyncAndRefcountRollback)
+{
+    ExtentAllocator alloc { };
+    ASSERT_EQ(initExtentAllocator(alloc, 256ULL, 0ULL), AllocStatus::Ok);
+    SubvolumeManager mgr { };
+    SnapshotEngine snaps { };
+    ASSERT_EQ(createSubvolume(mgr, SubvolumeId { 1ULL }, 18ULL, 2ULL, makeDigest(0x11U)), SubvolMgrStatus::Ok);
+    ExtentRange ext { };
+    ASSERT_EQ(allocateExtent(alloc, 2ULL, ext), AllocStatus::Ok);
+    ASSERT_EQ(attachSubvolumeExtent(mgr, SubvolumeId { 1ULL }, ext), SubvolMgrStatus::Ok);
+    ASSERT_EQ(takeSnapshot(snaps, mgr, alloc, SubvolumeId { 1ULL }, SubvolumeId { 10ULL }), SnapshotStatus::Ok);
+    ASSERT_EQ(cloneSnapshot(snaps, mgr, alloc, SubvolumeId { 10ULL }, SubvolumeId { 20ULL }), SnapshotStatus::Ok);
+    EXPECT_EQ(snaps.snapshots[0].dependentClones, 1U);
+    // Immediate mirror sync without calling syncSnapshotDependents.
+    ASSERT_EQ(promoteClone(mgr, SubvolumeId { 20ULL }), SubvolMgrStatus::Ok);
+    EXPECT_EQ(snaps.snapshots[0].dependentClones, 0U);
+
+    // Refcount unwind when rootTree is full during takeSnapshot.
+    const uint64_t refBefore = alloc.entries[0].refCount;
+    for (size_t i = 0U; i < ironduke::cow::kMaxSubvolumeRoots; ++i) {
+        if (!mgr.rootTree.entries[i].active) {
+            mgr.rootTree.entries[i].active   = true;
+            mgr.rootTree.entries[i].id.value = 5000ULL + i;
+            ++mgr.rootTree.count;
+        }
+    }
+    EXPECT_EQ(
+        takeSnapshot(snaps, mgr, alloc, SubvolumeId { 1ULL }, SubvolumeId { 11ULL }), SnapshotStatus::InvalidArgs);
+    EXPECT_EQ(alloc.entries[0].refCount, refBefore);
+    EXPECT_EQ(
+        cloneSnapshot(snaps, mgr, alloc, SubvolumeId { 10ULL }, SubvolumeId { 21ULL }), SnapshotStatus::InvalidArgs);
+    EXPECT_EQ(alloc.entries[0].refCount, refBefore);
+    for (size_t i = 0U; i < ironduke::cow::kMaxSubvolumeRoots; ++i) {
+        if (mgr.rootTree.entries[i].id.value >= 5000ULL) {
+            mgr.rootTree.entries[i] = ironduke::cow::SubvolumeRootEntry { };
+            --mgr.rootTree.count;
+        }
+    }
+
+    // Lineage check: take S2 (gen 5), rollback to S1 (gen becomes 6), reject rolling back to discarded S2.
+    size_t slot = 0U;
+    ASSERT_TRUE(findSubvolumeSlot(mgr, SubvolumeId { 1ULL }, slot));
+    mgr.slots[slot].generation = 5ULL;
+    ASSERT_EQ(takeSnapshot(snaps, mgr, alloc, SubvolumeId { 1ULL }, SubvolumeId { 12ULL }), SnapshotStatus::Ok);
+    ASSERT_EQ(
+        rollbackToAncestor(mgr, snaps, alloc, SubvolumeId { 1ULL }, SubvolumeId { 10ULL }).status, RollbackStatus::Ok);
+    EXPECT_EQ(mgr.slots[slot].generation, 6ULL);
+    EXPECT_EQ(rollbackToAncestor(mgr, snaps, alloc, SubvolumeId { 1ULL }, SubvolumeId { 12ULL }).status,
+        RollbackStatus::NotAncestor);
+    EXPECT_EQ(
+        rollbackToAncestor(mgr, snaps, alloc, SubvolumeId { 1ULL }, SubvolumeId { 10ULL }).status, RollbackStatus::Ok);
+}
+
+TEST(Phase009Integration, StageR2cMerkleDiffLargeNodeAndStreamPayloadReplication)
+{
+    ExtentAllocator srcAlloc { };
+    ExtentAllocator dstAlloc { };
+    ASSERT_EQ(initExtentAllocator(srcAlloc, 512ULL, 0ULL), AllocStatus::Ok);
+    ASSERT_EQ(initExtentAllocator(dstAlloc, 512ULL, 0ULL), AllocStatus::Ok);
+    ShadowBlockStore srcStore { };
+    ShadowBlockStore dstStore { };
+    ShadowMutationContext srcCtx { &srcStore, &srcAlloc, 0ULL, 1ULL };
+    ShadowMutationContext dstCtx { &dstStore, &dstAlloc, 0ULL, 1ULL };
+    SubvolumeManager srcMgr { };
+    SubvolumeManager dstMgr { };
+    SnapshotEngine srcSnaps { };
+    SnapshotEngine dstSnaps { };
+    const Digest256 authKey = makeDigest(0xA3U);
+
+    // Build a >64-entry parent tree (70 entries) to verify lifted parent ceiling & multi-child diff stack.
+    ShadowTreeRoot parentRoot { 1ULL, 0ULL, 0ULL, 0U, { } };
+    for (uint64_t i = 0ULL; i < 70ULL; ++i) {
+        ASSERT_EQ(insertShadow(srcCtx, parentRoot,
+                      { BTreeKey { 1ULL, i }, { 20ULL + i, 1ULL, makeDigest(static_cast<uint8_t>(i)) } }, parentRoot),
+            TreeStatus::Ok);
+    }
+    ASSERT_GE(parentRoot.level, 1U);
+    ASSERT_EQ(createSubvolume(
+                  srcMgr, SubvolumeId { 1ULL }, parentRoot.blockIdx, parentRoot.generation, parentRoot.rootDigest),
+        SubvolMgrStatus::Ok);
+    srcMgr.slots[0].rootLevel = parentRoot.level;
+    ASSERT_EQ(
+        takeSnapshot(srcSnaps, srcMgr, srcAlloc, SubvolumeId { 1ULL }, SubvolumeId { 10ULL }), SnapshotStatus::Ok);
+
+    // Allocate and store real 4096 B payload block in srcStore.
+    ExtentRange payloadExt { };
+    ASSERT_EQ(allocateExtent(srcAlloc, 1ULL, payloadExt), AllocStatus::Ok);
+    ironduke::disk::BlockBuffer payloadBlk { };
+    for (size_t i = 0U; i < ironduke::disk::kBlockBytes; ++i) {
+        payloadBlk.bytes[i] = static_cast<uint8_t>((i * 13U + 7U) & 0xFFU);
+    }
+    size_t srcSlotIdx = ironduke::cow::kMaxShadowStoreBlocks;
+    for (size_t s = 0U; s < ironduke::cow::kMaxShadowStoreBlocks; ++s) {
+        if (!srcStore.occupied[s]) {
+            srcStore.occupied[s]     = true;
+            srcStore.blockIndices[s] = payloadExt.startBlock;
+            srcStore.blocks[s]       = payloadBlk;
+            ++srcStore.count;
+            srcSlotIdx = s;
+            break;
+        }
+    }
+    ASSERT_LT(srcSlotIdx, ironduke::cow::kMaxShadowStoreBlocks);
+    const Digest256 dataDig = ironduke::security::hashBytes(payloadBlk.bytes, ironduke::disk::kBlockBytes);
+
+    srcCtx.committedGeneration = 1ULL;
+    srcCtx.nextGeneration      = 2ULL;
+    ShadowTreeRoot childRoot { };
+    ASSERT_EQ(insertShadow(srcCtx, parentRoot, { BTreeKey { 1ULL, 999ULL }, { payloadExt.startBlock, 2ULL, dataDig } },
+                  childRoot),
+        TreeStatus::Ok);
+    ASSERT_GE(childRoot.level, 1U);
+    srcMgr.slots[0].rootBlockIdx = childRoot.blockIdx;
+    srcMgr.slots[0].rootLevel    = childRoot.level;
+    srcMgr.slots[0].generation   = childRoot.generation;
+    srcMgr.slots[0].rootDigest   = childRoot.rootDigest;
+    ASSERT_EQ(
+        takeSnapshot(srcSnaps, srcMgr, srcAlloc, SubvolumeId { 1ULL }, SubvolumeId { 11ULL }), SnapshotStatus::Ok);
+
+    // Diff across trees with differing heights skips unchanged subtrees cleanly.
+    ShadowTreeRoot smallBase { 1ULL, 0ULL, 0ULL, 0U, { } };
+    TreeDiffResult hDiff { };
+    ASSERT_EQ(diffSubvolumeTrees(srcStore, parentRoot, childRoot, hDiff), DiffStatus::Ok);
+    EXPECT_GE(hDiff.skippedSubtrees, 1U);
+    ASSERT_EQ(hDiff.deltaCount, 1U);
+    EXPECT_EQ(hDiff.deltas[0].kind, DeltaKind::Added);
+    EXPECT_EQ(diffSubvolumeTrees(srcStore, smallBase, childRoot, hDiff), DiffStatus::DeltaOverflow);
+
+    // Emit and receive incremental stream carrying the real 4096 B payload.
+    ironduke::disk::BlockBuffer emitBuf[2] { };
+    SnapshotStreamPacket incPkt { };
+    incPkt.payloads        = emitBuf;
+    incPkt.payloadCapacity = 2U;
+    ASSERT_EQ(
+        emitSnapshotStream(srcStore, srcSnaps, authKey,
+            { kStreamModeIncremental, SubvolumeId { 10ULL }, SubvolumeId { 11ULL }, parentRoot.level, childRoot.level },
+            incPkt),
+        StreamStatus::Ok);
+    EXPECT_EQ(incPkt.payloadCount, 1U);
+    EXPECT_EQ(incPkt.deltas[0].bytes[1], 1U);
+
+    // Tampered payload byte must fail stream authentication.
+    SnapshotStreamPacket badPkt = incPkt;
+    ironduke::disk::BlockBuffer badBuf[2] { emitBuf[0], emitBuf[1] };
+    badBuf[0].bytes[100] ^= 0xAAU;
+    badPkt.payloads    = badBuf;
+    size_t dummyDeltas = 0U;
+    EXPECT_EQ(validateStreamPacket(authKey, badPkt, dummyDeltas), StreamStatus::AuthFailed);
+
+    // Replicate simple payload snapshot to clean dstStore and verify distinct block allocation & payload bytes.
+    ExtentAllocator rSrcAlloc { };
+    ASSERT_EQ(initExtentAllocator(rSrcAlloc, 256ULL, 0ULL), AllocStatus::Ok);
+    ShadowBlockStore rSrcStore { };
+    ShadowMutationContext rSrcCtx { &rSrcStore, &rSrcAlloc, 0ULL, 1ULL };
+    ExtentRange srcDataExt { };
+    ASSERT_EQ(allocateExtent(rSrcAlloc, 1ULL, srcDataExt), AllocStatus::Ok);
+    rSrcStore.occupied[0]     = true;
+    rSrcStore.blockIndices[0] = srcDataExt.startBlock;
+    rSrcStore.blocks[0]       = payloadBlk;
+    rSrcStore.count           = 1U;
+    ShadowTreeRoot sRoot { 1ULL, 0ULL, 0ULL, 0U, { } };
+    ASSERT_EQ(
+        insertShadow(rSrcCtx, sRoot, { BTreeKey { 2ULL, 7ULL }, { srcDataExt.startBlock, 1ULL, dataDig } }, sRoot),
+        TreeStatus::Ok);
+    SubvolumeManager rSrcMgr { };
+    SnapshotEngine rSrcSnaps { };
+    ASSERT_EQ(createSubvolume(rSrcMgr, SubvolumeId { 1ULL }, sRoot.blockIdx, sRoot.generation, sRoot.rootDigest),
+        SubvolMgrStatus::Ok);
+    ASSERT_EQ(
+        takeSnapshot(rSrcSnaps, rSrcMgr, rSrcAlloc, SubvolumeId { 1ULL }, SubvolumeId { 50ULL }), SnapshotStatus::Ok);
+    ironduke::disk::BlockBuffer fullBuf[2] { };
+    SnapshotStreamPacket fullPkt { };
+    fullPkt.payloads        = fullBuf;
+    fullPkt.payloadCapacity = 2U;
+    ASSERT_EQ(emitSnapshotStream(rSrcStore, rSrcSnaps, authKey,
+                  { kStreamModeFull, SubvolumeId { 0ULL }, SubvolumeId { 50ULL }, 0U, sRoot.level }, fullPkt),
+        StreamStatus::Ok);
+    ASSERT_EQ(receiveSnapshotStream(dstSnaps, dstMgr, dstCtx, { authKey, SubvolumeId { 950ULL }, 0U }, fullPkt),
+        StreamStatus::Ok);
+    size_t dstSnapSlot = 0U;
+    ASSERT_TRUE(findSubvolumeSlot(dstMgr, SubvolumeId { 50ULL }, dstSnapSlot));
+    ShadowTreeRoot dstRoot { 50ULL, dstMgr.slots[dstSnapSlot].rootBlockIdx, dstMgr.slots[dstSnapSlot].generation,
+        dstMgr.slots[dstSnapSlot].rootLevel, dstMgr.slots[dstSnapSlot].rootDigest };
+    BTreeChildPtr dstPtr { };
+    ASSERT_EQ(lookup(dstStore, dstRoot, BTreeKey { 2ULL, 7ULL }, dstPtr), TreeStatus::Ok);
+    bool foundPayload = false;
+    for (size_t s = 0U; s < ironduke::cow::kMaxShadowStoreBlocks; ++s) {
+        if (dstStore.occupied[s] && (dstStore.blockIndices[s] == dstPtr.blockIdx)) {
+            EXPECT_EQ(dstStore.blocks[s].bytes[100], payloadBlk.bytes[100]);
+            foundPayload = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(foundPayload);
+
+    // Reject corrupt payload flags before MAC check.
+    SnapshotStreamPacket badFlag = fullPkt;
+    badFlag.deltas[0].bytes[1]   = 2U;
+    EXPECT_EQ(validateStreamPacket(authKey, badFlag, dummyDeltas), StreamStatus::CorruptStream);
+    badFlag.deltas[0].bytes[0] = 2U;
+    badFlag.deltas[0].bytes[1] = 1U;
+    EXPECT_EQ(validateStreamPacket(authKey, badFlag, dummyDeltas), StreamStatus::CorruptStream);
+    badFlag.deltas[0].bytes[0] = 0U;
+    badFlag.payloads           = nullptr;
+    EXPECT_EQ(validateStreamPacket(authKey, badFlag, dummyDeltas), StreamStatus::CorruptStream);
+
+    // Incremental receive on a >64-entry parent folds all parent leaves in order and catches mismatch.
+    ExtentAllocator bigDstAlloc { };
+    ASSERT_EQ(initExtentAllocator(bigDstAlloc, 512ULL, 0ULL), AllocStatus::Ok);
+    ShadowBlockStore bigDstStore { };
+    ShadowMutationContext bigDstCtx { &bigDstStore, &bigDstAlloc, 0ULL, 1ULL };
+    SubvolumeManager bigDstMgr { };
+    SnapshotEngine bigDstSnaps { };
+    ShadowTreeRoot dstParentRoot { 10ULL, 0ULL, 0ULL, 0U, { } };
+    for (uint64_t i = 0ULL; i < 70ULL; ++i) {
+        ASSERT_EQ(
+            insertShadow(bigDstCtx, dstParentRoot,
+                { BTreeKey { 1ULL, i }, { 20ULL + i, 1ULL, makeDigest(static_cast<uint8_t>(i)) } }, dstParentRoot),
+            TreeStatus::Ok);
+    }
+    ASSERT_EQ(createSubvolume(bigDstMgr, SubvolumeId { 10ULL }, dstParentRoot.blockIdx, dstParentRoot.generation,
+                  dstParentRoot.rootDigest),
+        SubvolMgrStatus::Ok);
+    bigDstMgr.slots[0].rootLevel = dstParentRoot.level;
+    ASSERT_EQ(takeSnapshot(bigDstSnaps, bigDstMgr, bigDstAlloc, SubvolumeId { 10ULL }, SubvolumeId { 10ULL + 100ULL }),
+        SnapshotStatus::Ok);
+    // Align snapshot ID to 10 by using a fresh manager with matching parent ID 10.
+    SubvolumeManager bigDstMgr2 { };
+    SnapshotEngine bigDstSnaps2 { };
+    ASSERT_EQ(createSubvolume(bigDstMgr2, SubvolumeId { 1ULL }, dstParentRoot.blockIdx, dstParentRoot.generation,
+                  dstParentRoot.rootDigest),
+        SubvolMgrStatus::Ok);
+    bigDstMgr2.slots[0].rootLevel = dstParentRoot.level;
+    ASSERT_EQ(takeSnapshot(bigDstSnaps2, bigDstMgr2, bigDstAlloc, SubvolumeId { 1ULL }, SubvolumeId { 10ULL }),
+        SnapshotStatus::Ok);
+    bigDstCtx.committedGeneration = 1ULL;
+    bigDstCtx.nextGeneration      = 2ULL;
+    EXPECT_EQ(receiveSnapshotStream(bigDstSnaps2, bigDstMgr2, bigDstCtx,
+                  { authKey, SubvolumeId { 960ULL }, dstParentRoot.level }, incPkt),
+        StreamStatus::Ok);
+
+    // Payload rollback on TreeFailure: force bad committedGeneration so insertShadow fails after payload write.
+    ExtentAllocator rbAlloc { };
+    ASSERT_EQ(initExtentAllocator(rbAlloc, 256ULL, 0ULL), AllocStatus::Ok);
+    ShadowBlockStore rbStore { };
+    ShadowMutationContext rbCtx { &rbStore, &rbAlloc, 10ULL, 2ULL };
+    SubvolumeManager rbMgr { };
+    SnapshotEngine rbSnaps { };
+    const uint64_t rbFreeBefore = ironduke::cow::freeBlockCount(rbAlloc);
+    EXPECT_EQ(receiveSnapshotStream(rbSnaps, rbMgr, rbCtx, { authKey, SubvolumeId { 970ULL }, 0U }, fullPkt),
+        StreamStatus::TreeFailure);
+    EXPECT_EQ(ironduke::cow::freeBlockCount(rbAlloc), rbFreeBefore);
+    EXPECT_EQ(rbStore.count, 0U);
+}
+
+TEST(Phase009Security, StageR2cSandboxReclamationStagingFailClosedCommitAndCleanup)
+{
+    ExtentAllocator alloc { };
+    ASSERT_EQ(initExtentAllocator(alloc, 256ULL, 0ULL), AllocStatus::Ok);
+    ShadowBlockStore store { };
+    ShadowMutationContext ctx { &store, &alloc, 0ULL, 1ULL };
+    const Digest256 baseDig = makeDigest(0x33U);
+    ShadowTreeRoot baseRoot { 1ULL, 0ULL, 0ULL, 0U, { } };
+    ASSERT_EQ(
+        insertShadow(ctx, baseRoot, { BTreeKey { 1ULL, 1ULL }, { 20ULL, 1ULL, baseDig } }, baseRoot), TreeStatus::Ok);
+
+    SubvolumeManager mgr { };
+    SnapshotEngine snaps { };
+    ASSERT_EQ(createSubvolume(mgr, SubvolumeId { 1ULL }, baseRoot.blockIdx, baseRoot.generation, baseRoot.rootDigest),
+        SubvolMgrStatus::Ok);
+    mgr.slots[0].rootLevel = baseRoot.level;
+    ASSERT_EQ(takeSnapshot(snaps, mgr, alloc, SubvolumeId { 1ULL }, SubvolumeId { 10ULL }), SnapshotStatus::Ok);
+
+    AgentWorkspaceSandbox sandbox { };
+    sandbox.shadowCtx   = &ctx;
+    const Digest256 key = makeDigest(0x5CU);
+
+    // Reclaim retired slots across > kMaxAgentBranches sequential spawn/discard cycles.
+    for (uint64_t i = 0ULL; i < kMaxAgentBranches + 4ULL; ++i) {
+        const uint64_t bSub = 100ULL + i;
+        CapabilityBadge badge { };
+        ASSERT_EQ(mintRootBadge(key, bSub, InodeId { 1ULL }, 1ULL, kRightWrite, badge), BadgeStatus::Ok);
+        ASSERT_EQ(spawnAgentBranch(sandbox, snaps, mgr, alloc,
+                      { 200ULL + i, SubvolumeId { 10ULL }, SubvolumeId { bSub }, 1ULL, key, badge }),
+            SandboxStatus::Ok);
+        ASSERT_EQ(discardAgentBranch(sandbox, mgr, alloc, 200ULL + i, 2ULL + i), SandboxStatus::Ok);
+    }
+
+    // Spawn branch, verify expectedBaseDigest rejection & real write into branchSubvolumeId.
+    CapabilityBadge badge { };
+    ASSERT_EQ(mintRootBadge(key, 300ULL, InodeId { 1ULL }, 1ULL, kRightWrite, badge), BadgeStatus::Ok);
+    ASSERT_EQ(spawnAgentBranch(sandbox, snaps, mgr, alloc,
+                  { 500ULL, SubvolumeId { 10ULL }, SubvolumeId { 300ULL }, 1ULL, key, badge }),
+        SandboxStatus::Ok);
+
+    ctx.committedGeneration = 1ULL;
+    ctx.nextGeneration      = 2ULL;
+    const BranchPathEdit badBaseEdit { BTreeKey { 1ULL, 1ULL }, makeDigest(0xFEU), true, false,
+        { 40ULL, 1ULL, makeDigest(0x40U) } };
+    EXPECT_EQ(stageBranchEdit(sandbox, 500ULL, key, badge, badBaseEdit), SandboxStatus::InvalidArgs);
+
+    const BranchPathEdit goodEdit { BTreeKey { 1ULL, 2ULL }, { }, false, false, { 41ULL, 1ULL, makeDigest(0x41U) } };
+    ASSERT_EQ(stageBranchEdit(sandbox, 500ULL, key, badge, goodEdit), SandboxStatus::Ok);
+
+    size_t bSlot = 0U;
+    ASSERT_TRUE(findSubvolumeSlot(mgr, SubvolumeId { 300ULL }, bSlot));
+    ShadowTreeRoot bRoot { 300ULL, mgr.slots[bSlot].rootBlockIdx, mgr.slots[bSlot].generation,
+        mgr.slots[bSlot].rootLevel, mgr.slots[bSlot].rootDigest };
+    BTreeChildPtr stagedPtr { };
+    EXPECT_EQ(lookup(store, bRoot, BTreeKey { 1ULL, 2ULL }, stagedPtr), TreeStatus::Ok);
+
+    // Revoked badge fails closed on commit.
+    sandbox.revokedBeforeEpoch = 2ULL;
+    CommitOutcome outcome { };
+    EXPECT_EQ(commitAgentBranch(sandbox, mgr, ctx, 500ULL, outcome), CommitStatus::BadgeDenied);
+    sandbox.revokedBeforeEpoch = 0ULL;
+
+    // Corrupt target root fails closed with TreeFailure instead of silent no-conflict.
+    const Digest256 savedDig = mgr.slots[0].rootDigest;
+    mgr.slots[0].rootDigest.bytes[0] ^= 0xFFU;
+    EXPECT_EQ(commitAgentBranch(sandbox, mgr, ctx, 500ULL, outcome), CommitStatus::TreeFailure);
+    mgr.slots[0].rootDigest = savedDig;
+
+    // Clean commit deletes branchSubvolumeId so base snapshot unpins and deletes cleanly.
+    ctx.committedGeneration = 1ULL;
+    ctx.nextGeneration      = 3ULL;
+    ASSERT_EQ(commitAgentBranch(sandbox, mgr, ctx, 500ULL, outcome), CommitStatus::Ok);
+    EXPECT_FALSE(findSubvolumeSlot(mgr, SubvolumeId { 300ULL }, bSlot));
+    EXPECT_EQ(deleteSnapshot(snaps, mgr, alloc, SubvolumeId { 10ULL }, 4ULL), SnapshotStatus::Ok);
+}
+
 } // namespace

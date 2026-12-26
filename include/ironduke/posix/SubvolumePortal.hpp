@@ -2,6 +2,7 @@
 
 #include "ironduke/cow/SubvolumeRootTree.hpp"
 #include "ironduke/posix/InodeRecord.hpp"
+#include "ironduke/security/Blake3Hasher.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -61,16 +62,24 @@ struct SubvolumePortalTable {
     size_t count { 0U };
 };
 
-/// @brief Derive a distinct `64`-bit device identifier (`st_dev`) for one subvolume.
+/// @brief Derive a distinct `64`-bit device identifier (`st_dev`) from full `64`-bit IDs.
 /// @satisfies REQ-ID-004-07
 /// @param poolSeed Pool salt distinguishing independent pools.
-/// @param subvolumeId Target non-zero subvolume identifier.
-/// @return Bijective `64`-bit device identifier per subvolume within the pool.
+/// @param subvolumeId Target non-zero `64`-bit subvolume identifier.
+/// @return Prefixed `64`-bit device identifier hashed with `BLAKE3`.
 [[nodiscard]] constexpr uint64_t deviceIdForSubvolume(uint64_t poolSeed, cow::SubvolumeId subvolumeId) noexcept
 {
-    const uint64_t maskedSeed = poolSeed & 0x0000FFFF00000000ULL;
-    const uint64_t lowId      = subvolumeId.value & 0x00000000FFFFFFFFULL;
-    return kDeviceIdPrefix | maskedSeed | lowId;
+    uint8_t input[16] { };
+    for (size_t b = 0U; b < 8U; ++b) {
+        input[b]      = static_cast<uint8_t>((poolSeed >> (b * 8U)) & 0xFFULL);
+        input[8U + b] = static_cast<uint8_t>((subvolumeId.value >> (b * 8U)) & 0xFFULL);
+    }
+    const security::Digest256 dig = security::hashBytes(input, sizeof(input));
+    uint64_t low48                = 0ULL;
+    for (size_t b = 0U; b < 6U; ++b) {
+        low48 = low48 | (static_cast<uint64_t>(dig.bytes[b]) << (b * 8U));
+    }
+    return kDeviceIdPrefix | low48;
 }
 
 /// @brief Register a portal attachment linking a parent directory to a nested subvolume root.

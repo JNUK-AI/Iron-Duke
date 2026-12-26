@@ -1,8 +1,12 @@
 #pragma once
 
 #include "ironduke/boot/UefiBlockAdapter.hpp"
+#include "ironduke/cow/ShadowBTree.hpp"
 #include "ironduke/disk/DiskGeometry.hpp"
 #include "ironduke/disk/SectorTransport.hpp"
+#include "ironduke/disk/SuperblockRing.hpp"
+#include "ironduke/disk/SuperblockWire.hpp"
+#include "ironduke/posix/FileExtentMap.hpp"
 #include "ironduke/security/Blake3Hasher.hpp"
 #include "ironduke/security/MerkleVerifier.hpp"
 #include "ironduke/security/VolatileZeroiser.hpp"
@@ -13,8 +17,8 @@
 /// @brief Read-only GPT discovery, UEFI block translation, boot fallback, verified loading, and handoff.
 namespace ironduke::boot {
 
-/// @brief Maximum `4096 B` blocks loaded for one pre-kernel boot artefact descriptor.
-inline constexpr size_t kMaxBootArtefactBlocks = 32U;
+/// @brief Maximum `4096 B` blocks loaded for one pre-kernel boot artefact descriptor (`1 MB`).
+inline constexpr size_t kMaxBootArtefactBlocks = 256U;
 
 /// @brief Boot artefact classes permitted during pre-kernel verified loading.
 /// @satisfies REQ-ID-011-04
@@ -149,6 +153,126 @@ template <typename Reader>
         }
         disk::BlockBuffer verified { };
         if (!verifyBootBlockMerkle(spec.subvolumeId, spec.blocks[i], raw, verified)) {
+            security::volatileZero(outBuffer, outCapacity);
+            summary.status = BootLoadStatus::MerkleMismatch;
+            return summary;
+        }
+        const size_t rem = totalBytes - written;
+        const size_t chunk
+            = (rem < static_cast<size_t>(disk::kBlockBytes)) ? rem : static_cast<size_t>(disk::kBlockBytes);
+        for (size_t b = 0U; b < chunk; ++b) {
+            outBuffer[written + b] = verified.bytes[b];
+        }
+        written += chunk;
+        ++summary.verifiedBlocks;
+    }
+    const security::Digest256 actual = security::hashBytes(outBuffer, totalBytes);
+    if (!security::constantTimeDigestEqual(actual, spec.expectedImageDigest)) {
+        security::volatileZero(outBuffer, outCapacity);
+        summary.status = BootLoadStatus::ImageDigestMismatch;
+        return summary;
+    }
+    summary.status          = BootLoadStatus::Ok;
+    summary.bytesLoaded     = totalBytes;
+    summary.executableReady = true;
+    return summary;
+}
+
+/// @brief Locate the highest valid superblock in the ring and verify its subvolume `B+tree` root.
+/// @satisfies REQ-ID-011-04
+/// @tparam Reader Const read-only `UEFI` firmware block reader type.
+/// @param reader Const read-only firmware reader instance.
+/// @param media Partition-bounded firmware media descriptor.
+/// @param outHeader Output winning `SuperblockHeader` on success.
+/// @param outTreeRoot Output verified `ShadowTreeRoot` descriptor on success.
+/// @return `BootLoadStatus::Ok`, `ReadFailed`, or `MerkleMismatch`.
+template <typename Reader>
+// clean-allow: CC-004
+[[nodiscard]] inline BootLoadStatus resolveBootSuperblockAndRoot(const Reader& reader,
+    const FirmwareMediaDescriptor& media, disk::SuperblockHeader& outHeader, cow::ShadowTreeRoot& outTreeRoot) noexcept
+{
+    outHeader   = disk::SuperblockHeader { };
+    outTreeRoot = cow::ShadowTreeRoot { };
+    if (validateUefiPartitionMedia(media) != UefiReadStatus::Ok) {
+        return BootLoadStatus::ReadFailed;
+    }
+    const uint64_t lbasPerBlock = (media.mediaBlockBytes == static_cast<uint32_t>(kUefiSector512Bytes)) ? 8ULL : 1ULL;
+    const uint64_t totalBlocks  = ((media.partitionLastLba - media.partitionFirstLba) + 1ULL) / lbasPerBlock;
+    disk::SuperblockRingSlots slots { };
+    if (!disk::computeRingSlots(disk::VolumeGeometry { totalBlocks }, slots)) {
+        return BootLoadStatus::ReadFailed;
+    }
+    bool foundAny = false;
+    disk::SuperblockHeader best { };
+    for (uint32_t s = 0U; s < disk::kRingSlotCount; ++s) {
+        disk::BlockBuffer sbBuf { };
+        if (readPartitionBlock(reader, media, slots.slots[s], sbBuf) != UefiReadStatus::Ok) {
+            continue;
+        }
+        disk::SuperblockHeader cand { };
+        if (disk::decodeSuperblock(sbBuf, cand) && (!foundAny || (cand.generation > best.generation))) {
+            best     = cand;
+            foundAny = true;
+        }
+    }
+    if (!foundAny) {
+        return BootLoadStatus::MerkleMismatch;
+    }
+    if (best.subvolumeTreeRoot != 0ULL) {
+        disk::BlockBuffer rootBuf { };
+        if (readPartitionBlock(reader, media, best.subvolumeTreeRoot, rootBuf) != UefiReadStatus::Ok) {
+            return BootLoadStatus::ReadFailed;
+        }
+        cow::BTreeNode rootNode { };
+        if (!cow::decodeNode(rootBuf, rootNode)) {
+            return BootLoadStatus::MerkleMismatch;
+        }
+        outTreeRoot.subvolumeId = rootNode.header.subvolumeId;
+        outTreeRoot.blockIdx    = best.subvolumeTreeRoot;
+        outTreeRoot.generation  = rootNode.header.generation;
+        outTreeRoot.level       = rootNode.header.level;
+        outTreeRoot.rootDigest  = rootNode.nodeDigest;
+    }
+    outHeader = best;
+    return BootLoadStatus::Ok;
+}
+
+/// @brief Load and verify a boot artefact across a two-member degraded `RAID-1` mirror.
+/// @satisfies REQ-ID-011-04
+/// @tparam Reader Const read-only `UEFI` firmware block reader type.
+/// @param readers Two const firmware reader pointers (`nullptr` denotes offline member).
+/// @param media Shared partition-bounded firmware media descriptor.
+/// @param spec Expected artefact blocks, Merkle digests, and whole-image digest.
+/// @param outBuffer Destination buffer receiving verified executable bytes.
+/// @param outCapacity Byte capacity of `outBuffer`.
+/// @return `LoadedArtefactSummary` marking `executableReady` only on full verification.
+template <typename Reader>
+// clean-allow: CC-001, CC-002, CC-004
+[[nodiscard]] inline LoadedArtefactSummary loadVerifiedArtefactDegradedRaid1(const Reader* const (&readers)[2],
+    const FirmwareMediaDescriptor& media, const BootArtefactSpec& spec, uint8_t* outBuffer, size_t outCapacity) noexcept
+{
+    LoadedArtefactSummary summary { };
+    if (!isValidBootArtefactSpec(spec) || (outBuffer == nullptr)) {
+        return summary;
+    }
+    if (static_cast<uint64_t>(outCapacity) < spec.byteLength) {
+        summary.status = BootLoadStatus::BufferTooSmall;
+        return summary;
+    }
+    const size_t totalBytes = static_cast<size_t>(spec.byteLength);
+    size_t written          = 0U;
+    for (uint32_t i = 0U; i < spec.blockCount; ++i) {
+        bool blockOk = false;
+        disk::BlockBuffer verified { };
+        for (size_t m = 0U; (m < 2U) && !blockOk; ++m) {
+            disk::BlockBuffer raw { };
+            if ((readers[m] != nullptr) && readers[m]->isPresent()
+                && (readPartitionBlock(*readers[m], media, spec.blocks[i].fsBlockIdx, raw) == UefiReadStatus::Ok)
+                && verifyBootBlockMerkle(spec.subvolumeId, spec.blocks[i], raw, verified)) {
+                blockOk = true;
+            }
+        }
+        if (!blockOk) {
             security::volatileZero(outBuffer, outCapacity);
             summary.status = BootLoadStatus::MerkleMismatch;
             return summary;

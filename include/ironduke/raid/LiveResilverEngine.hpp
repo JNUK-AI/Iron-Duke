@@ -41,6 +41,10 @@ struct ResilverCursor {
     uint32_t unrecoverableCount { 0U };
     /// @brief True after clean completion promoted `targetSlot` to `Online`.
     bool completed { false };
+    /// @brief Optional allocator bitmap overriding caller `entry.allocated` flags.
+    const uint64_t* allocationBitmap { nullptr };
+    /// @brief Count of `64`-bit words stored inside `allocationBitmap`.
+    size_t allocationBitmapWords { 0U };
 };
 
 /// @brief Summary counters emitted by one bounded `resilverBatch` call.
@@ -93,9 +97,10 @@ struct ResilverStripeEntry {
     if ((replacementSlot >= poolHealth.memberCount) || (totalStripes == 0ULL)) {
         return ResilverStatus::InvalidArguments;
     }
+    const MemberHealth priorState       = poolHealth.members[replacementSlot];
     poolHealth.members[replacementSlot] = MemberHealth::Resilvering;
     if (!canServeOnlineIo(poolHealth)) {
-        poolHealth.members[replacementSlot] = MemberHealth::Faulted;
+        poolHealth.members[replacementSlot] = priorState;
         return ResilverStatus::QuorumLost;
     }
     outCursor.targetSlot       = replacementSlot;
@@ -182,7 +187,14 @@ inline void processResilverEntry(
     uint8_t targetSlot, const ResilverStripeEntry& entry, ResilverCursor& ioCursor, ResilverReport& ioReport) noexcept
 {
     ++ioReport.stripesExamined;
-    if (!entry.allocated) {
+    bool isAllocated = entry.allocated;
+    if (ioCursor.allocationBitmap != nullptr) {
+        const size_t wordIdx = static_cast<size_t>(entry.stripeIndex / 64ULL);
+        const size_t bitIdx  = static_cast<size_t>(entry.stripeIndex % 64ULL);
+        isAllocated          = (wordIdx < ioCursor.allocationBitmapWords)
+            && (((ioCursor.allocationBitmap[wordIdx] >> bitIdx) & 1ULL) != 0ULL);
+    }
+    if (!isAllocated) {
         ++ioReport.freeStripesSkipped;
         return;
     }

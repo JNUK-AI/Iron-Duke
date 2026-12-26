@@ -119,13 +119,26 @@ struct TransactionBatch {
         for (size_t j = 0U; j < alloc.entryCount; ++j) {
             const bool match = (alloc.entries[j].range.startBlock == r.startBlock)
                 && (alloc.entries[j].range.blockCount == r.blockCount);
-            if (match && alloc.entries[j].active && (alloc.entries[j].refCount == 1ULL)) {
-                alloc.entries[j].active           = false;
-                alloc.entries[j].quarantined      = false;
-                alloc.entries[j].refCount         = 0ULL;
-                alloc.entries[j].retireGeneration = 0ULL;
-                break;
+            if (!match || !alloc.entries[j].active) {
+                continue;
             }
+            if (alloc.entries[j].refCount > 1ULL) {
+                alloc.entries[j].refCount = alloc.entries[j].refCount - 1ULL;
+            } else {
+                const uint64_t endBlk = alloc.entries[j].range.startBlock + alloc.entries[j].range.blockCount;
+                if (endBlk == alloc.nextFreeBlock) {
+                    alloc.nextFreeBlock = alloc.entries[j].range.startBlock;
+                    --alloc.entryCount;
+                    alloc.entries[j]                = alloc.entries[alloc.entryCount];
+                    alloc.entries[alloc.entryCount] = ExtentRefEntry { };
+                } else {
+                    alloc.entries[j].active           = false;
+                    alloc.entries[j].quarantined      = false;
+                    alloc.entries[j].refCount         = 0ULL;
+                    alloc.entries[j].retireGeneration = 0ULL;
+                }
+            }
+            break;
         }
         batch.stagedAllocs[i].valid = false;
     }
@@ -202,17 +215,43 @@ struct TransactionBatch {
 /// @param alloc Extent allocator quarantining retired extents until checkpoint flush.
 /// @param outCommittedRoot Output block index receiving the new root pointer.
 /// @return `BatchStatus::Ok`, `InvalidState`, or `NotFound`.
+// clean-allow: CC-004
 [[nodiscard]] constexpr BatchStatus commitBatch(
     TransactionBatch& batch, ExtentAllocator& alloc, uint64_t& outCommittedRoot) noexcept
 {
     if (batch.state != BatchState::Active) {
         return BatchStatus::InvalidState;
     }
+    if ((batch.retireCount > 0U) && (batch.targetGeneration <= alloc.committedGeneration)) {
+        return BatchStatus::InvalidArgs;
+    }
     for (size_t i = 0U; i < batch.retireCount; ++i) {
-        const AllocStatus rc = releaseExtent(alloc, batch.stagedRetires[i], batch.targetGeneration);
-        if (rc != AllocStatus::Ok) {
+        const ExtentRange r = batch.stagedRetires[i];
+        size_t foundIdx     = alloc.entryCount;
+        for (size_t j = 0U; j < alloc.entryCount; ++j) {
+            if ((alloc.entries[j].range.startBlock == r.startBlock)
+                && (alloc.entries[j].range.blockCount == r.blockCount) && alloc.entries[j].active
+                && !alloc.entries[j].quarantined) {
+                foundIdx = j;
+                break;
+            }
+        }
+        if (foundIdx == alloc.entryCount) {
             return BatchStatus::NotFound;
         }
+        uint64_t occurrences = 0ULL;
+        for (size_t k = 0U; k < batch.retireCount; ++k) {
+            if ((batch.stagedRetires[k].startBlock == r.startBlock)
+                && (batch.stagedRetires[k].blockCount == r.blockCount)) {
+                ++occurrences;
+            }
+        }
+        if (occurrences > alloc.entries[foundIdx].refCount) {
+            return BatchStatus::NotFound;
+        }
+    }
+    for (size_t i = 0U; i < batch.retireCount; ++i) {
+        static_cast<void>(releaseExtent(alloc, batch.stagedRetires[i], batch.targetGeneration));
     }
     for (size_t i = 0U; i < batch.allocCount; ++i) {
         batch.stagedAllocs[i].valid = false;

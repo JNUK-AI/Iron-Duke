@@ -67,8 +67,12 @@ struct ArcBlockCache {
     CacheEntry entries[Capacity] { };
     /// @brief Ghost ring recording recently evicted recency-tier block indices.
     uint64_t ghostRecent[kArcGhostCapacity] { };
+    /// @brief Validity flags distinguishing live `ghostRecent` slots from empty zero entries.
+    bool ghostRecentValid[kArcGhostCapacity] { };
     /// @brief Ghost ring recording recently evicted frequent-tier block indices.
     uint64_t ghostFrequent[kArcGhostCapacity] { };
+    /// @brief Validity flags distinguishing live `ghostFrequent` slots from empty zero entries.
+    bool ghostFrequentValid[kArcGhostCapacity] { };
     /// @brief Next write index inside `ghostRecent`.
     size_t ghostRecentHead { 0U };
     /// @brief Next write index inside `ghostFrequent`.
@@ -110,39 +114,57 @@ template <size_t Capacity>
     return Capacity;
 }
 
-/// @brief Evict the oldest unpinned clean entry and record it in the `ARC` ghost ring.
+/// @brief Evict an unpinned clean entry using adaptive `ARC` `T1`/`T2` targeting.
 /// @satisfies REQ-ID-003-05
 /// @tparam Capacity Cache slot capacity.
 /// @param cache Block cache updated on eviction.
 /// @param outEvictedSlot Output slot index freed for reuse.
 /// @return True when a clean slot was evicted, or false when all slots are pinned.
 template <size_t Capacity>
+// clean-allow: CC-004
 [[nodiscard]] constexpr bool evictClean(ArcBlockCache<Capacity>& cache, size_t& outEvictedSlot) noexcept
 {
-    size_t victim     = Capacity;
-    uint64_t bestTick = UINT64_MAX;
+    size_t t1Count  = 0U;
+    size_t t1Victim = Capacity;
+    size_t t2Victim = Capacity;
+    uint64_t t1Tick = UINT64_MAX;
+    uint64_t t2Tick = UINT64_MAX;
     for (size_t i = 0U; i < Capacity; ++i) {
         const CacheEntry& e = cache.entries[i];
-        if (e.valid && !e.dirtyPinned && (e.lastUseTick <= bestTick)) {
-            bestTick = e.lastUseTick;
-            victim   = i;
+        if (!e.valid) {
+            continue;
+        }
+        if (!e.frequent) {
+            ++t1Count;
+            if (!e.dirtyPinned && (e.lastUseTick <= t1Tick)) {
+                t1Tick   = e.lastUseTick;
+                t1Victim = i;
+            }
+        } else if (!e.dirtyPinned && (e.lastUseTick <= t2Tick)) {
+            t2Tick   = e.lastUseTick;
+            t2Victim = i;
+        } else {
+            // Skip dirty-pinned entries in T2.
         }
     }
+    const bool pickT1   = (t1Victim != Capacity) && ((t1Count > cache.targetRecent) || (t2Victim == Capacity));
+    const size_t victim = pickT1 ? t1Victim : t2Victim;
     if (victim == Capacity) {
         return false;
     }
-    CacheEntry& chosen = cache.entries[victim];
-    if (chosen.frequent) {
-        cache.ghostFrequent[cache.ghostFrequentHead] = chosen.blockIdx;
-        cache.ghostFrequentHead                      = (cache.ghostFrequentHead + 1U) % kArcGhostCapacity;
+    if (cache.entries[victim].frequent) {
+        cache.ghostFrequent[cache.ghostFrequentHead]      = cache.entries[victim].blockIdx;
+        cache.ghostFrequentValid[cache.ghostFrequentHead] = true;
+        cache.ghostFrequentHead                           = (cache.ghostFrequentHead + 1U) % kArcGhostCapacity;
     } else {
-        cache.ghostRecent[cache.ghostRecentHead] = chosen.blockIdx;
-        cache.ghostRecentHead                    = (cache.ghostRecentHead + 1U) % kArcGhostCapacity;
+        cache.ghostRecent[cache.ghostRecentHead]      = cache.entries[victim].blockIdx;
+        cache.ghostRecentValid[cache.ghostRecentHead] = true;
+        cache.ghostRecentHead                         = (cache.ghostRecentHead + 1U) % kArcGhostCapacity;
     }
-    chosen.valid       = false;
-    chosen.dirtyPinned = false;
-    chosen.frequent    = false;
-    chosen.accessCount = 0U;
+    cache.entries[victim].valid       = false;
+    cache.entries[victim].dirtyPinned = false;
+    cache.entries[victim].frequent    = false;
+    cache.entries[victim].accessCount = 0U;
     --cache.validCount;
     outEvictedSlot = victim;
     return true;
@@ -198,42 +220,39 @@ template <size_t Capacity>
     if ((slot != Capacity) && cache.entries[slot].dirtyPinned) {
         return CacheStatus::InvalidArgs;
     }
+    if ((slot == Capacity) && (cache.validCount >= Capacity) && !evictClean(cache, slot)) {
+        return CacheStatus::AllPinnedFull;
+    }
     if (slot == Capacity) {
-        if (cache.validCount >= Capacity) {
-            if (!evictClean(cache, slot)) {
-                return CacheStatus::AllPinnedFull;
-            }
-        } else {
-            slot = 0U;
-            while (cache.entries[slot].valid) {
-                ++slot;
-            }
+        slot = 0U;
+        while (cache.entries[slot].valid) {
+            ++slot;
         }
     }
+    bool ghostHit = false;
     for (size_t g = 0U; g < kArcGhostCapacity; ++g) {
-        const bool inRecent = cache.ghostRecent[g] == blockIdx;
-        const bool inFreq   = cache.ghostFrequent[g] == blockIdx;
-        if (inRecent && (cache.targetRecent < Capacity)) {
-            ++cache.targetRecent;
-        } else if (inFreq && (cache.targetRecent > 0U)) {
-            --cache.targetRecent;
+        if (cache.ghostRecentValid[g] && (cache.ghostRecent[g] == blockIdx)) {
+            cache.ghostRecentValid[g] = false;
+            ghostHit                  = true;
+            cache.targetRecent += (cache.targetRecent < Capacity) ? 1U : 0U;
+        } else if (cache.ghostFrequentValid[g] && (cache.ghostFrequent[g] == blockIdx)) {
+            cache.ghostFrequentValid[g] = false;
+            ghostHit                    = true;
+            cache.targetRecent -= (cache.targetRecent > 0U) ? 1U : 0U;
         } else {
-            // Keep target unchanged outside ghost rings.
+            // Keep target unchanged outside valid ghost rings.
         }
     }
     ++cache.tick;
-    CacheEntry& e = cache.entries[slot];
-    cache.validCount += e.valid ? 0U : 1U;
-    e.blockIdx    = blockIdx;
-    e.generation  = generation;
-    e.lastUseTick = cache.tick;
-    e.accessCount = 1U;
-    e.valid       = true;
-    e.dirtyPinned = false;
-    e.frequent    = false;
-    for (size_t i = 0U; i < static_cast<size_t>(disk::kBlockBytes); ++i) {
-        e.data.bytes[i] = block.bytes[i];
-    }
+    cache.validCount += cache.entries[slot].valid ? 0U : 1U;
+    cache.entries[slot].blockIdx    = blockIdx;
+    cache.entries[slot].generation  = generation;
+    cache.entries[slot].lastUseTick = cache.tick;
+    cache.entries[slot].accessCount = ghostHit ? 2U : 1U;
+    cache.entries[slot].valid       = true;
+    cache.entries[slot].dirtyPinned = false;
+    cache.entries[slot].frequent    = ghostHit;
+    cache.entries[slot].data        = block;
     return CacheStatus::Ok;
 }
 

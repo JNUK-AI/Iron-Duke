@@ -208,7 +208,8 @@ struct ExtentAllocator {
 [[nodiscard]] constexpr AllocStatus releaseExtent(
     ExtentAllocator& alloc, const ExtentRange& range, uint64_t retireGeneration) noexcept
 {
-    if ((range.startBlock < alloc.allocStart) || (range.blockCount == 0ULL) || (retireGeneration == 0ULL)) {
+    if ((range.startBlock < alloc.allocStart) || (range.blockCount == 0ULL)
+        || (retireGeneration <= alloc.committedGeneration)) {
         return AllocStatus::InvalidArgs;
     }
     for (size_t i = 0U; i < alloc.entryCount; ++i) {
@@ -235,12 +236,13 @@ struct ExtentAllocator {
     return AllocStatus::NotFound;
 }
 
-/// @brief Release quarantined extents whose retirement generation is now committed.
+/// @brief Release quarantined extents, coalesce adjacent free runs, and compact tail slots.
 /// @satisfies REQ-ID-003-03
 /// @param alloc Allocator state updated in place.
 /// @param newCommittedGeneration Newly committed checkpoint generation.
 /// @param outFreedBlocks Output count of blocks moved back to free space.
 /// @return `AllocStatus::Ok` when generation moves monotonically forward.
+// clean-allow: CC-004
 [[nodiscard]] constexpr AllocStatus drainQuarantine(
     ExtentAllocator& alloc, uint64_t newCommittedGeneration, uint64_t& outFreedBlocks) noexcept
 {
@@ -250,11 +252,39 @@ struct ExtentAllocator {
     }
     alloc.committedGeneration = newCommittedGeneration;
     for (size_t i = 0U; i < alloc.entryCount; ++i) {
-        ExtentRefEntry& e = alloc.entries[i];
-        if (e.quarantined && (e.retireGeneration <= newCommittedGeneration)) {
-            e.quarantined      = false;
-            e.retireGeneration = 0ULL;
-            outFreedBlocks += e.range.blockCount;
+        if (alloc.entries[i].quarantined && (alloc.entries[i].retireGeneration <= newCommittedGeneration)) {
+            alloc.entries[i].quarantined      = false;
+            alloc.entries[i].retireGeneration = 0ULL;
+            outFreedBlocks += alloc.entries[i].range.blockCount;
+        }
+    }
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (size_t i = 0U; (i < alloc.entryCount) && !changed; ++i) {
+            if (alloc.entries[i].active || alloc.entries[i].quarantined) {
+                continue;
+            }
+            const uint64_t iEnd = alloc.entries[i].range.startBlock + alloc.entries[i].range.blockCount;
+            if (iEnd == alloc.nextFreeBlock) {
+                alloc.nextFreeBlock = alloc.entries[i].range.startBlock;
+                --alloc.entryCount;
+                alloc.entries[i]                = alloc.entries[alloc.entryCount];
+                alloc.entries[alloc.entryCount] = ExtentRefEntry { };
+                changed                         = true;
+                break;
+            }
+            for (size_t j = 0U; j < alloc.entryCount; ++j) {
+                if ((j != i) && !alloc.entries[j].active && !alloc.entries[j].quarantined
+                    && (iEnd == alloc.entries[j].range.startBlock)) {
+                    alloc.entries[i].range.blockCount += alloc.entries[j].range.blockCount;
+                    --alloc.entryCount;
+                    alloc.entries[j]                = alloc.entries[alloc.entryCount];
+                    alloc.entries[alloc.entryCount] = ExtentRefEntry { };
+                    changed                         = true;
+                    break;
+                }
+            }
         }
     }
     return AllocStatus::Ok;

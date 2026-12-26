@@ -113,7 +113,7 @@ struct CasDeduplicator {
 /// @param byteLen Validated chunk byte length aligned to `4096 B`.
 /// @param outOutcome Output outcome detailing extent reuse or fresh insertion.
 /// @return `DedupStatus::Ok` or fail-closed error status.
-// clean-allow: CC-004
+// clean-allow: CC-001, CC-004
 [[nodiscard]] inline DedupStatus ingestOptInDigest(CasDeduplicator& dedup, cow::ShadowMutationContext& ctx,
     const security::Digest256& digest, size_t byteLen, DedupOutcome& outOutcome) noexcept
 {
@@ -153,12 +153,70 @@ struct CasDeduplicator {
         return outOutcome.status;
     }
     if (insertDigest(dedup.index, ctx, CasEntry { digest, freshRange, byteLen }) != CasIndexStatus::Ok) {
+        const bool isTail = ((freshRange.startBlock + freshRange.blockCount) == ctx.allocator->nextFreeBlock);
+        for (size_t e = 0U; e < ctx.allocator->entryCount; ++e) {
+            if (!ctx.allocator->entries[e].active
+                || (ctx.allocator->entries[e].range.startBlock != freshRange.startBlock)
+                || (ctx.allocator->entries[e].range.blockCount != freshRange.blockCount)
+                || (ctx.allocator->entries[e].refCount != 1ULL)) {
+                continue;
+            }
+            if (isTail) {
+                ctx.allocator->entries[e]    = cow::ExtentRefEntry { };
+                ctx.allocator->nextFreeBlock = freshRange.startBlock;
+            } else {
+                ctx.allocator->entries[e].active           = false;
+                ctx.allocator->entries[e].quarantined      = false;
+                ctx.allocator->entries[e].refCount         = 0ULL;
+                ctx.allocator->entries[e].retireGeneration = 0ULL;
+            }
+            break;
+        }
+        while ((ctx.allocator->entryCount > 0U) && !ctx.allocator->entries[ctx.allocator->entryCount - 1U].active
+            && !ctx.allocator->entries[ctx.allocator->entryCount - 1U].quarantined
+            && (ctx.allocator->entries[ctx.allocator->entryCount - 1U].range.blockCount == 0ULL)) {
+            --ctx.allocator->entryCount;
+        }
         outOutcome.status = DedupStatus::IndexFailure;
         return outOutcome.status;
     }
     outOutcome.extent = freshRange;
     outOutcome.status = DedupStatus::Ok;
     return outOutcome.status;
+}
+
+/// @brief Release one opted-in `CAS` digest reference and remove the index entry on last reference.
+/// @satisfies REQ-ID-006-02
+/// @param dedup Deduplicator state owning the `CAS` digest index.
+/// @param ctx Shadow mutation context providing backing store and extent allocator.
+/// @param digest Exact `256`-bit `BLAKE3` content digest to release.
+/// @param retireGeneration Checkpoint generation protecting quarantined blocks.
+/// @return `DedupStatus::Ok`, `InvalidChunk`, or `IndexFailure`.
+[[nodiscard]] inline DedupStatus releaseOptInDigest(CasDeduplicator& dedup, cow::ShadowMutationContext& ctx,
+    const security::Digest256& digest, uint64_t retireGeneration) noexcept
+{
+    if ((ctx.store == nullptr) || (ctx.allocator == nullptr) || (retireGeneration == 0ULL)) {
+        return DedupStatus::InvalidChunk;
+    }
+    CasEntry entry { };
+    if (findDigest(dedup.index, *ctx.store, digest, entry) != CasIndexStatus::Ok) {
+        return DedupStatus::IndexFailure;
+    }
+    bool wasLastRef = false;
+    for (size_t e = 0U; e < ctx.allocator->entryCount; ++e) {
+        if (ctx.allocator->entries[e].active && (ctx.allocator->entries[e].range.startBlock == entry.extent.startBlock)
+            && (ctx.allocator->entries[e].range.blockCount == entry.extent.blockCount)) {
+            wasLastRef = (ctx.allocator->entries[e].refCount == 1ULL);
+            break;
+        }
+    }
+    if (cow::releaseExtent(*ctx.allocator, entry.extent, retireGeneration) != cow::AllocStatus::Ok) {
+        return DedupStatus::IndexFailure;
+    }
+    if (wasLastRef && (removeDigest(dedup.index, ctx, digest) != CasIndexStatus::Ok)) {
+        return DedupStatus::IndexFailure;
+    }
+    return DedupStatus::Ok;
 }
 
 /// @brief Ingest one write chunk, bypassing `CAS` lookups unless `WriteMode::CasOptIn` is set.

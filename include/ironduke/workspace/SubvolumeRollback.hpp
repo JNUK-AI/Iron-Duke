@@ -54,10 +54,21 @@ struct RollbackResult {
     if (!snap.active) {
         return false;
     }
-    const bool sameParent  = snap.parentSubvolumeId.value == target.id.value;
-    const bool sameOrigin  = target.originSnapshotId.value == snap.snapshotId.value;
-    const bool genPrecedes = snap.capturedGeneration <= target.generation;
-    return (sameParent || sameOrigin) && genPrecedes;
+    if (target.originSnapshotId.value == snap.snapshotId.value) {
+        return snap.capturedGeneration <= target.generation;
+    }
+    if (snap.parentSubvolumeId.value != target.id.value) {
+        return false;
+    }
+    if (snap.lineageEpoch == target.lineageEpoch) {
+        return snap.capturedGeneration <= target.generation;
+    }
+    for (size_t i = 0U; i < target.ancestorHistoryCount; ++i) {
+        if (target.ancestorHistoryEpoch[i] == snap.lineageEpoch) {
+            return snap.capturedGeneration <= target.ancestorHistoryMaxGen[i];
+        }
+    }
+    return false;
 }
 
 /// @brief Release extents referenced by `oldTarget` and tally newer unshared blocks.
@@ -164,6 +175,26 @@ struct RollbackResult {
     for (size_t i = 0U; i < snapDesc.extentCount; ++i) {
         mgr.slots[targetSlot].trackedExtents[i] = snapDesc.trackedExtents[i];
     }
+    const uint64_t snapEpoch = engine.snapshots[snapSlot].lineageEpoch;
+    const uint64_t snapGen   = engine.snapshots[snapSlot].capturedGeneration;
+    if (snapEpoch == mgr.slots[targetSlot].lineageEpoch) {
+        if (mgr.slots[targetSlot].ancestorHistoryCount < kMaxLineageHistory) {
+            const size_t hIdx                                 = mgr.slots[targetSlot].ancestorHistoryCount;
+            mgr.slots[targetSlot].ancestorHistoryEpoch[hIdx]  = snapEpoch;
+            mgr.slots[targetSlot].ancestorHistoryMaxGen[hIdx] = snapGen;
+            mgr.slots[targetSlot].ancestorHistoryCount        = hIdx + 1U;
+        }
+    } else {
+        for (size_t k = 0U; k < mgr.slots[targetSlot].ancestorHistoryCount; ++k) {
+            if (mgr.slots[targetSlot].ancestorHistoryEpoch[k] == snapEpoch) {
+                mgr.slots[targetSlot].ancestorHistoryMaxGen[k] = snapGen;
+                mgr.slots[targetSlot].ancestorHistoryCount     = k + 1U;
+                break;
+            }
+        }
+    }
+    mgr.slots[targetSlot].lineageEpoch = mgr.slots[targetSlot].nextLineageEpoch;
+    ++mgr.slots[targetSlot].nextLineageEpoch;
     result.restoredGeneration = newGen;
     result.status             = RollbackStatus::Ok;
     return result;

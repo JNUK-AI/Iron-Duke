@@ -24,7 +24,6 @@ using ironduke::cas::computeTensorExtentDigest;
 using ironduke::cas::decodeCasEntryWire;
 using ironduke::cas::DedupOutcome;
 using ironduke::cas::DedupStatus;
-using ironduke::cas::digestToBTreeKey;
 using ironduke::cas::encodeCasEntryWire;
 using ironduke::cas::exportWindow;
 using ironduke::cas::extentsOverlap;
@@ -38,10 +37,12 @@ using ironduke::cas::ingestStandardChunk;
 using ironduke::cas::insertDigest;
 using ironduke::cas::isExtentPinned;
 using ironduke::cas::isValidCasExtent;
+using ironduke::cas::kCasGenerationMask;
 using ironduke::cas::kGgufMagicLe;
 using ironduke::cas::kMaxActiveWindows;
 using ironduke::cas::kMaxAlignedTensors;
 using ironduke::cas::kMaxCasBytes;
+using ironduke::cas::kMaxGgufMetadataKvCount;
 using ironduke::cas::kMaxPinnedExtents;
 using ironduke::cas::kMaxWindowBytes;
 using ironduke::cas::kMinCasBytes;
@@ -52,7 +53,9 @@ using ironduke::cas::pinExtent;
 using ironduke::cas::PinStatus;
 using ironduke::cas::planAlignedTensor;
 using ironduke::cas::planGgufTensorLayout;
+using ironduke::cas::releaseOptInDigest;
 using ironduke::cas::releaseWindow;
+using ironduke::cas::removeDigest;
 using ironduke::cas::resolveConcurrentWrite;
 using ironduke::cas::SharedWindowDesc;
 using ironduke::cas::TensorExportRequest;
@@ -141,7 +144,9 @@ TEST(Phase008Unit, CasDigestIndexMapsAndValidatesEntries)
     // Same lower 16 B key prefix with modified upper digest byte triggers KeyCollision.
     Digest256 colliding = d1;
     colliding.bytes[31] ^= 0xFFU;
-    EXPECT_EQ(digestToBTreeKey(d1).objectId, digestToBTreeKey(colliding).objectId);
+    for (size_t i = 0U; i < 16U; ++i) {
+        EXPECT_EQ(d1.bytes[i], colliding.bytes[i]);
+    }
     EXPECT_EQ(findDigest(index, store, colliding, found), CasIndexStatus::KeyCollision);
     EXPECT_EQ(insertDigest(index, ctx, CasEntry { colliding, { 24ULL, 4ULL }, 16384U }), CasIndexStatus::KeyCollision);
 
@@ -385,6 +390,7 @@ TEST(Phase008Unit, TensorSharedWindowValidatesQuotasAndDigests)
     req.expectedParent.identity       = { 1ULL, 18ULL, 1ULL };
     req.expectedParent.expectedDigest = pairDig;
     req.observedDigest                = pairDig;
+    req.observedGeneration            = 1ULL;
     EXPECT_EQ(validateWindowRequest(req), WindowStatus::Ok);
 
     TensorExportRequest bad = req;
@@ -484,6 +490,7 @@ TEST(Phase008Integration, DedupAlignVerifyAndExportTensorWindow)
     req.expectedParent.identity       = { 1ULL, req.extent.startBlock, 1ULL };
     req.expectedParent.expectedDigest = merkleRoot;
     req.observedDigest                = merkleRoot;
+    req.observedGeneration            = 1ULL;
     SharedWindowDesc win { };
     ASSERT_EQ(exportWindow(mapper, pins, req, win), WindowStatus::Ok);
     EXPECT_TRUE(isExtentPinned(pins, 1ULL, req.extent));
@@ -527,6 +534,7 @@ TEST(Phase008Security, RejectsWritableExecutableAndTamperedWindows)
     req.expectedParent.identity       = { 1ULL, 18ULL, 1ULL };
     req.expectedParent.expectedDigest = good;
     req.observedDigest                = good;
+    req.observedGeneration            = 1ULL;
     SharedWindowDesc win { };
 
     req.requestedProtFlags = kWindowProtWrite;
@@ -565,6 +573,7 @@ TEST(Phase008Fault, ConcurrentWriteRedirectsPinnedTensorToShadowBlocks)
     req.expectedParent.identity       = { 1ULL, tensorExtent.startBlock, 1ULL };
     req.expectedParent.expectedDigest = digest;
     req.observedDigest                = digest;
+    req.observedGeneration            = 1ULL;
     SharedWindowDesc win { };
     ASSERT_EQ(exportWindow(mapper, pins, req, win), WindowStatus::Ok);
 
@@ -579,6 +588,191 @@ TEST(Phase008Fault, ConcurrentWriteRedirectsPinnedTensorToShadowBlocks)
     ASSERT_EQ(releaseWindow(mapper, pins, win.windowId), WindowStatus::Ok);
     EXPECT_FALSE(isExtentPinned(pins, 1ULL, tensorExtent));
     EXPECT_EQ(guardInPlaceMutation(pins, 1ULL, tensorExtent), PinStatus::Ok);
+}
+
+TEST(Phase008Unit, StageR2cCasIndexGenerationRemoveDedupRollbackAndRelease)
+{
+    ExtentAllocator alloc { };
+    ASSERT_EQ(initExtentAllocator(alloc, 256ULL, 0ULL), AllocStatus::Ok);
+    ShadowBlockStore store { };
+    const uint64_t highGen = 0x00000123456789ABULL;
+    ShadowMutationContext ctx { &store, &alloc, 0ULL, highGen };
+    CasDigestIndex index { };
+    index.treeRoot.subvolumeId = 1ULL;
+
+    const Digest256 d1 = makeDigest(0x21U);
+    EXPECT_EQ(insertDigest(index, ctx, CasEntry { d1, { 20ULL, 2ULL }, 8192U }), CasIndexStatus::Ok);
+    CasEntry found { };
+    ASSERT_EQ(findDigest(index, store, d1, found), CasIndexStatus::Ok);
+    EXPECT_EQ(found.generation, highGen);
+    EXPECT_EQ(found.extent.blockCount, 2ULL);
+    EXPECT_EQ(found.byteLength, 8192U);
+
+    // Reject out-of-range generation (> 59 bits).
+    ShadowMutationContext hugeGenCtx { &store, &alloc, 0ULL, kCasGenerationMask + 1ULL };
+    EXPECT_EQ(insertDigest(index, hugeGenCtx, CasEntry { makeDigest(0x22U), { 22ULL, 1ULL }, 4096U }),
+        CasIndexStatus::InvalidExtent);
+
+    // removeDigest guards null context, NotFound, KeyCollision, and removes exact match.
+    ShadowMutationContext nullCtx { nullptr, nullptr, 0ULL, 1ULL };
+    EXPECT_EQ(removeDigest(index, nullCtx, d1), CasIndexStatus::InvalidExtent);
+    EXPECT_EQ(removeDigest(index, ctx, makeDigest(0x99U)), CasIndexStatus::NotFound);
+    Digest256 colliding = d1;
+    colliding.bytes[31] ^= 0x5AU;
+    EXPECT_EQ(removeDigest(index, ctx, colliding), CasIndexStatus::KeyCollision);
+    EXPECT_EQ(index.entryCount, 1U);
+    ShadowMutationContext badGenCtx { &store, &alloc, highGen + 5ULL, highGen + 1ULL };
+    EXPECT_EQ(removeDigest(index, badGenCtx, d1), CasIndexStatus::TreeFailure);
+
+    ctx.committedGeneration = highGen;
+    ctx.nextGeneration      = highGen + 1ULL;
+    EXPECT_EQ(removeDigest(index, ctx, d1), CasIndexStatus::Ok);
+    EXPECT_EQ(index.entryCount, 0U);
+    EXPECT_EQ(findDigest(index, store, d1, found), CasIndexStatus::NotFound);
+
+    // CasDeduplicator rolls back allocated extent on insertDigest failure and releases on last ref.
+    ExtentAllocator dAlloc { };
+    ASSERT_EQ(initExtentAllocator(dAlloc, 256ULL, 0ULL), AllocStatus::Ok);
+    ShadowBlockStore dStore { };
+    ShadowMutationContext dCtx { &dStore, &dAlloc, 0ULL, 1ULL };
+    CasDeduplicator dedup { };
+    dedup.index.treeRoot.subvolumeId = 1ULL;
+
+    uint8_t chunk[8192] { };
+    chunk[0]               = 0x55U;
+    const DedupOutcome ok1 = ingestChunk(dedup, dCtx, WriteMode::CasOptIn, chunk, sizeof(chunk));
+    const DedupOutcome ok2 = ingestChunk(dedup, dCtx, WriteMode::CasOptIn, chunk, sizeof(chunk));
+    ASSERT_EQ(ok1.status, DedupStatus::Ok);
+    ASSERT_EQ(ok2.status, DedupStatus::Ok);
+    EXPECT_TRUE(ok2.deduplicated);
+
+    // Force insertDigest failure via invalid committed generation -> zero leaked blocks.
+    const uint64_t freeBefore = freeBlockCount(dAlloc);
+    ShadowMutationContext failCtx { &dStore, &dAlloc, 10ULL, 2ULL };
+    DedupOutcome failOut { };
+    EXPECT_EQ(ingestOptInDigest(dedup, failCtx, makeDigest(0x70U), 8192U, failOut), DedupStatus::IndexFailure);
+    EXPECT_EQ(freeBlockCount(dAlloc), freeBefore);
+
+    // Release first ref keeps entry indexed; release last ref removes entry from index.
+    EXPECT_EQ(releaseOptInDigest(dedup, dCtx, makeDigest(0xFEU), 2ULL), DedupStatus::IndexFailure);
+    EXPECT_EQ(releaseOptInDigest(dedup, dCtx, ok1.digest, 0ULL), DedupStatus::InvalidChunk);
+    ASSERT_EQ(releaseOptInDigest(dedup, dCtx, ok1.digest, 2ULL), DedupStatus::Ok);
+    EXPECT_EQ(findDigest(dedup.index, dStore, ok1.digest, found), CasIndexStatus::Ok);
+    dCtx.committedGeneration = 1ULL;
+    dCtx.nextGeneration      = 2ULL;
+    ASSERT_EQ(releaseOptInDigest(dedup, dCtx, ok1.digest, 2ULL), DedupStatus::Ok);
+    EXPECT_EQ(findDigest(dedup.index, dStore, ok1.digest, found), CasIndexStatus::NotFound);
+}
+
+TEST(Phase008Unit, StageR2cGgufMetadataValidationAndFragmentedRollback)
+{
+    GgufHeaderPrefixWire wire { };
+    writeLe32(wire.bytes + 0U, kGgufMagicLe);
+    writeLe32(wire.bytes + 4U, 3U);
+    writeLe64(wire.bytes + 8U, 2ULL);
+    writeLe64(wire.bytes + 16U, 42ULL);
+    uint64_t tensorCount = 0ULL;
+    uint64_t kvCount     = 0ULL;
+    EXPECT_EQ(validateGgufPrefix(wire, tensorCount, &kvCount), AlignStatus::Ok);
+    EXPECT_EQ(tensorCount, 2ULL);
+    EXPECT_EQ(kvCount, 42ULL);
+
+    writeLe64(wire.bytes + 16U, kMaxGgufMetadataKvCount + 1ULL);
+    EXPECT_EQ(validateGgufPrefix(wire, tensorCount, &kvCount), AlignStatus::InvalidHeader);
+
+    // Fragmented allocator: 6 free blocks split into two 3-block holes cannot fit a 4-block tensor.
+    ExtentAllocator alloc { };
+    ASSERT_EQ(initExtentAllocator(alloc, 29ULL, 0ULL), AllocStatus::Ok); // 9 allocatable blocks: 18..26
+    ExtentRange anchor { };
+    ASSERT_EQ(allocateExtent(alloc, 1ULL, anchor), AllocStatus::Ok); // 18
+    ExtentRange mid { };
+    ASSERT_EQ(allocateExtent(alloc, 2ULL, mid), AllocStatus::Ok); // 19..20 (free)
+    ExtentRange wall { };
+    ASSERT_EQ(allocateExtent(alloc, 1ULL, wall), AllocStatus::Ok); // 21 (kept)
+    ExtentRange mid2 { };
+    ASSERT_EQ(allocateExtent(alloc, 2ULL, mid2), AllocStatus::Ok); // 22..23 (free)
+    ExtentRange tailWall { };
+    ASSERT_EQ(allocateExtent(alloc, 1ULL, tailWall), AllocStatus::Ok); // 24 (kept)
+    ASSERT_EQ(ironduke::cow::releaseExtent(alloc, mid, 2ULL), AllocStatus::Ok);
+    ASSERT_EQ(ironduke::cow::releaseExtent(alloc, mid2, 2ULL), AllocStatus::Ok);
+    uint64_t freedBlocks = 0ULL;
+    ASSERT_EQ(ironduke::cow::drainQuarantine(alloc, 2ULL, freedBlocks), AllocStatus::Ok);
+    // Free space: 2 blocks (19..20), 2 blocks (22..23), 2 blocks (25..26) = 6 blocks total.
+    const uint64_t freeBefore = freeBlockCount(alloc);
+    ASSERT_EQ(freeBefore, 6ULL);
+    const TensorSliceSpec specs[2] = {
+        { 1ULL, 0ULL, 8192ULL }, // 2 blocks -> succeeds in hole 19..20
+        { 2ULL, 0ULL, 16384ULL }, // 4 blocks -> fails under fragmentation
+    };
+    AlignedExtentPlan plan { };
+    EXPECT_EQ(planGgufTensorLayout(64ULL, specs, 2U, alloc, plan), AlignStatus::OutOfSpace);
+    EXPECT_EQ(freeBlockCount(alloc), freeBefore);
+}
+
+TEST(Phase008Security, StageR2cWindowGenerationQuotaUnderflowAndAuthorityGate)
+{
+    TensorWindowMapper mapper { };
+    ImmutableExtentPinTable pins { };
+    const Digest256 dig = makeDigest(0x44U);
+    TensorExportRequest req { };
+    req.clientId                      = 3ULL;
+    req.subvolumeId                   = 1ULL;
+    req.alignedFileOffset             = 4096ULL;
+    req.extent                        = { 18ULL, 1ULL };
+    req.byteLength                    = 4096U;
+    req.requestedProtFlags            = kWindowProtReadOnly;
+    req.expectedParent.identity       = { 1ULL, 18ULL, 7ULL };
+    req.expectedParent.expectedDigest = dig;
+    req.observedDigest                = dig;
+    req.observedGeneration            = 6ULL; // stale generation must fail
+    SharedWindowDesc win { };
+    EXPECT_EQ(exportWindow(mapper, pins, req, win), WindowStatus::MerkleFailed);
+
+    // Unsigned quota underflow protection when tracked total exceeds lowered cap.
+    req.observedGeneration     = 7ULL;
+    mapper.totalMappedBytes    = 8192ULL;
+    mapper.maxTotalMappedBytes = 4096ULL;
+    EXPECT_EQ(exportWindow(mapper, pins, req, win), WindowStatus::QuotaExceeded);
+    mapper.totalMappedBytes    = 0ULL;
+    mapper.maxTotalMappedBytes = 67108864ULL;
+
+    // AuthorityGate enforcement: missing pointers, bad badge, denied DAC, and valid grant.
+    const Digest256 key = makeDigest(0x77U);
+    ironduke::access::AuthorityContext authCtx { };
+    authCtx.badgeKey                 = key;
+    authCtx.minEpoch                 = 1ULL;
+    authCtx.targetSubvolumeId        = 1ULL;
+    authCtx.targetInsideBadgeSubtree = true;
+    req.authContext                  = &authCtx;
+    EXPECT_EQ(exportWindow(mapper, pins, req, win), WindowStatus::AccessDenied);
+
+    ironduke::access::CapabilityBadge readBadge { };
+    ASSERT_EQ(ironduke::access::mintRootBadge(
+                  key, 1ULL, ironduke::posix::InodeId { 10ULL }, 1ULL, ironduke::access::kRightRead, readBadge),
+        ironduke::access::BadgeStatus::Ok);
+    ironduke::access::CapabilityBadge writeOnlyBadge { };
+    ASSERT_EQ(ironduke::access::mintRootBadge(
+                  key, 1ULL, ironduke::posix::InodeId { 10ULL }, 1ULL, ironduke::access::kRightWrite, writeOnlyBadge),
+        ironduke::access::BadgeStatus::Ok);
+    ironduke::access::CallerCreds creds { 1000U, 1000U, 0U, { } };
+    ironduke::posix::InodeRecord inode { };
+    inode.id       = ironduke::posix::InodeId { 10ULL };
+    inode.ownerUid = 1000U;
+    inode.ownerGid = 1000U;
+    inode.mode     = 0x0100U; // 0400 read-only for owner
+
+    req.callerBadge = &writeOnlyBadge;
+    req.callerCreds = &creds;
+    req.targetInode = &inode;
+    EXPECT_EQ(exportWindow(mapper, pins, req, win), WindowStatus::AccessDenied);
+
+    req.callerBadge = &readBadge;
+    inode.mode      = 0U; // DAC denies read
+    EXPECT_EQ(exportWindow(mapper, pins, req, win), WindowStatus::AccessDenied);
+
+    inode.mode = 0x0100U;
+    EXPECT_EQ(exportWindow(mapper, pins, req, win), WindowStatus::Ok);
+    EXPECT_EQ(releaseWindow(mapper, pins, win.windowId), WindowStatus::Ok);
 }
 
 } // namespace

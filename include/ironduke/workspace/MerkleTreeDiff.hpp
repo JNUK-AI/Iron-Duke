@@ -14,10 +14,10 @@ namespace ironduke::workspace {
 inline constexpr size_t kMaxTreeDeltas = 64U;
 
 /// @brief Maximum leaf entries buffered from changed subtrees during one diff pass.
-inline constexpr size_t kMaxDiffLeaves = 128U;
+inline constexpr size_t kMaxDiffLeaves = 256U;
 
 /// @brief Maximum iterative traversal stack depth replacing recursion over `B+tree` subtrees.
-inline constexpr size_t kMaxDiffWorkStack = 32U;
+inline constexpr size_t kMaxDiffWorkStack = 128U;
 
 /// @brief Classification of a path change between a base and target subvolume root.
 /// @satisfies REQ-ID-007-04
@@ -237,6 +237,11 @@ struct LeafCollectBuffer {
     const cow::ShadowTreeRoot& baseRoot, const cow::ShadowTreeRoot& targetRoot, TreeDiffResult& outResult) noexcept
 {
     outResult = TreeDiffResult { };
+    if ((baseRoot.level >= static_cast<uint32_t>(cow::kMaxBTreeDepth))
+        || (targetRoot.level >= static_cast<uint32_t>(cow::kMaxBTreeDepth))) {
+        outResult.status = DiffStatus::InvalidTree;
+        return outResult.status;
+    }
     const cow::BTreeChildPtr basePtr { baseRoot.blockIdx, baseRoot.generation, baseRoot.rootDigest };
     const cow::BTreeChildPtr targetPtr { targetRoot.blockIdx, targetRoot.generation, targetRoot.rootDigest };
     if ((baseRoot.blockIdx == 0ULL) && (targetRoot.blockIdx == 0ULL)) {
@@ -249,69 +254,130 @@ struct LeafCollectBuffer {
         outResult.status          = DiffStatus::Ok;
         return outResult.status;
     }
+    cow::BTreeChildPtr bList[kMaxDiffWorkStack] { };
+    cow::BTreeChildPtr tList[kMaxDiffWorkStack] { };
+    cow::BTreeChildPtr nextB[kMaxDiffWorkStack] { };
+    cow::BTreeChildPtr nextT[kMaxDiffWorkStack] { };
+    size_t bCount = 0U;
+    size_t tCount = 0U;
+    if (baseRoot.blockIdx != 0ULL) {
+        bList[bCount] = basePtr;
+        ++bCount;
+    }
+    if (targetRoot.blockIdx != 0ULL) {
+        tList[tCount] = targetPtr;
+        ++tCount;
+    }
     LeafCollectBuffer baseLeaves { };
     LeafCollectBuffer targetLeaves { };
-    if ((baseRoot.blockIdx != 0ULL) && (targetRoot.blockIdx != 0ULL) && (baseRoot.level == targetRoot.level)
-        && (baseRoot.level > cow::kBTreeLeafLevel)) {
-        cow::BTreeNode baseNode { };
-        cow::BTreeNode targetNode { };
-        if ((cow::readVerifiedTreeNode(store, basePtr, baseNode) != cow::TreeStatus::Ok)
-            || (cow::readVerifiedTreeNode(store, targetPtr, targetNode) != cow::TreeStatus::Ok)) {
-            outResult.status = DiffStatus::CorruptTree;
-            return outResult.status;
-        }
-        outResult.nodesVisited += 2U;
-        const size_t bCnt = static_cast<size_t>(baseNode.header.entryCount);
-        const size_t tCnt = static_cast<size_t>(targetNode.header.entryCount);
-        for (size_t bi = 0U; bi < bCnt; ++bi) {
-            bool pruned = false;
-            for (size_t ti = 0U; ti < tCnt; ++ti) {
-                if ((cow::compareKeys(baseNode.entries[bi].key, targetNode.entries[ti].key) == 0)
-                    && subtreesIdentical(baseNode.entries[bi].child, targetNode.entries[ti].child)) {
-                    pruned = true;
-                    ++outResult.skippedSubtrees;
-                    break;
-                }
+    auto expandFrontier = [&](const cow::BTreeChildPtr* list, size_t count, const bool* matched, uint32_t level,
+                              cow::BTreeChildPtr* outNext, size_t& outNextCount) constexpr noexcept -> DiffStatus {
+        outNextCount = 0U;
+        for (size_t i = 0U; i < count; ++i) {
+            if (matched[i]) {
+                continue;
             }
-            if (!pruned) {
-                const DiffStatus rc = collectSubtreeLeaves(
-                    store, baseNode.entries[bi].child, baseRoot.level - 1U, baseLeaves, outResult.nodesVisited);
-                if (rc != DiffStatus::Ok) {
-                    outResult.status = rc;
-                    return rc;
-                }
+            cow::BTreeNode node { };
+            if (cow::readVerifiedTreeNode(store, list[i], node) != cow::TreeStatus::Ok) {
+                return DiffStatus::CorruptTree;
+            }
+            ++outResult.nodesVisited;
+            if (node.header.level != level) {
+                return DiffStatus::InvalidTree;
+            }
+            const size_t entryCount = static_cast<size_t>(node.header.entryCount);
+            if ((outNextCount + entryCount) > kMaxDiffWorkStack) {
+                return DiffStatus::InvalidTree;
+            }
+            for (size_t e = 0U; e < entryCount; ++e) {
+                outNext[outNextCount] = node.entries[e].child;
+                ++outNextCount;
             }
         }
-        for (size_t ti = 0U; ti < tCnt; ++ti) {
-            bool pruned = false;
-            for (size_t bi = 0U; bi < bCnt; ++bi) {
-                if ((cow::compareKeys(baseNode.entries[bi].key, targetNode.entries[ti].key) == 0)
-                    && subtreesIdentical(baseNode.entries[bi].child, targetNode.entries[ti].child)) {
-                    pruned = true;
-                    break;
+        return DiffStatus::Ok;
+    };
+    auto collectFrontierLeaves = [&](const cow::BTreeChildPtr* list, size_t count, const bool* matched,
+                                     LeafCollectBuffer& outBuf) constexpr noexcept -> DiffStatus {
+        for (size_t i = 0U; i < count; ++i) {
+            if (matched[i]) {
+                continue;
+            }
+            cow::BTreeNode node { };
+            if (cow::readVerifiedTreeNode(store, list[i], node) != cow::TreeStatus::Ok) {
+                return DiffStatus::CorruptTree;
+            }
+            ++outResult.nodesVisited;
+            if (node.header.level != cow::kBTreeLeafLevel) {
+                return DiffStatus::InvalidTree;
+            }
+            const size_t entryCount = static_cast<size_t>(node.header.entryCount);
+            for (size_t e = 0U; e < entryCount; ++e) {
+                if (!insertSortedLeaf(outBuf, node.entries[e])) {
+                    return DiffStatus::InvalidTree;
                 }
             }
-            if (!pruned) {
-                const DiffStatus rc = collectSubtreeLeaves(
-                    store, targetNode.entries[ti].child, targetRoot.level - 1U, targetLeaves, outResult.nodesVisited);
-                if (rc != DiffStatus::Ok) {
-                    outResult.status = rc;
-                    return rc;
+        }
+        return DiffStatus::Ok;
+    };
+    uint32_t curLevel = (baseRoot.level > targetRoot.level) ? baseRoot.level : targetRoot.level;
+    while (true) {
+        const bool bActive = (baseRoot.blockIdx != 0ULL) && (curLevel <= baseRoot.level);
+        const bool tActive = (targetRoot.blockIdx != 0ULL) && (curLevel <= targetRoot.level);
+        bool bMatched[kMaxDiffWorkStack] { };
+        bool tMatched[kMaxDiffWorkStack] { };
+        for (size_t bi = 0U; bActive && tActive && (bi < bCount); ++bi) {
+            for (size_t ti = 0U; ti < tCount; ++ti) {
+                if (tMatched[ti] || !subtreesIdentical(bList[bi], tList[ti])) {
+                    continue;
                 }
+                bMatched[bi] = true;
+                tMatched[ti] = true;
+                ++outResult.skippedSubtrees;
+                break;
             }
         }
-    } else {
-        const DiffStatus bRc = collectSubtreeLeaves(store, basePtr, baseRoot.level, baseLeaves, outResult.nodesVisited);
-        if (bRc != DiffStatus::Ok) {
-            outResult.status = bRc;
-            return bRc;
+        if (curLevel == cow::kBTreeLeafLevel) {
+            if (bActive) {
+                const DiffStatus bRc = collectFrontierLeaves(bList, bCount, bMatched, baseLeaves);
+                if (bRc != DiffStatus::Ok) {
+                    outResult.status = bRc;
+                    return bRc;
+                }
+            }
+            if (tActive) {
+                const DiffStatus tRc = collectFrontierLeaves(tList, tCount, tMatched, targetLeaves);
+                if (tRc != DiffStatus::Ok) {
+                    outResult.status = tRc;
+                    return tRc;
+                }
+            }
+            break;
         }
-        const DiffStatus tRc
-            = collectSubtreeLeaves(store, targetPtr, targetRoot.level, targetLeaves, outResult.nodesVisited);
-        if (tRc != DiffStatus::Ok) {
-            outResult.status = tRc;
-            return tRc;
+        if (bActive) {
+            size_t nextBCount    = 0U;
+            const DiffStatus bRc = expandFrontier(bList, bCount, bMatched, curLevel, nextB, nextBCount);
+            if (bRc != DiffStatus::Ok) {
+                outResult.status = bRc;
+                return bRc;
+            }
+            for (size_t i = 0U; i < nextBCount; ++i) {
+                bList[i] = nextB[i];
+            }
+            bCount = nextBCount;
         }
+        if (tActive) {
+            size_t nextTCount    = 0U;
+            const DiffStatus tRc = expandFrontier(tList, tCount, tMatched, curLevel, nextT, nextTCount);
+            if (tRc != DiffStatus::Ok) {
+                outResult.status = tRc;
+                return tRc;
+            }
+            for (size_t i = 0U; i < nextTCount; ++i) {
+                tList[i] = nextT[i];
+            }
+            tCount = nextTCount;
+        }
+        --curLevel;
     }
     outResult.status = mergeCollectedLeaves(baseLeaves, targetLeaves, outResult);
     return outResult.status;

@@ -144,20 +144,18 @@ struct MutableNamespace {
         return MutationStatus::InvalidArgs;
     }
     ++ns.nextInodeNumber;
+    ns.inodes[freeSlot]                   = LiveInodeSlot { };
     ns.inodes[freeSlot].active            = true;
-    ns.inodes[freeSlot].orphanPending     = false;
-    ns.inodes[freeSlot].openDescriptors   = 0U;
     ns.inodes[freeSlot].parentDir         = parentDir;
     ns.inodes[freeSlot].inode.id          = newId;
     ns.inodes[freeSlot].inode.subvolumeId = ns.subvolumeId;
     ns.inodes[freeSlot].inode.kind        = kind;
     ns.inodes[freeSlot].inode.linkCount   = (kind == PosixNodeKind::Directory) ? 2ULL : 1ULL;
-    ns.inodes[freeSlot].inode.byteLength  = 0ULL;
     ns.inodes[freeSlot].inode.generation  = 1ULL;
     if (kind == PosixNodeKind::Directory) {
+        ns.dirs[freeSlot]             = DirectoryBTree { };
         ns.dirs[freeSlot].dirInode    = newId;
         ns.dirs[freeSlot].subvolumeId = ns.subvolumeId;
-        ns.dirs[freeSlot].count       = 0U;
         ns.inodes[pSlot].inode.linkCount += 1ULL;
     }
     outCreated = newId;
@@ -247,14 +245,14 @@ struct MutableNamespace {
     return MutationStatus::Ok;
 }
 
-/// @brief Rename a child entry atomically while rejecting directory ancestor cycles.
+/// @brief Rename a child entry atomically, replacing compatible targets and checking cycles.
 /// @satisfies REQ-ID-004-06
 /// @param ns Mutable namespace updated atomically.
 /// @param srcDir Source parent directory inode.
 /// @param srcName Source entry name bytes.
 /// @param dstDir Destination parent directory inode.
 /// @param dstName Destination entry name bytes.
-/// @return `MutationStatus::Ok`, `CycleDetected`, `AlreadyExists`, `NotFound`, or `NotDirectory`.
+/// @return `MutationStatus::Ok`, `CycleDetected`, `NotEmpty`, `InvalidArgs`, `NotFound`, or `NotDirectory`.
 // clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr MutationStatus renameEntry(
     MutableNamespace& ns, InodeId srcDir, const char* srcName, InodeId dstDir, const char* dstName) noexcept
@@ -288,8 +286,35 @@ struct MutableNamespace {
         return MutationStatus::CycleDetected;
     }
     DirEntry collide { };
-    if (lookupDirEntry(ns.dirs[dSlot], dstName, dLen, collide) == DirStatus::Ok) {
-        return MutationStatus::AlreadyExists;
+    const bool hasDst = (lookupDirEntry(ns.dirs[dSlot], dstName, dLen, collide) == DirStatus::Ok);
+    if (hasDst) {
+        if (collide.targetInode.value == moved.targetInode.value) {
+            return MutationStatus::Ok;
+        }
+        if ((collide.kind == PosixNodeKind::Directory) != (moved.kind == PosixNodeKind::Directory)) {
+            return MutationStatus::InvalidArgs;
+        }
+        const size_t cSlot = findInodeSlot(ns, collide.targetInode);
+        if ((cSlot != kMaxMutableNodes) && (collide.kind == PosixNodeKind::Directory) && (ns.dirs[cSlot].count > 0U)) {
+            return MutationStatus::NotEmpty;
+        }
+        if (removeDirEntry(ns.dirs[dSlot], dstName, dLen, nullptr) != DirStatus::Ok) {
+            return MutationStatus::NotFound;
+        }
+        if (cSlot != kMaxMutableNodes) {
+            if (collide.kind == PosixNodeKind::Directory) {
+                ns.inodes[cSlot].inode.linkCount = 0ULL;
+                ns.inodes[dSlot].inode.linkCount -= (ns.inodes[dSlot].inode.linkCount > 0ULL) ? 1ULL : 0ULL;
+            } else if (ns.inodes[cSlot].inode.linkCount > 0ULL) {
+                ns.inodes[cSlot].inode.linkCount -= 1ULL;
+            } else {
+                // Keep zero link count unchanged.
+            }
+            if (ns.inodes[cSlot].inode.linkCount == 0ULL) {
+                ns.inodes[cSlot].orphanPending = (ns.inodes[cSlot].openDescriptors > 0U);
+                ns.inodes[cSlot].active        = ns.inodes[cSlot].orphanPending;
+            }
+        }
     }
     if (insertDirEntry(ns.dirs[dSlot], dstName, dLen, moved.targetInode, moved.kind) != DirStatus::Ok) {
         return MutationStatus::InvalidArgs;
@@ -298,6 +323,10 @@ struct MutableNamespace {
     const size_t mSlot = findInodeSlot(ns, moved.targetInode);
     if (mSlot != kMaxMutableNodes) {
         ns.inodes[mSlot].parentDir = dstDir;
+    }
+    if ((moved.kind == PosixNodeKind::Directory) && (sSlot != dSlot)) {
+        ns.inodes[sSlot].inode.linkCount -= (ns.inodes[sSlot].inode.linkCount > 0ULL) ? 1ULL : 0ULL;
+        ns.inodes[dSlot].inode.linkCount += 1ULL;
     }
     return MutationStatus::Ok;
 }

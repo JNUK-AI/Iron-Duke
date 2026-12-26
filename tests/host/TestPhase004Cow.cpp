@@ -297,24 +297,34 @@ TEST(Phase004Unit, ExtentAllocatorRefcountsReuseAndSplitting)
     EXPECT_EQ(freed, 4ULL);
     EXPECT_EQ(freeBlockCount(alloc), initialFree);
 
-    // Consume remaining 2-block tail so the next 2-block request splits the freed 4-block hole.
+    // Consume 2-block tail cleanly (r4 coalesced back to nextFreeBlock == 18).
     ExtentRange rTail { };
     ASSERT_EQ(allocateExtent(alloc, 2ULL, rTail), AllocStatus::Ok);
+    EXPECT_EQ(rTail.startBlock, r4.startBlock);
     ExtentRange rSplit { };
     ASSERT_EQ(allocateExtent(alloc, 2ULL, rSplit), AllocStatus::Ok);
-    EXPECT_EQ(rSplit.startBlock, r4.startBlock);
+    EXPECT_EQ(rSplit.startBlock, r4.startBlock + 2ULL);
     ExtentRange rExact { };
     ASSERT_EQ(allocateExtent(alloc, 2ULL, rExact), AllocStatus::Ok);
-    EXPECT_EQ(rExact.startBlock, r4.startBlock + 2ULL);
+    EXPECT_EQ(rExact.startBlock, r4.startBlock + 4ULL);
     EXPECT_EQ(freeBlockCount(alloc), 0ULL);
 
-    // Verify UINT64_MAX reference overflow rejection.
+    // Release middle extent rTail+rSplit (with rExact still anchored) to test hole splitting.
+    ASSERT_EQ(releaseExtent(alloc, rTail, 3ULL), AllocStatus::Ok);
+    ASSERT_EQ(releaseExtent(alloc, rSplit, 3ULL), AllocStatus::Ok);
+    ASSERT_EQ(drainQuarantine(alloc, 3ULL, freed), AllocStatus::Ok);
+    EXPECT_EQ(freed, 4ULL);
+    ExtentRange rReused { };
+    ASSERT_EQ(allocateExtent(alloc, 2ULL, rReused), AllocStatus::Ok);
+    EXPECT_EQ(rReused.startBlock, r4.startBlock);
+
+    // Verify UINT64_MAX reference overflow and invalid/missing rejections.
     alloc.entries[0].refCount = UINT64_MAX;
     EXPECT_EQ(incrementExtentRef(alloc, alloc.entries[0].range), AllocStatus::RefOverflow);
     EXPECT_EQ(incrementExtentRef(alloc, { 0ULL, 0ULL }), AllocStatus::InvalidArgs);
     EXPECT_EQ(incrementExtentRef(alloc, { 999ULL, 1ULL }), AllocStatus::NotFound);
-    EXPECT_EQ(releaseExtent(alloc, { 0ULL, 1ULL }, 2ULL), AllocStatus::InvalidArgs);
-    EXPECT_EQ(releaseExtent(alloc, { 999ULL, 1ULL }, 2ULL), AllocStatus::NotFound);
+    EXPECT_EQ(releaseExtent(alloc, { 0ULL, 1ULL }, 4ULL), AllocStatus::InvalidArgs);
+    EXPECT_EQ(releaseExtent(alloc, { 999ULL, 1ULL }, 4ULL), AllocStatus::NotFound);
 }
 
 TEST(Phase004Unit, SubvolumeRootTreePackUpsertFindAndReadOnly)
@@ -516,6 +526,245 @@ TEST(Phase004Fault, QuarantineSafetyCorruptNodesAndAllPinnedCache)
     }
     ExtentRange extra { };
     EXPECT_EQ(allocateExtent(fullAlloc, 1ULL, extra), AllocStatus::TableFull);
+}
+
+TEST(Phase004Integration, AdaptiveArcCoalescingAllocatorAtomicBatchAndBTreeRootTree)
+{
+    // 1. Adaptive ARC ignores unpopulated zero ghost slots and protects hot T2 entries during scans.
+    ArcBlockCache<4U> arc { };
+    BlockBuffer blk { };
+    blk.bytes[0] = 0x11U;
+    ASSERT_EQ(putCleanBlock(arc, 0ULL, 1ULL, blk), CacheStatus::Ok);
+    EXPECT_FALSE(arc.entries[0].frequent); // Zero ghost slots must not promote blockIdx 0.
+    ASSERT_EQ(putCleanBlock(arc, 1ULL, 1ULL, blk), CacheStatus::Ok);
+    ASSERT_EQ(putCleanBlock(arc, 2ULL, 1ULL, blk), CacheStatus::Ok);
+    ASSERT_EQ(putCleanBlock(arc, 3ULL, 1ULL, blk), CacheStatus::Ok);
+    BlockBuffer out { };
+    EXPECT_EQ(getCachedBlock(arc, 0ULL, out), CacheStatus::Hit); // Promote 0 to T2.
+    EXPECT_EQ(getCachedBlock(arc, 1ULL, out), CacheStatus::Hit); // Promote 1 to T2.
+    arc.targetRecent = 1U;
+    for (uint64_t scan = 10ULL; scan < 18ULL; ++scan) {
+        ASSERT_EQ(putCleanBlock(arc, scan, 1ULL, blk), CacheStatus::Ok);
+    }
+    EXPECT_EQ(getCachedBlock(arc, 0ULL, out), CacheStatus::Hit);
+    EXPECT_EQ(getCachedBlock(arc, 1ULL, out), CacheStatus::Hit);
+
+    // 2. ExtentAllocator blocks premature retireGeneration and coalesces 500 churn cycles back to entryCount == 0.
+    ExtentAllocator alloc { };
+    ASSERT_EQ(initExtentAllocator(alloc, 256ULL, 5ULL), AllocStatus::Ok);
+    ExtentRange rA { };
+    ASSERT_EQ(allocateExtent(alloc, 2ULL, rA), AllocStatus::Ok);
+    EXPECT_EQ(releaseExtent(alloc, rA, 5ULL), AllocStatus::InvalidArgs);
+    ASSERT_EQ(releaseExtent(alloc, rA, 6ULL), AllocStatus::Ok);
+    uint64_t freed = 0ULL;
+    ASSERT_EQ(drainQuarantine(alloc, 6ULL, freed), AllocStatus::Ok);
+    EXPECT_EQ(freed, 2ULL);
+    EXPECT_EQ(alloc.entryCount, 0U);
+    for (uint64_t iter = 0ULL; iter < 500ULL; ++iter) {
+        ExtentRange a { };
+        ExtentRange b { };
+        ASSERT_EQ(allocateExtent(alloc, 1ULL, a), AllocStatus::Ok);
+        ASSERT_EQ(allocateExtent(alloc, 1ULL, b), AllocStatus::Ok);
+        const uint64_t gen = 7ULL + iter;
+        ASSERT_EQ(releaseExtent(alloc, a, gen), AllocStatus::Ok);
+        ASSERT_EQ(releaseExtent(alloc, b, gen), AllocStatus::Ok);
+        ASSERT_EQ(drainQuarantine(alloc, gen, freed), AllocStatus::Ok);
+    }
+    EXPECT_EQ(alloc.entryCount, 0U);
+
+    // 3. TransactionBatch decrements refCount > 1 on abort and rejects duplicate/missing retires atomically.
+    TransactionBatch batch { };
+    ASSERT_EQ(beginBatch(batch, 1000ULL, 0ULL), BatchStatus::Ok);
+    ExtentRange staged { };
+    ASSERT_EQ(allocateStaged(batch, alloc, 1ULL, staged), BatchStatus::Ok);
+    ASSERT_EQ(incrementExtentRef(alloc, staged), AllocStatus::Ok);
+    ASSERT_EQ(abortBatch(batch, alloc), BatchStatus::Ok);
+    EXPECT_EQ(alloc.entries[0].refCount, 1ULL);
+    EXPECT_TRUE(alloc.entries[0].active);
+
+    ASSERT_EQ(beginBatch(batch, 1000ULL, 0ULL), BatchStatus::Ok);
+    ASSERT_EQ(stageRetire(batch, staged), BatchStatus::Ok);
+    ASSERT_EQ(stageRetire(batch, staged), BatchStatus::Ok); // Exceeds refCount == 1!
+    uint64_t newRoot = 0ULL;
+    EXPECT_EQ(commitBatch(batch, alloc, newRoot), BatchStatus::NotFound);
+    EXPECT_FALSE(alloc.entries[0].quarantined);
+    ASSERT_EQ(abortBatch(batch, alloc), BatchStatus::Ok);
+    ASSERT_EQ(releaseExtent(alloc, staged, 1001ULL), AllocStatus::Ok);
+    ASSERT_EQ(drainQuarantine(alloc, 1001ULL, freed), AllocStatus::Ok);
+
+    // 4. Device+ARC-backed ShadowBTree scales past 128 blocks, merges/collapses on delete, and empties cleanly.
+    struct RamDisk {
+        std::vector<BlockBuffer> blocks;
+        bool readBlock(uint64_t idx, BlockBuffer& dst) const noexcept
+        {
+            if (idx >= blocks.size()) {
+                return false;
+            }
+            dst = blocks[idx];
+            return true;
+        }
+        bool writeBlock(uint64_t idx, const BlockBuffer& src) noexcept
+        {
+            if (idx >= blocks.size()) {
+                return false;
+            }
+            blocks[idx] = src;
+            return true;
+        }
+    };
+    auto ram = std::make_unique<RamDisk>();
+    ram->blocks.resize(8192U);
+    auto cache        = std::make_unique<ArcBlockCache<kMaxCacheBlocks>>();
+    auto store        = std::make_unique<ShadowBlockStore>();
+    store->deviceCtx  = ram.get();
+    store->deviceRead = [](void* c, uint64_t idx, BlockBuffer& dst) noexcept -> bool {
+        return static_cast<RamDisk*>(c)->readBlock(idx, dst);
+    };
+    store->deviceWrite = [](void* c, uint64_t idx, const BlockBuffer& src) noexcept -> bool {
+        return static_cast<RamDisk*>(c)->writeBlock(idx, src);
+    };
+    store->cache = cache.get();
+    ExtentAllocator bigAlloc { };
+    ASSERT_EQ(initExtentAllocator(bigAlloc, 8192ULL, 0ULL), AllocStatus::Ok);
+    ShadowMutationContext ctx { store.get(), &bigAlloc, 0ULL, 1ULL, nullptr, true };
+    ShadowTreeRoot root { 1ULL, 0ULL, 0ULL, kBTreeLeafLevel, { } };
+    for (uint64_t k = 1ULL; k <= 200ULL; ++k) {
+        ShadowTreeRoot next { };
+        ctx.committedGeneration = k - 1ULL;
+        ctx.nextGeneration      = k;
+        ASSERT_EQ(insertShadow(ctx, root, makeEntry(1ULL, k, 5000ULL + k, k), next), TreeStatus::Ok);
+        root = next;
+        ASSERT_EQ(drainQuarantine(bigAlloc, k, freed), AllocStatus::Ok);
+    }
+    EXPECT_GE(root.level, 1U);
+    for (uint64_t k = 1ULL; k <= 200ULL; ++k) {
+        ShadowTreeRoot next { };
+        ctx.committedGeneration = 200ULL + k - 1ULL;
+        ctx.nextGeneration      = 200ULL + k;
+        ASSERT_EQ(removeShadow(ctx, root, { 1ULL, k }, next), TreeStatus::Ok);
+        root = next;
+        ASSERT_EQ(drainQuarantine(bigAlloc, 200ULL + k, freed), AllocStatus::Ok);
+    }
+    EXPECT_EQ(root.blockIdx, 0ULL);
+    EXPECT_EQ(root.level, 0U);
+
+    // 5. SubvolumeRootTree backed by ShadowBTree supports > 62 subvolumes and read-only guards.
+    SubvolumeRootTree subTree { };
+    ctx.committedGeneration = 400ULL;
+    ctx.nextGeneration      = 401ULL;
+    subTree.shadowCtx       = &ctx;
+    for (uint64_t sid = 1ULL; sid <= 100ULL; ++sid) {
+        SubvolumeRootEntry e { SubvolumeId { sid }, 6000ULL + sid, 1ULL, { }, (sid == 50ULL), true };
+        ASSERT_EQ(upsertRoot(subTree, e), SubvolumeStatus::Ok);
+    }
+    EXPECT_EQ(subTree.count, 100U);
+    SubvolumeRootEntry found { };
+    ASSERT_EQ(findRoot(subTree, SubvolumeId { 77ULL }, found), SubvolumeStatus::Ok);
+    EXPECT_EQ(found.rootBlockIdx, 6077ULL);
+    EXPECT_EQ(removeRoot(subTree, SubvolumeId { 50ULL }), SubvolumeStatus::ReadOnlyViolation);
+    ASSERT_EQ(removeRoot(subTree, SubvolumeId { 77ULL }), SubvolumeStatus::Ok);
+    EXPECT_EQ(findRoot(subTree, SubvolumeId { 77ULL }, found), SubvolumeStatus::NotFound);
+    EXPECT_EQ(subTree.count, 99U);
+
+    // 6. Exercise TransactionBatch-backed ShadowBTree, right-leaf borrow/merge, and write-failure rollback.
+    TransactionBatch treeBatch { };
+    ASSERT_EQ(beginBatch(treeBatch, 401ULL, subTree.btreeRoot.blockIdx), BatchStatus::Ok);
+    ctx.committedGeneration = 401ULL;
+    ctx.nextGeneration      = 402ULL;
+    ctx.batch               = &treeBatch;
+    ShadowTreeRoot bRoot { };
+    ASSERT_EQ(insertShadow(ctx, subTree.btreeRoot, makeEntry(2ULL, 999ULL, 7000ULL, 402ULL), bRoot), TreeStatus::Ok);
+    uint64_t committedTreeRoot = 0ULL;
+    ASSERT_EQ(commitBatch(treeBatch, bigAlloc, committedTreeRoot), BatchStatus::Ok);
+    ASSERT_EQ(drainQuarantine(bigAlloc, 402ULL, freed), AllocStatus::Ok);
+    ctx.batch = nullptr;
+
+    ShadowTreeRoot bmRoot { 3ULL, 0ULL, 0ULL, kBTreeLeafLevel, { } };
+    ctx.committedGeneration = 402ULL;
+    ctx.nextGeneration      = 403ULL;
+    for (uint64_t k = 1ULL; k <= 64ULL; ++k) {
+        ShadowTreeRoot next { };
+        ASSERT_EQ(insertShadow(ctx, bmRoot, makeEntry(3ULL, k, 8000ULL + k, 403ULL), next), TreeStatus::Ok);
+        bmRoot = next;
+    }
+    ctx.committedGeneration = 403ULL;
+    ctx.nextGeneration      = 404ULL;
+    ShadowTreeRoot afterRightDel { };
+    ASSERT_EQ(removeShadow(ctx, bmRoot, { 3ULL, 64ULL }, afterRightDel), TreeStatus::Ok);
+    ASSERT_EQ(removeShadow(ctx, afterRightDel, { 3ULL, 63ULL }, afterRightDel), TreeStatus::Ok);
+    ASSERT_EQ(removeShadow(ctx, afterRightDel, { 3ULL, 62ULL }, afterRightDel), TreeStatus::Ok);
+    EXPECT_EQ(afterRightDel.level, 0U);
+
+    // Build a 2-leaf level-1 tree and delete from left leaf (right sibling borrow) then fail writes to exercise
+    // rollback.
+    struct FailDisk {
+        std::vector<BlockBuffer> blocks;
+        int failAfter { 100 };
+        int writes { 0 };
+        bool readBlock(uint64_t idx, BlockBuffer& dst) const noexcept
+        {
+            if (idx >= blocks.size()) {
+                return false;
+            }
+            dst = blocks[idx];
+            return true;
+        }
+        bool writeBlock(uint64_t idx, const BlockBuffer& src) noexcept
+        {
+            if ((idx >= blocks.size()) || (writes >= failAfter)) {
+                return false;
+            }
+            ++writes;
+            blocks[idx] = src;
+            return true;
+        }
+    };
+    auto failRam = std::make_unique<FailDisk>();
+    failRam->blocks.resize(512U);
+    auto failStore        = std::make_unique<ShadowBlockStore>();
+    failStore->deviceCtx  = failRam.get();
+    failStore->deviceRead = [](void* c, uint64_t idx, BlockBuffer& dst) noexcept -> bool {
+        return static_cast<FailDisk*>(c)->readBlock(idx, dst);
+    };
+    failStore->deviceWrite = [](void* c, uint64_t idx, const BlockBuffer& src) noexcept -> bool {
+        return static_cast<FailDisk*>(c)->writeBlock(idx, src);
+    };
+    ExtentAllocator failAlloc { };
+    ASSERT_EQ(initExtentAllocator(failAlloc, 512ULL, 0ULL), AllocStatus::Ok);
+    ShadowMutationContext fctx { failStore.get(), &failAlloc, 0ULL, 1ULL, nullptr, false };
+    ShadowTreeRoot fRoot { 4ULL, 0ULL, 0ULL, kBTreeLeafLevel, { } };
+    failRam->failAfter = 0;
+    EXPECT_EQ(insertShadow(fctx, fRoot, makeEntry(4ULL, 1ULL, 50ULL, 1ULL), fRoot), TreeStatus::OutOfSpace);
+    failRam->failAfter = 10000;
+    for (uint64_t k = 1ULL; k <= 64ULL; ++k) {
+        ShadowTreeRoot fn { };
+        ASSERT_EQ(insertShadow(fctx, fRoot, makeEntry(4ULL, k, 50ULL + k, 1ULL), fn), TreeStatus::Ok);
+        fRoot = fn;
+    }
+    fctx.committedGeneration = 1ULL;
+    fctx.nextGeneration      = 2ULL;
+    // Fail mid-path on insertShadow (after writing leaf, before writing parent).
+    failRam->writes    = 0;
+    failRam->failAfter = 1;
+    ShadowTreeRoot fTmp { };
+    EXPECT_EQ(insertShadow(fctx, fRoot, makeEntry(4ULL, 100ULL, 999ULL, 2ULL), fTmp), TreeStatus::OutOfSpace);
+    // Fail mid-path on removeShadow (after writing leaf, before writing parent).
+    failRam->writes    = 0;
+    failRam->failAfter = 1;
+    EXPECT_EQ(removeShadow(fctx, fRoot, { 4ULL, 2ULL }, fTmp), TreeStatus::OutOfSpace);
+    // Succeed right-sibling borrow then trigger RAM rollback.
+    failRam->failAfter = 10000;
+    ASSERT_EQ(removeShadow(fctx, fRoot, { 4ULL, 2ULL }, fTmp), TreeStatus::Ok);
+    BTreeChildPtr fVal { };
+    EXPECT_EQ(lookup(*failStore, fTmp, { 4ULL, 2ULL }, fVal), TreeStatus::NotFound);
+    EXPECT_EQ(lookup(*failStore, fTmp, { 4ULL, 64ULL }, fVal), TreeStatus::Ok);
+    // Also exercise RAM-mode writeShadowTreeNode OutOfSpace path.
+    auto ramFull   = std::make_unique<ShadowBlockStore>();
+    ramFull->count = ironduke::cow::kMaxShadowStoreBlocks;
+    ShadowMutationContext fullCtx { ramFull.get(), &failAlloc, 1ULL, 2ULL, nullptr, false };
+    BTreeNode fullNode { };
+    BTreeChildPtr fullPtr { };
+    EXPECT_EQ(writeShadowTreeNode(fullCtx, fullNode, fullPtr), TreeStatus::OutOfSpace);
 }
 
 } // namespace

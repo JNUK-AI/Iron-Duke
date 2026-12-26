@@ -11,8 +11,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             = (size > ironduke::boot::kGptSectorBytes) ? (data + ironduke::boot::kGptSectorBytes) : nullptr;
         const size_t entryLen
             = (size > ironduke::boot::kGptSectorBytes) ? (size - ironduke::boot::kGptSectorBytes) : 0U;
+        const size_t headerLen = (size < ironduke::boot::kGptSectorBytes) ? size : ironduke::boot::kGptSectorBytes;
         ironduke::boot::GptPartitionSpan span { };
-        (void)ironduke::boot::locateIronDukePartition(data, entries, entryLen, nullptr, span);
+        (void)ironduke::boot::locateIronDukePartition(data, entries, entryLen, nullptr, span, headerLen);
     }
 
     ironduke::boot::BootModuleWire wire { };

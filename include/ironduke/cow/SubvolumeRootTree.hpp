@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ironduke/cow/ShadowBTree.hpp"
 #include "ironduke/disk/DiskGeometry.hpp"
 #include "ironduke/security/Blake3Hasher.hpp"
 
@@ -59,13 +60,17 @@ struct SubvolumeRootEntry {
     bool active { false };
 };
 
-/// @brief Fixed-capacity directory mapping `64`-bit subvolume IDs to independent roots.
+/// @brief Directory mapping `64`-bit subvolume IDs to independent roots over array or `ShadowBTree`.
 /// @satisfies REQ-ID-003-06
 struct SubvolumeRootTree {
-    /// @brief Active and unused subvolume root entries.
+    /// @brief Active and unused subvolume root entries for standalone mode.
     SubvolumeRootEntry entries[kMaxSubvolumeRoots] { };
     /// @brief Count of currently active subvolume roots.
     size_t count { 0U };
+    /// @brief Optional shadow `B+tree` mutation context backing unbounded subvolume roots.
+    ShadowMutationContext* shadowCtx { nullptr };
+    /// @brief Active shadow `B+tree` root used when `shadowCtx` is non-null.
+    ShadowTreeRoot btreeRoot { };
 };
 
 /// @brief Validate identifier, root block address, and `63`-bit generation bounds.
@@ -114,11 +119,33 @@ struct SubvolumeRootTree {
 /// @param id Target `64`-bit subvolume identifier.
 /// @param outEntry Output copy populated on `SubvolumeStatus::Ok`.
 /// @return `SubvolumeStatus::Ok`, `InvalidArgs`, or `NotFound`.
-[[nodiscard]] constexpr SubvolumeStatus findRoot(
+[[nodiscard]] inline SubvolumeStatus findRoot(
     const SubvolumeRootTree& tree, SubvolumeId id, SubvolumeRootEntry& outEntry) noexcept
 {
     if (id.value == 0ULL) {
         return SubvolumeStatus::InvalidArgs;
+    }
+    if (tree.shadowCtx != nullptr) {
+        if (tree.shadowCtx->store == nullptr) {
+            return SubvolumeStatus::InvalidArgs;
+        }
+        BTreeChildPtr val { };
+        const TreeStatus rc = lookup(*tree.shadowCtx->store, tree.btreeRoot, { 0ULL, id.value }, val);
+        if (rc != TreeStatus::Ok) {
+            return SubvolumeStatus::NotFound;
+        }
+        uint64_t gen = 0ULL;
+        bool ro      = false;
+        if (!unpackSubvolumeLeaf(val.generation, gen, ro)) {
+            return SubvolumeStatus::InvalidArgs;
+        }
+        outEntry.id           = id;
+        outEntry.rootBlockIdx = val.blockIdx;
+        outEntry.generation   = gen;
+        outEntry.rootDigest   = val.digest;
+        outEntry.readOnly     = ro;
+        outEntry.active       = true;
+        return SubvolumeStatus::Ok;
     }
     for (size_t i = 0U; i < kMaxSubvolumeRoots; ++i) {
         if (tree.entries[i].active && (tree.entries[i].id.value == id.value)) {
@@ -134,25 +161,47 @@ struct SubvolumeRootTree {
 /// @param tree Subvolume root directory updated in place.
 /// @param entry Validated subvolume root record to insert or update.
 /// @return `SubvolumeStatus::Ok`, `InvalidArgs`, `ReadOnlyViolation`, or `TableFull`.
-[[nodiscard]] constexpr SubvolumeStatus upsertRoot(SubvolumeRootTree& tree, const SubvolumeRootEntry& entry) noexcept
+// clean-allow: CC-004
+[[nodiscard]] inline SubvolumeStatus upsertRoot(SubvolumeRootTree& tree, const SubvolumeRootEntry& entry) noexcept
 {
     if (!isValidSubvolumeEntry(entry)) {
         return SubvolumeStatus::InvalidArgs;
     }
+    if (tree.shadowCtx != nullptr) {
+        if ((tree.shadowCtx->store == nullptr) || (tree.shadowCtx->allocator == nullptr)) {
+            return SubvolumeStatus::InvalidArgs;
+        }
+        BTreeChildPtr existing { };
+        const BTreeKey key { 0ULL, entry.id.value };
+        const bool exists = (lookup(*tree.shadowCtx->store, tree.btreeRoot, key, existing) == TreeStatus::Ok);
+        uint64_t oldGen   = 0ULL;
+        bool oldRo        = false;
+        if (exists && unpackSubvolumeLeaf(existing.generation, oldGen, oldRo) && oldRo) {
+            return SubvolumeStatus::ReadOnlyViolation;
+        }
+        uint64_t packed = 0ULL;
+        static_cast<void>(packSubvolumeLeaf(entry.generation, entry.readOnly, packed));
+        ShadowTreeRoot nextRoot { };
+        if (insertShadow(
+                *tree.shadowCtx, tree.btreeRoot, { key, { entry.rootBlockIdx, packed, entry.rootDigest } }, nextRoot)
+            != TreeStatus::Ok) {
+            return SubvolumeStatus::TableFull;
+        }
+        tree.btreeRoot = nextRoot;
+        tree.count += exists ? 0U : 1U;
+        return SubvolumeStatus::Ok;
+    }
     size_t freeSlot = kMaxSubvolumeRoots;
     for (size_t i = 0U; i < kMaxSubvolumeRoots; ++i) {
-        SubvolumeRootEntry& cur = tree.entries[i];
-        if (cur.active && (cur.id.value == entry.id.value)) {
-            if (cur.readOnly) {
+        if (tree.entries[i].active && (tree.entries[i].id.value == entry.id.value)) {
+            if (tree.entries[i].readOnly) {
                 return SubvolumeStatus::ReadOnlyViolation;
             }
-            cur        = entry;
-            cur.active = true;
+            tree.entries[i]        = entry;
+            tree.entries[i].active = true;
             return SubvolumeStatus::Ok;
         }
-        if (!cur.active && (freeSlot == kMaxSubvolumeRoots)) {
-            freeSlot = i;
-        }
+        freeSlot = (!tree.entries[i].active && (freeSlot == kMaxSubvolumeRoots)) ? i : freeSlot;
     }
     if (freeSlot == kMaxSubvolumeRoots) {
         return SubvolumeStatus::TableFull;
@@ -168,10 +217,33 @@ struct SubvolumeRootTree {
 /// @param tree Subvolume root directory updated in place.
 /// @param id Target subvolume identifier to remove.
 /// @return `SubvolumeStatus::Ok`, `InvalidArgs`, `NotFound`, or `ReadOnlyViolation`.
-[[nodiscard]] constexpr SubvolumeStatus removeRoot(SubvolumeRootTree& tree, SubvolumeId id) noexcept
+// clean-allow: CC-004
+[[nodiscard]] inline SubvolumeStatus removeRoot(SubvolumeRootTree& tree, SubvolumeId id) noexcept
 {
     if (id.value == 0ULL) {
         return SubvolumeStatus::InvalidArgs;
+    }
+    if (tree.shadowCtx != nullptr) {
+        if ((tree.shadowCtx->store == nullptr) || (tree.shadowCtx->allocator == nullptr)) {
+            return SubvolumeStatus::InvalidArgs;
+        }
+        BTreeChildPtr existing { };
+        const BTreeKey key { 0ULL, id.value };
+        if (lookup(*tree.shadowCtx->store, tree.btreeRoot, key, existing) != TreeStatus::Ok) {
+            return SubvolumeStatus::NotFound;
+        }
+        uint64_t oldGen = 0ULL;
+        bool oldRo      = false;
+        if (unpackSubvolumeLeaf(existing.generation, oldGen, oldRo) && oldRo) {
+            return SubvolumeStatus::ReadOnlyViolation;
+        }
+        ShadowTreeRoot nextRoot { };
+        if (removeShadow(*tree.shadowCtx, tree.btreeRoot, key, nextRoot) != TreeStatus::Ok) {
+            return SubvolumeStatus::NotFound;
+        }
+        tree.btreeRoot = nextRoot;
+        --tree.count;
+        return SubvolumeStatus::Ok;
     }
     for (size_t i = 0U; i < kMaxSubvolumeRoots; ++i) {
         SubvolumeRootEntry& cur = tree.entries[i];

@@ -3,6 +3,7 @@
 #include "ironduke/access/CapabilityBadge.hpp"
 #include "ironduke/access/PosixDacEvaluator.hpp"
 #include "ironduke/posix/InodeRecord.hpp"
+#include "ironduke/posix/NamespaceMutations.hpp"
 #include "ironduke/security/Blake3Hasher.hpp"
 
 #include <stddef.h>
@@ -37,6 +38,8 @@ struct AuthorityContext {
     bool targetInsideBadgeSubtree { false };
     /// @brief Additional explicit capability rights required beyond `DAC` flags.
     uint32_t requiredBadgeRights { 0U };
+    /// @brief Optional namespace verifying real subtree ancestry instead of caller booleans.
+    const posix::MutableNamespace* ns { nullptr };
 };
 
 /// @brief Detailed decision recording both independent gate outcomes and final grant flag.
@@ -74,6 +77,21 @@ struct AuthorityDecision {
     return rights;
 }
 
+/// @brief Verify that `targetInode` resides inside the subtree rooted at `badgeRootInode`.
+/// @satisfies REQ-ID-005-03
+/// @param ns Mutable namespace providing directory parent links.
+/// @param badgeRootInode Root inode bounding the capability badge scope.
+/// @param targetInode Candidate target inode accessed by the caller.
+/// @return True when `badgeRootInode` equals or precedes `targetInode`.
+[[nodiscard]] constexpr bool verifyBadgeSubtreeConfinement(
+    const posix::MutableNamespace& ns, posix::InodeId badgeRootInode, posix::InodeId targetInode) noexcept
+{
+    if ((badgeRootInode.value == 0ULL) || (targetInode.value == 0ULL)) {
+        return false;
+    }
+    return posix::isDirectoryAncestor(ns, badgeRootInode, targetInode);
+}
+
 /// @brief Authorise an operation only when badge verification and `POSIX` `DAC` both pass.
 /// @satisfies REQ-ID-005-03
 /// @param ctx Authority context containing key, epoch, subvolume, and subtree proof.
@@ -93,7 +111,10 @@ struct AuthorityDecision {
     const uint32_t neededRights = ctx.requiredBadgeRights | minimumBadgeRightsForDac(dacReq);
     decision.badgeOutcome       = verifyBadge(ctx.badgeKey, badge, ctx.targetSubvolumeId, ctx.minEpoch, neededRights);
     decision.dacOutcome         = evaluatePosixDac(creds, targetInode, dacReq);
-    if (!ctx.targetInsideBadgeSubtree) {
+    const bool insideSubtree    = (ctx.ns != nullptr)
+        ? verifyBadgeSubtreeConfinement(*ctx.ns, badge.subtreeRootInode, targetInode.id)
+        : ctx.targetInsideBadgeSubtree;
+    if (!insideSubtree) {
         decision.badgeOutcome = BadgeStatus::ScopeMismatch;
         decision.verdict      = GateVerdict::DeniedByBadge;
         return decision;

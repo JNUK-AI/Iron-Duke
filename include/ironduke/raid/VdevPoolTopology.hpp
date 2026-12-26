@@ -97,6 +97,8 @@ struct PoolTopology {
     uint8_t expectedMembers { 0U };
     /// @brief Count of member drives bound during discovery.
     uint8_t boundMembers { 0U };
+    /// @brief Count of valid older-generation drives excluded from active assembly.
+    uint8_t staleMembers { 0U };
     /// @brief Shared split metadata and data redundancy policy.
     PoolRedundancyPolicy policy { };
     /// @brief Flags marking which canonical slots bound a verified drive.
@@ -244,12 +246,12 @@ struct PoolTopology {
     return true;
 }
 
-/// @brief Assemble up to `16` member labels into canonical slots regardless of port order.
+/// @brief Assemble coherent member labels into canonical slots while tolerating stale drives inside quorum.
 /// @satisfies REQ-ID-012-01
 /// @param discovered Array of decoded `VDEV` labels in arbitrary port order.
 /// @param discoveredCount Number of discovered labels (`1..16`).
 /// @param outTopology Destination canonical topology map.
-/// @return `TopologyStatus::Ok` when all labels are verified and coherent.
+/// @return `TopologyStatus::Ok` when coherent labels satisfy both redundancy quorums.
 // clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr TopologyStatus assemblePool(
     const VdevUuidLabel* discovered, size_t discoveredCount, PoolTopology& outTopology) noexcept
@@ -258,6 +260,8 @@ struct PoolTopology {
     if ((discovered == nullptr) || (discoveredCount == 0U) || (discoveredCount > kMaxPoolDevices)) {
         return TopologyStatus::InvalidInput;
     }
+    bool seenSlot[kMaxPoolDevices] { };
+    uint64_t maxGen = 0ULL;
     for (size_t portIdx = 0U; portIdx < discoveredCount; ++portIdx) {
         const VdevUuidLabel& cur = discovered[portIdx];
         if (!validateVdevLabelFields(cur)) {
@@ -275,11 +279,9 @@ struct PoolTopology {
             return TopologyStatus::CorruptLabel;
         }
         if (portIdx == 0U) {
-            outTopology.poolUuid           = cur.poolUuid;
-            outTopology.activeGeneration   = cur.labelGeneration;
-            outTopology.usableMemberBlocks = cur.memberBlocks;
-            outTopology.expectedMembers    = cur.expectedMembers;
-            outTopology.policy             = PoolRedundancyPolicy { cur.metadataProfile, cur.dataProfile };
+            outTopology.poolUuid        = cur.poolUuid;
+            outTopology.expectedMembers = cur.expectedMembers;
+            outTopology.policy          = PoolRedundancyPolicy { cur.metadataProfile, cur.dataProfile };
         } else {
             if (!uuidEqual(cur.poolUuid, outTopology.poolUuid)) {
                 return TopologyStatus::PoolUuidMismatch;
@@ -289,25 +291,59 @@ struct PoolTopology {
                 || (cur.dataProfile != outTopology.policy.dataProfile)) {
                 return TopologyStatus::PolicyMismatch;
             }
-            if (cur.labelGeneration != outTopology.activeGeneration) {
-                return TopologyStatus::DuplicateOrStaleSlot;
-            }
-            if (cur.memberBlocks < outTopology.usableMemberBlocks) {
-                outTopology.usableMemberBlocks = cur.memberBlocks;
-            }
         }
-        if (outTopology.slotPresent[cur.memberSlot]) {
+        if (seenSlot[cur.memberSlot]) {
             return TopologyStatus::DuplicateOrStaleSlot;
         }
-        for (uint8_t s = 0U; s < kMaxPoolDevices; ++s) {
-            if (outTopology.slotPresent[s] && uuidEqual(outTopology.slotMemberUuids[s], cur.memberUuid)) {
+        for (size_t prev = 0U; prev < portIdx; ++prev) {
+            if (uuidEqual(discovered[prev].memberUuid, cur.memberUuid)) {
                 return TopologyStatus::DuplicateMemberUuid;
             }
+        }
+        seenSlot[cur.memberSlot] = true;
+        if (cur.labelGeneration > maxGen) {
+            maxGen = cur.labelGeneration;
+        }
+    }
+    outTopology.activeGeneration   = maxGen;
+    outTopology.usableMemberBlocks = UINT64_MAX;
+    for (size_t portIdx = 0U; portIdx < discoveredCount; ++portIdx) {
+        const VdevUuidLabel& cur = discovered[portIdx];
+        if (cur.labelGeneration != maxGen) {
+            ++outTopology.staleMembers;
+            continue;
+        }
+        if (cur.memberBlocks < outTopology.usableMemberBlocks) {
+            outTopology.usableMemberBlocks = cur.memberBlocks;
         }
         outTopology.slotPresent[cur.memberSlot]     = true;
         outTopology.slotToPortIndex[cur.memberSlot] = static_cast<uint8_t>(portIdx);
         outTopology.slotMemberUuids[cur.memberSlot] = cur.memberUuid;
         ++outTopology.boundMembers;
+    }
+    const RaidProfile profiles[2] = { outTopology.policy.metadataProfile, outTopology.policy.dataProfile };
+    for (size_t p = 0U; p < 2U; ++p) {
+        const RaidProfile prof = profiles[p];
+        const uint8_t missing  = static_cast<uint8_t>(outTopology.expectedMembers - outTopology.boundMembers);
+        bool quorumOk          = false;
+        if ((prof == RaidProfile::Single) || (prof == RaidProfile::Jbod) || (prof == RaidProfile::Raid0)) {
+            quorumOk = (missing == 0U);
+        } else if (prof == RaidProfile::Raid1) {
+            quorumOk = (outTopology.boundMembers >= 1U);
+        } else if (prof == RaidProfile::Raid10) {
+            quorumOk = true;
+            for (uint8_t m = 0U; m < outTopology.expectedMembers; m = static_cast<uint8_t>(m + 2U)) {
+                if (!outTopology.slotPresent[m] && !outTopology.slotPresent[m + 1U]) {
+                    quorumOk = false;
+                }
+            }
+        } else {
+            quorumOk = (missing <= parityShardsForProfile(prof));
+        }
+        if (!quorumOk) {
+            outTopology = PoolTopology { };
+            return TopologyStatus::DuplicateOrStaleSlot;
+        }
     }
     return TopologyStatus::Ok;
 }

@@ -18,8 +18,8 @@ inline constexpr size_t kGptSectorBytes = 512U;
 /// @brief Fixed wire size in bytes of one standard `GPT` partition entry.
 inline constexpr size_t kGptEntryBytes = 128U;
 
-/// @brief Maximum partition entries scanned by the bounded pre-kernel locator.
-inline constexpr size_t kMaxGptEntries = 32U;
+/// @brief Maximum partition entries scanned by the standard `UEFI` `GPT` locator.
+inline constexpr size_t kMaxGptEntries = 128U;
 
 /// @brief Standard `GPT` header magic signature (`"EFI PART"` little-endian).
 inline constexpr uint64_t kGptSignature = 0x5452415020494645ULL;
@@ -266,13 +266,15 @@ constexpr void buildGptTableWire(const GptPartitionSpan* entries, size_t entryCo
 /// @param entriesLen Byte length available in `entriesWire`.
 /// @param requiredUnique Optional unique `GUID` filter (`nullptr` matches any unique `GUID`).
 /// @param outSpan Output validated partition span populated on `GptLocatorStatus::Ok`.
+/// @param headerLen Available byte length in `headerWire` (defaults to `kGptHeaderBytes`).
 /// @return `GptLocatorStatus::Ok` or fail-closed error status.
-// clean-allow: CC-001, CC-004
+// clean-allow: CC-001, CC-002, CC-004
 [[nodiscard]] constexpr GptLocatorStatus locateIronDukePartition(const uint8_t* headerWire, const uint8_t* entriesWire,
-    size_t entriesLen, const GptGuid* requiredUnique, GptPartitionSpan& outSpan) noexcept
+    size_t entriesLen, const GptGuid* requiredUnique, GptPartitionSpan& outSpan,
+    size_t headerLen = kGptHeaderBytes) noexcept
 {
     uint64_t meta[5] { };
-    const GptLocatorStatus hdrRc = verifyGptHeaderCrc(headerWire, kGptHeaderBytes, meta);
+    const GptLocatorStatus hdrRc = verifyGptHeaderCrc(headerWire, headerLen, meta);
     if (hdrRc != GptLocatorStatus::Ok) {
         return hdrRc;
     }

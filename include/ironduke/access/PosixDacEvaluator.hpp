@@ -69,6 +69,8 @@ struct DacRequest {
     uint32_t parentDirMode { 0U };
     /// @brief Owner user identifier of the enclosing parent directory.
     uint32_t parentDirOwnerUid { 0U };
+    /// @brief Owner group identifier of the enclosing parent directory.
+    uint32_t parentDirOwnerGid { 0U };
 };
 
 /// @brief Test whether caller primary or supplementary groups match `targetGid`.
@@ -140,16 +142,21 @@ struct DacRequest {
     if (!passesStickyBitGuard(creds, targetInode, req)) {
         return DacStatus::StickyDenied;
     }
+    posix::InodeRecord parentInode { };
+    parentInode.kind                = posix::PosixNodeKind::Directory;
+    parentInode.mode                = req.parentDirMode;
+    parentInode.ownerUid            = req.parentDirOwnerUid;
+    parentInode.ownerGid            = req.parentDirOwnerGid;
+    const posix::InodeRecord& check = req.isDeleteOrRename ? parentInode : targetInode;
+    const uint32_t needMask         = req.isDeleteOrRename ? (kAccessWrite | kAccessExec) : req.requestedMask;
     if (creds.effectiveUid == 0U) {
-        if ((req.requestedMask & kAccessExec) == 0U) {
-            return DacStatus::Allowed;
-        }
-        const bool anyExec = (targetInode.mode & 0x0049U) != 0U;
-        return ((targetInode.kind == posix::PosixNodeKind::Directory) || anyExec) ? DacStatus::Allowed
-                                                                                  : DacStatus::Denied;
+        const bool anyExec = (check.mode & 0x0049U) != 0U;
+        return (((needMask & kAccessExec) == 0U) || (check.kind == posix::PosixNodeKind::Directory) || anyExec)
+            ? DacStatus::Allowed
+            : DacStatus::Denied;
     }
-    const uint32_t classBits = extractEffectiveClassBits(creds, targetInode);
-    return ((classBits & req.requestedMask) == req.requestedMask) ? DacStatus::Allowed : DacStatus::Denied;
+    const uint32_t classBits = extractEffectiveClassBits(creds, check);
+    return ((classBits & needMask) == needMask) ? DacStatus::Allowed : DacStatus::Denied;
 }
 
 /// @brief Clear set-user-identifier and set-group-identifier bits on unprivileged writes.

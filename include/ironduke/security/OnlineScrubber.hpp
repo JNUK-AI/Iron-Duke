@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ironduke/disk/BlockDeviceContract.hpp"
 #include "ironduke/security/Blake3Hasher.hpp"
 #include "ironduke/security/MerkleVerifier.hpp"
 #include "ironduke/security/ReedSolomonParity.hpp"
@@ -78,6 +79,14 @@ struct ScrubStripeDescriptor {
     StripeView blocks { };
     /// @brief Simulated or device write-back acknowledgement for healed stripes.
     bool rewriteSucceeded { true };
+    /// @brief Observed data shard identities enabling misdirected-block checks.
+    BlockIdentity actualDataIdentities[kMaxDataShards] { };
+    /// @brief True when callers supply observed shard identities in `actualDataIdentities`.
+    bool hasActualIdentities { false };
+    /// @brief Physical block indices backing each data shard for device write-back.
+    uint64_t dataPhysicalBlocks[kMaxDataShards] { };
+    /// @brief Physical block indices backing each parity shard for device write-back.
+    uint64_t parityPhysicalBlocks[kMaxParityShards] { };
 };
 
 /// @brief Verify every data and parity block in `stripe` and clear damaged flags.
@@ -99,8 +108,9 @@ struct ScrubStripeDescriptor {
             continue;
         }
         disk::BlockBuffer scratch { };
-        const VerifyStatus st = verifyBlock(
-            *stripe.blocks.dataBlocks[d], stripe.dataPointers[d], stripe.dataPointers[d].identity, scratch);
+        const BlockIdentity actualId
+            = stripe.hasActualIdentities ? stripe.actualDataIdentities[d] : stripe.dataPointers[d].identity;
+        const VerifyStatus st = verifyBlock(*stripe.blocks.dataBlocks[d], stripe.dataPointers[d], actualId, scratch);
         volatileZero(scratch.bytes, sizeof(scratch.bytes));
         ++verified;
         if (st != VerifyStatus::Ok) {
@@ -221,6 +231,82 @@ inline void scrubSingleStripe(ScrubStripeDescriptor& stripe, ScrubBatchReport& r
     }
     for (size_t i = 0U; i < stripeCount; ++i) {
         scrubSingleStripe(stripes[i], outReport);
+    }
+    return outReport.outcome;
+}
+
+/// @brief Scrub a batch of stripes and persist healed shards onto `dev`.
+/// @satisfies REQ-ID-002-07
+/// @tparam Dev Block device adapter satisfying `disk::BlockDevice`.
+/// @param dev Target block device receiving healed shard writes and flush barriers.
+/// @param stripes Array of stripe descriptors (`1..kMaxScrubBatchStripes`).
+/// @param stripeCount Number of stripes in `stripes`.
+/// @param outReport Output aggregate report for the batch.
+/// @return Batch summary outcome code.
+template <disk::BlockDevice Dev>
+// clean-allow: CC-001, CC-004
+[[nodiscard]] inline ScrubOutcome scrubBatchOnDevice(
+    Dev& dev, ScrubStripeDescriptor* stripes, size_t stripeCount, ScrubBatchReport& outReport) noexcept
+{
+    outReport = ScrubBatchReport { };
+    if ((stripes == nullptr) || (stripeCount == 0U) || (stripeCount > kMaxScrubBatchStripes) || !dev.isInitialised()) {
+        outReport.outcome = ScrubOutcome::InvalidBatch;
+        return ScrubOutcome::InvalidBatch;
+    }
+    for (size_t i = 0U; i < stripeCount; ++i) {
+        ScrubStripeDescriptor& st = stripes[i];
+        ++outReport.stripesScanned;
+        if (!validateParityConfig(st.parityConfig)) {
+            appendScrubError(
+                outReport, ScrubErrorRecord { st.stripeIndex, 0U, 0U, ParityStatus::InvalidConfig, false });
+            continue;
+        }
+        uint8_t badData   = 0U;
+        uint8_t badParity = 0U;
+        outReport.blocksVerified += inspectStripeIntegrity(st, badData, badParity);
+        if ((badData == 0U) && (badParity == 0U)) {
+            continue;
+        }
+        bool needData[kMaxDataShards] { };
+        bool needPar[kMaxParityShards] { };
+        for (size_t d = 0U; d < st.parityConfig.dataShards; ++d) {
+            needData[d] = !st.blocks.dataPresent[d];
+        }
+        for (size_t p = 0U; p < st.parityConfig.parityShards; ++p) {
+            needPar[p] = !st.blocks.parityPresent[p];
+        }
+        uint32_t healed       = 0U;
+        const ParityStatus ps = healVerifiedStripe(st, healed);
+        if (ps != ParityStatus::Ok) {
+            appendScrubError(outReport, ScrubErrorRecord { st.stripeIndex, badData, badParity, ps, false });
+            continue;
+        }
+        bool writeOk = true;
+        for (size_t d = 0U; d < st.parityConfig.dataShards; ++d) {
+            if (needData[d] && (st.blocks.dataBlocks[d] != nullptr)) {
+                writeOk = writeOk
+                    && (disk::writeBlock(dev, { st.dataPhysicalBlocks[d] }, *st.blocks.dataBlocks[d])
+                        == disk::TransferStatus::Ok);
+            }
+        }
+        for (size_t p = 0U; p < st.parityConfig.parityShards; ++p) {
+            if (needPar[p] && (st.blocks.parityBlocks[p] != nullptr)) {
+                writeOk = writeOk
+                    && (disk::writeBlock(dev, { st.parityPhysicalBlocks[p] }, *st.blocks.parityBlocks[p])
+                        == disk::TransferStatus::Ok);
+            }
+        }
+        writeOk             = writeOk && dev.flush();
+        st.rewriteSucceeded = writeOk;
+        if (!writeOk) {
+            appendScrubError(
+                outReport, ScrubErrorRecord { st.stripeIndex, badData, badParity, ParityStatus::Ok, true });
+            continue;
+        }
+        outReport.blocksHealed += healed;
+        if (outReport.outcome == ScrubOutcome::Clean) {
+            outReport.outcome = ScrubOutcome::Healed;
+        }
     }
     return outReport.outcome;
 }

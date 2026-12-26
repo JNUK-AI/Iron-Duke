@@ -14,6 +14,7 @@
 #include <cstring>
 #include <memory>
 #include <stdint.h>
+#include <vector>
 
 namespace {
 
@@ -22,6 +23,7 @@ using ironduke::cow::ExtentAllocator;
 using ironduke::cow::ExtentRange;
 using ironduke::cow::initExtentAllocator;
 using ironduke::cow::SubvolumeId;
+using ironduke::disk::BlockBuffer;
 using ironduke::posix::appendStream;
 using ironduke::posix::bindBlockExtent;
 using ironduke::posix::BlockLookupResult;
@@ -680,6 +682,101 @@ TEST(Phase005Fault, RenameCycleRejectedWithTreeIntactAndRollback)
     InodeRecord rbDst         = makeRegularInode(41ULL, 2ULL);
     EXPECT_EQ(cloneFileExtents(alloc, rbSrc, rbSrcMap, rbDst, rbDstMap).status, ReflinkStatus::ExtentError);
     EXPECT_EQ(alloc.entries[0].refCount, 1ULL);
+}
+
+TEST(Phase005Integration, ShadowBTreeDirectory64BitPortalAndAtomicRename)
+{
+    // 1. DirectoryBTree backed by cow::ShadowBTree handles > 64 entries.
+    struct RamDisk {
+        std::vector<BlockBuffer> blocks;
+        bool readBlock(uint64_t idx, BlockBuffer& dst) const noexcept
+        {
+            if (idx >= blocks.size()) {
+                return false;
+            }
+            dst = blocks[idx];
+            return true;
+        }
+        bool writeBlock(uint64_t idx, const BlockBuffer& src) noexcept
+        {
+            if (idx >= blocks.size()) {
+                return false;
+            }
+            blocks[idx] = src;
+            return true;
+        }
+    };
+    auto ram = std::make_unique<RamDisk>();
+    ram->blocks.resize(4096U);
+    auto store        = std::make_unique<ironduke::cow::ShadowBlockStore>();
+    store->deviceCtx  = ram.get();
+    store->deviceRead = [](void* c, uint64_t idx, BlockBuffer& dst) noexcept -> bool {
+        return static_cast<RamDisk*>(c)->readBlock(idx, dst);
+    };
+    store->deviceWrite = [](void* c, uint64_t idx, const BlockBuffer& src) noexcept -> bool {
+        return static_cast<RamDisk*>(c)->writeBlock(idx, src);
+    };
+    ExtentAllocator dAlloc { };
+    ASSERT_EQ(initExtentAllocator(dAlloc, 4096ULL, 0ULL), AllocStatus::Ok);
+    ironduke::cow::ShadowMutationContext dCtx { store.get(), &dAlloc, 0ULL, 1ULL, nullptr, false };
+    DirectoryBTree bigDir { };
+    bigDir.shadowCtx = &dCtx;
+    for (uint32_t i = 0U; i < 100U; ++i) {
+        char nm[16] { };
+        nm[0] = 'f';
+        nm[1] = static_cast<char>('0' + (i / 10U));
+        nm[2] = static_cast<char>('0' + (i % 10U));
+        ASSERT_EQ(insertDirEntry(bigDir, nm, 3U, InodeId { 10ULL + i }, PosixNodeKind::Regular), DirStatus::Ok);
+    }
+    EXPECT_EQ(bigDir.count, 100U);
+    DirEntry hit { };
+    ASSERT_EQ(lookupDirEntry(bigDir, "f73", 3U, hit), DirStatus::Ok);
+    EXPECT_EQ(hit.targetInode.value, 83ULL);
+    ASSERT_EQ(removeDirEntry(bigDir, "f73", 3U, &hit), DirStatus::Ok);
+    EXPECT_EQ(lookupDirEntry(bigDir, "f73", 3U, hit), DirStatus::NotFound);
+    EXPECT_EQ(bigDir.count, 99U);
+
+    // 2. deviceIdForSubvolume preserves uniqueness across upper 32 bits of SubvolumeId.
+    const uint64_t devLo = deviceIdForSubvolume(0x1234ULL, SubvolumeId { 1ULL });
+    const uint64_t devHi = deviceIdForSubvolume(0x1234ULL, SubvolumeId { (1ULL << 32U) + 1ULL });
+    EXPECT_NE(devLo, devHi);
+    EXPECT_EQ(devLo & ironduke::posix::kDeviceIdPrefix, ironduke::posix::kDeviceIdPrefix);
+    EXPECT_EQ(devHi & ironduke::posix::kDeviceIdPrefix, ironduke::posix::kDeviceIdPrefix);
+
+    // 3. Reclaimed inode slots are zeroed and atomic rename replaces targets + updates parent linkCount.
+    auto ns = std::make_unique<MutableNamespace>();
+    initRootNamespace(*ns, 1ULL);
+    InodeId f1 { };
+    InodeId f2 { };
+    InodeId d1 { };
+    InodeId d2 { };
+    ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "f1", 2U, PosixNodeKind::Regular, f1), MutationStatus::Ok);
+    const size_t s1                     = findInodeSlot(*ns, f1);
+    ns->inodes[s1].inode.mode           = 0x01EDULL;
+    ns->inodes[s1].inode.inlineBytes[0] = 0xAAU;
+    ASSERT_EQ(unlinkEntry(*ns, InodeId { 1ULL }, "f1", 2U), MutationStatus::Ok);
+    ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "f1new", 5U, PosixNodeKind::Regular, f1), MutationStatus::Ok);
+    const size_t s1New = findInodeSlot(*ns, f1);
+    EXPECT_EQ(ns->inodes[s1New].inode.mode, 0x01A4U);
+    EXPECT_EQ(ns->inodes[s1New].inode.inlineBytes[0], 0U);
+
+    ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "f2", 2U, PosixNodeKind::Regular, f2), MutationStatus::Ok);
+    ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "d1", 2U, PosixNodeKind::Directory, d1), MutationStatus::Ok);
+    ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "d2", 2U, PosixNodeKind::Directory, d2), MutationStatus::Ok);
+    // Atomic file-over-file rename replacement.
+    ASSERT_EQ(renameEntry(*ns, InodeId { 1ULL }, "f1new", InodeId { 1ULL }, "f2"), MutationStatus::Ok);
+    EXPECT_EQ(findInodeSlot(*ns, f2), ironduke::posix::kMaxMutableNodes);
+    // Kind mismatch rejected; cross-directory move updates parent link counts.
+    EXPECT_EQ(renameEntry(*ns, InodeId { 1ULL }, "f2", InodeId { 1ULL }, "d1"), MutationStatus::InvalidArgs);
+    const uint64_t rootLinksBefore = ns->inodes[findInodeSlot(*ns, InodeId { 1ULL })].inode.linkCount;
+    const uint64_t d2LinksBefore   = ns->inodes[findInodeSlot(*ns, d2)].inode.linkCount;
+    ASSERT_EQ(renameEntry(*ns, InodeId { 1ULL }, "d1", d2, "d1Moved"), MutationStatus::Ok);
+    EXPECT_EQ(ns->inodes[findInodeSlot(*ns, InodeId { 1ULL })].inode.linkCount, rootLinksBefore - 1ULL);
+    EXPECT_EQ(ns->inodes[findInodeSlot(*ns, d2)].inode.linkCount, d2LinksBefore + 1ULL);
+    // Replacing a non-empty directory fails with NotEmpty.
+    InodeId d3 { };
+    ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "d3", 2U, PosixNodeKind::Directory, d3), MutationStatus::Ok);
+    EXPECT_EQ(renameEntry(*ns, InodeId { 1ULL }, "d3", InodeId { 1ULL }, "d2"), MutationStatus::NotEmpty);
 }
 
 } // namespace

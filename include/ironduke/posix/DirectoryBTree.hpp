@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ironduke/cow/ShadowBTree.hpp"
 #include "ironduke/posix/InodeRecord.hpp"
 #include "ironduke/security/Blake3Hasher.hpp"
 #include "ironduke/security/MerkleVerifier.hpp"
@@ -56,7 +57,7 @@ struct DirEntry {
     char name[kMaxNameBytes + 1U] { };
 };
 
-/// @brief Bounded hash-indexed directory container resolving names by hash and exact bytes.
+/// @brief Directory container supporting standalone array or `cow::ShadowBTree` backing.
 /// @satisfies REQ-ID-004-02
 struct DirectoryBTree {
     /// @brief Owning directory inode identifier.
@@ -65,8 +66,12 @@ struct DirectoryBTree {
     uint64_t subvolumeId { 0ULL };
     /// @brief Count of currently active entries.
     size_t count { 0U };
-    /// @brief Fixed array of directory slots supporting hash collision coexistence.
+    /// @brief Fixed array of directory slots supporting standalone collision coexistence.
     DirEntry entries[kMaxDirectoryEntries] { };
+    /// @brief Optional shadow `B+tree` mutation context backing unbounded directory entries.
+    cow::ShadowMutationContext* shadowCtx { nullptr };
+    /// @brief Active shadow `B+tree` root descriptor when `shadowCtx` is non-null.
+    cow::ShadowTreeRoot btreeRoot { };
 };
 
 /// @brief Reject empty, oversized, dot, slash-bearing, or null-bearing directory names.
@@ -192,12 +197,42 @@ struct DirectoryBTree {
 /// @param target Target inode identifier.
 /// @param kind Cached `POSIX` node kind.
 /// @return `DirStatus::Ok`, `InvalidName`, `AlreadyExists`, or `DirectoryFull`.
-// clean-allow: CC-004
-[[nodiscard]] constexpr DirStatus insertDirEntry(
+// clean-allow: CC-001, CC-004
+[[nodiscard]] inline DirStatus insertDirEntry(
     DirectoryBTree& dir, const char* name, size_t len, InodeId target, PosixNodeKind kind) noexcept
 {
     if (!isValidEntryName(name, len) || (target.value == 0ULL)) {
         return DirStatus::InvalidName;
+    }
+    if (dir.shadowCtx != nullptr) {
+        if ((dir.shadowCtx->store == nullptr) || (dir.shadowCtx->allocator == nullptr)) {
+            return DirStatus::InvalidName;
+        }
+        uint8_t buf[kMaxNameBytes] { };
+        for (size_t i = 0U; i < len; ++i) {
+            buf[i] = static_cast<uint8_t>(name[i]);
+        }
+        const security::Digest256 dig = security::hashBytes(buf, len);
+        uint64_t lo                   = 0ULL;
+        uint64_t hi                   = 0ULL;
+        for (size_t b = 0U; b < 8U; ++b) {
+            lo = lo | (static_cast<uint64_t>(dig.bytes[b]) << (b * 8U));
+            hi = hi | (static_cast<uint64_t>(dig.bytes[8U + b]) << (b * 8U));
+        }
+        const cow::BTreeKey bKey { hi, lo };
+        cow::BTreeChildPtr existing { };
+        if (cow::lookup(*dir.shadowCtx->store, dir.btreeRoot, bKey, existing) == cow::TreeStatus::Ok) {
+            return DirStatus::AlreadyExists;
+        }
+        const uint64_t meta = (static_cast<uint64_t>(kind) << 8U) | static_cast<uint64_t>(len);
+        cow::ShadowTreeRoot nextRoot { };
+        if (cow::insertShadow(*dir.shadowCtx, dir.btreeRoot, { bKey, { target.value, meta, dig } }, nextRoot)
+            != cow::TreeStatus::Ok) {
+            return DirStatus::DirectoryFull;
+        }
+        dir.btreeRoot = nextRoot;
+        ++dir.count;
+        return DirStatus::Ok;
     }
     const uint64_t key = hashEntryName(name, len);
     size_t freeSlot    = kMaxDirectoryEntries;
@@ -243,11 +278,44 @@ struct DirectoryBTree {
 /// @param len Byte length of `name`.
 /// @param outEntry Output copy populated on exact match.
 /// @return `DirStatus::Ok`, `InvalidName`, or `NotFound`.
-[[nodiscard]] constexpr DirStatus lookupDirEntry(
+// clean-allow: CC-001, CC-004
+[[nodiscard]] inline DirStatus lookupDirEntry(
     const DirectoryBTree& dir, const char* name, size_t len, DirEntry& outEntry) noexcept
 {
     if (!isValidEntryName(name, len)) {
         return DirStatus::InvalidName;
+    }
+    if (dir.shadowCtx != nullptr) {
+        if (dir.shadowCtx->store == nullptr) {
+            return DirStatus::NotFound;
+        }
+        uint8_t buf[kMaxNameBytes] { };
+        for (size_t i = 0U; i < len; ++i) {
+            buf[i] = static_cast<uint8_t>(name[i]);
+        }
+        const security::Digest256 dig = security::hashBytes(buf, len);
+        uint64_t lo                   = 0ULL;
+        uint64_t hi                   = 0ULL;
+        for (size_t b = 0U; b < 8U; ++b) {
+            lo = lo | (static_cast<uint64_t>(dig.bytes[b]) << (b * 8U));
+            hi = hi | (static_cast<uint64_t>(dig.bytes[8U + b]) << (b * 8U));
+        }
+        cow::BTreeChildPtr val { };
+        if (cow::lookup(*dir.shadowCtx->store, dir.btreeRoot, { hi, lo }, val) != cow::TreeStatus::Ok) {
+            return DirStatus::NotFound;
+        }
+        if (!security::constantTimeDigestEqual(val.digest, dig)) {
+            return DirStatus::NotFound;
+        }
+        outEntry.nameHash    = lo;
+        outEntry.targetInode = InodeId { val.blockIdx };
+        outEntry.kind        = static_cast<PosixNodeKind>((val.generation >> 8U) & 0xFFU);
+        outEntry.nameLength  = static_cast<uint8_t>(len);
+        outEntry.active      = true;
+        for (size_t c = 0U; c < kMaxNameBytes + 1U; ++c) {
+            outEntry.name[c] = (c < len) ? name[c] : '\0';
+        }
+        return DirStatus::Ok;
     }
     const uint64_t key = hashEntryName(name, len);
     for (size_t i = 0U; i < kMaxDirectoryEntries; ++i) {
@@ -279,11 +347,42 @@ struct DirectoryBTree {
 /// @param len Byte length of `name`.
 /// @param outRemoved Optional pointer receiving the removed entry copy.
 /// @return `DirStatus::Ok`, `InvalidName`, or `NotFound`.
-[[nodiscard]] constexpr DirStatus removeDirEntry(
+// clean-allow: CC-001, CC-004
+[[nodiscard]] inline DirStatus removeDirEntry(
     DirectoryBTree& dir, const char* name, size_t len, DirEntry* outRemoved = nullptr) noexcept
 {
     if (!isValidEntryName(name, len)) {
         return DirStatus::InvalidName;
+    }
+    if (dir.shadowCtx != nullptr) {
+        if ((dir.shadowCtx->store == nullptr) || (dir.shadowCtx->allocator == nullptr)) {
+            return DirStatus::NotFound;
+        }
+        DirEntry found { };
+        if (lookupDirEntry(dir, name, len, found) != DirStatus::Ok) {
+            return DirStatus::NotFound;
+        }
+        uint8_t buf[kMaxNameBytes] { };
+        for (size_t i = 0U; i < len; ++i) {
+            buf[i] = static_cast<uint8_t>(name[i]);
+        }
+        const security::Digest256 dig = security::hashBytes(buf, len);
+        uint64_t lo                   = 0ULL;
+        uint64_t hi                   = 0ULL;
+        for (size_t b = 0U; b < 8U; ++b) {
+            lo = lo | (static_cast<uint64_t>(dig.bytes[b]) << (b * 8U));
+            hi = hi | (static_cast<uint64_t>(dig.bytes[8U + b]) << (b * 8U));
+        }
+        cow::ShadowTreeRoot nextRoot { };
+        if (cow::removeShadow(*dir.shadowCtx, dir.btreeRoot, { hi, lo }, nextRoot) != cow::TreeStatus::Ok) {
+            return DirStatus::NotFound;
+        }
+        if (outRemoved != nullptr) {
+            *outRemoved = found;
+        }
+        dir.btreeRoot = nextRoot;
+        --dir.count;
+        return DirStatus::Ok;
     }
     const uint64_t key = hashEntryName(name, len);
     for (size_t i = 0U; i < kMaxDirectoryEntries; ++i) {

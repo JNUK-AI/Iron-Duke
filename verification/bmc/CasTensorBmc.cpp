@@ -100,6 +100,7 @@ int main()
     req.expectedParent.identity       = { 1ULL, 18ULL, 1ULL };
     req.expectedParent.expectedDigest = digest;
     req.observedDigest                = digest;
+    req.observedGeneration            = 1ULL;
     SharedWindowDesc win { };
     assert(exportWindow(mapper, pins, req, win) == WindowStatus::Ok);
     assert(win.protFlags == kWindowProtReadOnly);

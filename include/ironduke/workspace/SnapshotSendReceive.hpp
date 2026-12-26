@@ -3,6 +3,7 @@
 #include "ironduke/cow/BTreeNodeWire.hpp"
 #include "ironduke/cow/ShadowBTree.hpp"
 #include "ironduke/cow/SubvolumeRootTree.hpp"
+#include "ironduke/disk/SectorTransport.hpp"
 #include "ironduke/security/Blake3Hasher.hpp"
 #include "ironduke/security/MerkleVerifier.hpp"
 #include "ironduke/workspace/MerkleTreeDiff.hpp"
@@ -89,6 +90,12 @@ struct SnapshotStreamPacket {
     StreamHeaderWire header { };
     /// @brief Fixed-capacity delta payload array.
     StreamDeltaWire deltas[kMaxStreamDeltas] { };
+    /// @brief Optional caller-owned array storing `4096 B` block payloads indexed by delta slot.
+    disk::BlockBuffer* payloads { nullptr };
+    /// @brief Number of `4096 B` entries available inside `payloads`.
+    size_t payloadCapacity { 0U };
+    /// @brief Number of delta records carrying an attached `4096 B` block payload.
+    size_t payloadCount { 0U };
 };
 
 /// @brief Emission request configuring full or incremental snapshot stream generation.
@@ -123,25 +130,39 @@ struct StreamReceiveContext {
 /// @param header Header wire buffer whose leading `80 B` are authenticated.
 /// @param deltas Pointer to `deltaCount` delta wire records.
 /// @param deltaCount Number of active delta records inside `[0, kMaxStreamDeltas]`.
+/// @param payloads Optional `4096 B` payload blocks hashed into the authentication tag.
+/// @param payloadCapacity Number of block slots addressable inside `payloads`.
 /// @return Fixed `32 B` keyed `BLAKE3` authentication tag.
+// clean-allow: CC-002
 [[nodiscard]] constexpr security::Digest256 computeStreamAuthTag(const security::Digest256& authKey,
-    const StreamHeaderWire& header, const StreamDeltaWire* deltas, size_t deltaCount) noexcept
+    const StreamHeaderWire& header, const StreamDeltaWire* deltas, size_t deltaCount,
+    const disk::BlockBuffer* payloads = nullptr, size_t payloadCapacity = 0U) noexcept
 {
-    uint8_t buf[kStreamSignedHeaderPrefixBytes + (kMaxStreamDeltas * kStreamDeltaWireBytes)] { };
+    uint8_t buf[kStreamSignedHeaderPrefixBytes
+        + (kMaxStreamDeltas * (kStreamDeltaWireBytes + security::kBlake3DigestBytes))] { };
     const size_t safeCount = (deltaCount > kMaxStreamDeltas) ? kMaxStreamDeltas : deltaCount;
+    size_t offset          = 0U;
     for (size_t i = 0U; i < kStreamSignedHeaderPrefixBytes; ++i) {
-        buf[i] = header.bytes[i];
+        buf[offset] = header.bytes[i];
+        ++offset;
     }
     if (deltas != nullptr) {
         for (size_t d = 0U; d < safeCount; ++d) {
-            const size_t base = kStreamSignedHeaderPrefixBytes + (d * kStreamDeltaWireBytes);
             for (size_t b = 0U; b < kStreamDeltaWireBytes; ++b) {
-                buf[base + b] = deltas[d].bytes[b];
+                buf[offset] = deltas[d].bytes[b];
+                ++offset;
+            }
+            if ((deltas[d].bytes[1] == 1U) && (payloads != nullptr) && (d < payloadCapacity)) {
+                const security::Digest256 payloadHash
+                    = security::hashBytes(payloads[d].bytes, static_cast<size_t>(disk::kBlockBytes));
+                for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {
+                    buf[offset] = payloadHash.bytes[b];
+                    ++offset;
+                }
             }
         }
     }
-    const size_t totalBytes = kStreamSignedHeaderPrefixBytes + (safeCount * kStreamDeltaWireBytes);
-    return security::keyedHash(authKey, buf, totalBytes);
+    return security::keyedHash(authKey, buf, offset);
 }
 
 /// @brief Validate structural fields and keyed `BLAKE3` authentication of one stream packet.
@@ -188,7 +209,13 @@ struct StreamReceiveContext {
         return StreamStatus::CorruptStream;
     }
     for (size_t d = 0U; d < deltaCount; ++d) {
-        if (packet.deltas[d].bytes[0] > 2U) {
+        if ((packet.deltas[d].bytes[0] > 2U) || (packet.deltas[d].bytes[1] > 1U)) {
+            return StreamStatus::CorruptStream;
+        }
+        if ((packet.deltas[d].bytes[0] == 2U) && (packet.deltas[d].bytes[1] != 0U)) {
+            return StreamStatus::CorruptStream;
+        }
+        if ((packet.deltas[d].bytes[1] == 1U) && ((packet.payloads == nullptr) || (d >= packet.payloadCapacity))) {
             return StreamStatus::CorruptStream;
         }
     }
@@ -196,7 +223,8 @@ struct StreamReceiveContext {
     for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {
         storedTag.bytes[b] = packet.header.bytes[kStreamSignedHeaderPrefixBytes + b];
     }
-    const security::Digest256 expectedTag = computeStreamAuthTag(authKey, packet.header, packet.deltas, deltaCount);
+    const security::Digest256 expectedTag = computeStreamAuthTag(
+        authKey, packet.header, packet.deltas, deltaCount, packet.payloads, packet.payloadCapacity);
     if (!security::constantTimeDigestEqual(storedTag, expectedTag)) {
         return StreamStatus::AuthFailed;
     }
@@ -217,7 +245,11 @@ struct StreamReceiveContext {
     const SnapshotEngine& engine, const security::Digest256& authKey, const StreamEmitRequest& req,
     SnapshotStreamPacket& outPacket) noexcept
 {
-    outPacket = SnapshotStreamPacket { };
+    disk::BlockBuffer* const savedPayloads = outPacket.payloads;
+    const size_t savedCap                  = outPacket.payloadCapacity;
+    outPacket                              = SnapshotStreamPacket { };
+    outPacket.payloads                     = savedPayloads;
+    outPacket.payloadCapacity              = savedCap;
     if ((req.targetSnapshotId.value == 0ULL)
         || ((req.mode != kStreamModeFull) && (req.mode != kStreamModeIncremental))) {
         return StreamStatus::InvalidArgs;
@@ -246,26 +278,40 @@ struct StreamReceiveContext {
         return StreamStatus::TooManyDeltas;
     }
     security::Digest256 parentLogicalDigest { };
-    if (req.mode == kStreamModeIncremental) {
-        TreeDiffResult parentAll { };
-        const cow::ShadowTreeRoot emptyRoot { };
-        if (diffSubvolumeTrees(store, emptyRoot, parentRoot, parentAll) != DiffStatus::Ok) {
-            return StreamStatus::TreeFailure;
-        }
-        uint8_t digestBuf[kMaxTreeDeltas * 48U] { };
-        for (size_t i = 0U; i < parentAll.deltaCount; ++i) {
-            const size_t base = i * 48U;
-            for (size_t b = 0U; b < 8U; ++b) {
-                digestBuf[base + b]
-                    = static_cast<uint8_t>((parentAll.deltas[i].pathKey.objectId >> (b * 8U)) & 0xFFULL);
-                digestBuf[base + 8U + b]
-                    = static_cast<uint8_t>((parentAll.deltas[i].pathKey.offset >> (b * 8U)) & 0xFFULL);
+    if ((req.mode == kStreamModeIncremental) && (parentRoot.blockIdx != 0ULL)) {
+        cow::BTreeChildPtr stack[kMaxDiffWorkStack] { };
+        size_t stackLen = 1U;
+        stack[0]        = { parentRoot.blockIdx, parentRoot.generation, parentRoot.rootDigest };
+        while (stackLen > 0U) {
+            --stackLen;
+            cow::BTreeNode node { };
+            if (cow::readVerifiedTreeNode(store, stack[stackLen], node) != cow::TreeStatus::Ok) {
+                return StreamStatus::TreeFailure;
             }
-            for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {
-                digestBuf[base + 16U + b] = parentAll.deltas[i].afterPtr.digest.bytes[b];
+            const size_t entryCount = static_cast<size_t>(node.header.entryCount);
+            if (node.header.level != cow::kBTreeLeafLevel) {
+                if ((stackLen + entryCount) > kMaxDiffWorkStack) {
+                    return StreamStatus::TreeFailure;
+                }
+                for (size_t i = entryCount; i > 0U; --i) {
+                    stack[stackLen] = node.entries[i - 1U].child;
+                    ++stackLen;
+                }
+                continue;
+            }
+            for (size_t i = 0U; i < entryCount; ++i) {
+                uint8_t foldBuf[80] { };
+                for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {
+                    foldBuf[b]       = parentLogicalDigest.bytes[b];
+                    foldBuf[48U + b] = node.entries[i].child.digest.bytes[b];
+                }
+                for (size_t b = 0U; b < 8U; ++b) {
+                    foldBuf[32U + b] = static_cast<uint8_t>((node.entries[i].key.objectId >> (b * 8U)) & 0xFFULL);
+                    foldBuf[40U + b] = static_cast<uint8_t>((node.entries[i].key.offset >> (b * 8U)) & 0xFFULL);
+                }
+                parentLogicalDigest = security::hashBytes(foldBuf, sizeof(foldBuf));
             }
         }
-        parentLogicalDigest = security::hashBytes(digestBuf, parentAll.deltaCount * 48U);
     }
     auto writeLe32 = [&](uint8_t* dst, uint32_t v) constexpr noexcept {
         for (size_t b = 0U; b < 4U; ++b) {
@@ -290,6 +336,31 @@ struct StreamReceiveContext {
     }
     for (size_t d = 0U; d < diff.deltaCount; ++d) {
         outPacket.deltas[d].bytes[0] = static_cast<uint8_t>(diff.deltas[d].kind);
+        outPacket.deltas[d].bytes[1] = 0U;
+        if ((diff.deltas[d].kind != DeltaKind::Removed) && (outPacket.payloads != nullptr)
+            && (d < outPacket.payloadCapacity)) {
+            disk::BlockBuffer raw { };
+            bool foundBlock = false;
+            if (store.cache != nullptr) {
+                foundBlock = (cow::getCachedBlock(*store.cache, diff.deltas[d].afterPtr.blockIdx, raw)
+                    == cow::CacheStatus::Hit);
+            }
+            if (!foundBlock && (store.deviceRead != nullptr)) {
+                foundBlock = store.deviceRead(store.deviceCtx, diff.deltas[d].afterPtr.blockIdx, raw);
+            }
+            for (size_t s = 0U; !foundBlock && (s < cow::kMaxShadowStoreBlocks); ++s) {
+                if (store.occupied[s] && (store.blockIndices[s] == diff.deltas[d].afterPtr.blockIdx)) {
+                    raw        = store.blocks[s];
+                    foundBlock = true;
+                    break;
+                }
+            }
+            if (foundBlock) {
+                outPacket.payloads[d]        = raw;
+                outPacket.deltas[d].bytes[1] = 1U;
+                ++outPacket.payloadCount;
+            }
+        }
         writeLe64(outPacket.deltas[d].bytes + 8U, diff.deltas[d].pathKey.objectId);
         writeLe64(outPacket.deltas[d].bytes + 16U, diff.deltas[d].pathKey.offset);
         writeLe64(outPacket.deltas[d].bytes + 24U, diff.deltas[d].afterPtr.blockIdx);
@@ -297,7 +368,8 @@ struct StreamReceiveContext {
             outPacket.deltas[d].bytes[32U + b] = diff.deltas[d].afterPtr.digest.bytes[b];
         }
     }
-    const security::Digest256 tag = computeStreamAuthTag(authKey, outPacket.header, outPacket.deltas, diff.deltaCount);
+    const security::Digest256 tag = computeStreamAuthTag(
+        authKey, outPacket.header, outPacket.deltas, diff.deltaCount, outPacket.payloads, outPacket.payloadCapacity);
     for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {
         outPacket.header.bytes[kStreamSignedHeaderPrefixBytes + b] = tag.bytes[b];
     }
@@ -365,25 +437,40 @@ struct StreamReceiveContext {
             recvCtx.parentTreeLevel,
             dstEngine.snapshots[parentSlot].rootDigest,
         };
-        TreeDiffResult parentAll { };
-        const cow::ShadowTreeRoot emptyRoot { };
-        if (diffSubvolumeTrees(*dstCtx.store, emptyRoot, stagedRoot, parentAll) != DiffStatus::Ok) {
-            return StreamStatus::TreeFailure;
-        }
-        uint8_t digestBuf[kMaxTreeDeltas * 48U] { };
-        for (size_t i = 0U; i < parentAll.deltaCount; ++i) {
-            const size_t base = i * 48U;
-            for (size_t b = 0U; b < 8U; ++b) {
-                digestBuf[base + b]
-                    = static_cast<uint8_t>((parentAll.deltas[i].pathKey.objectId >> (b * 8U)) & 0xFFULL);
-                digestBuf[base + 8U + b]
-                    = static_cast<uint8_t>((parentAll.deltas[i].pathKey.offset >> (b * 8U)) & 0xFFULL);
+        security::Digest256 dstParentLogical { };
+        cow::BTreeChildPtr stack[kMaxDiffWorkStack] { };
+        size_t stackLen = (stagedRoot.blockIdx != 0ULL) ? 1U : 0U;
+        stack[0]        = { stagedRoot.blockIdx, stagedRoot.generation, stagedRoot.rootDigest };
+        while (stackLen > 0U) {
+            --stackLen;
+            cow::BTreeNode node { };
+            if (cow::readVerifiedTreeNode(*dstCtx.store, stack[stackLen], node) != cow::TreeStatus::Ok) {
+                return StreamStatus::TreeFailure;
             }
-            for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {
-                digestBuf[base + 16U + b] = parentAll.deltas[i].afterPtr.digest.bytes[b];
+            const size_t entryCount = static_cast<size_t>(node.header.entryCount);
+            if (node.header.level != cow::kBTreeLeafLevel) {
+                if ((stackLen + entryCount) > kMaxDiffWorkStack) {
+                    return StreamStatus::TreeFailure;
+                }
+                for (size_t i = entryCount; i > 0U; --i) {
+                    stack[stackLen] = node.entries[i - 1U].child;
+                    ++stackLen;
+                }
+                continue;
+            }
+            for (size_t i = 0U; i < entryCount; ++i) {
+                uint8_t foldBuf[80] { };
+                for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {
+                    foldBuf[b]       = dstParentLogical.bytes[b];
+                    foldBuf[48U + b] = node.entries[i].child.digest.bytes[b];
+                }
+                for (size_t b = 0U; b < 8U; ++b) {
+                    foldBuf[32U + b] = static_cast<uint8_t>((node.entries[i].key.objectId >> (b * 8U)) & 0xFFULL);
+                    foldBuf[40U + b] = static_cast<uint8_t>((node.entries[i].key.offset >> (b * 8U)) & 0xFFULL);
+                }
+                dstParentLogical = security::hashBytes(foldBuf, sizeof(foldBuf));
             }
         }
-        const security::Digest256 dstParentLogical = security::hashBytes(digestBuf, parentAll.deltaCount * 48U);
         if (!security::constantTimeDigestEqual(hdrParentDigest, dstParentLogical)) {
             return StreamStatus::ParentMismatch;
         }
@@ -392,6 +479,56 @@ struct StreamReceiveContext {
         != SubvolMgrStatus::Ok) {
         return StreamStatus::TreeFailure;
     }
+    cow::ExtentRange allocExts[kMaxStreamDeltas] { };
+    size_t allocExtCount = 0U;
+    uint64_t writtenRamBlocks[kMaxStreamDeltas] { };
+    size_t writtenRamCount = 0U;
+    auto rollbackPayloads  = [&]() noexcept {
+        for (size_t w = 0U; w < writtenRamCount; ++w) {
+            for (size_t s = 0U; s < cow::kMaxShadowStoreBlocks; ++s) {
+                if (!dstCtx.store->occupied[s] || (dstCtx.store->blockIndices[s] != writtenRamBlocks[w])) {
+                    continue;
+                }
+                dstCtx.store->occupied[s]     = false;
+                dstCtx.store->blockIndices[s] = 0ULL;
+                dstCtx.store->blocks[s]       = disk::BlockBuffer { };
+                if (dstCtx.store->count > 0U) {
+                    --dstCtx.store->count;
+                }
+                break;
+            }
+        }
+        while (allocExtCount > 0U) {
+            --allocExtCount;
+            const cow::ExtentRange ext = allocExts[allocExtCount];
+            const bool isTail          = ((ext.startBlock + ext.blockCount) == dstCtx.allocator->nextFreeBlock);
+            for (size_t e = 0U; e < dstCtx.allocator->entryCount; ++e) {
+                if (!dstCtx.allocator->entries[e].active
+                    || (dstCtx.allocator->entries[e].range.startBlock != ext.startBlock)
+                    || (dstCtx.allocator->entries[e].range.blockCount != ext.blockCount)
+                    || (dstCtx.allocator->entries[e].refCount != 1ULL)) {
+                    continue;
+                }
+                if (isTail) {
+                    dstCtx.allocator->entries[e]    = cow::ExtentRefEntry { };
+                    dstCtx.allocator->nextFreeBlock = ext.startBlock;
+                } else {
+                    dstCtx.allocator->entries[e].active           = false;
+                    dstCtx.allocator->entries[e].quarantined      = false;
+                    dstCtx.allocator->entries[e].refCount         = 0ULL;
+                    dstCtx.allocator->entries[e].retireGeneration = 0ULL;
+                }
+                break;
+            }
+            while ((dstCtx.allocator->entryCount > 0U)
+                && !dstCtx.allocator->entries[dstCtx.allocator->entryCount - 1U].active
+                && !dstCtx.allocator->entries[dstCtx.allocator->entryCount - 1U].quarantined
+                && (dstCtx.allocator->entries[dstCtx.allocator->entryCount - 1U].range.blockCount == 0ULL)) {
+                --dstCtx.allocator->entryCount;
+            }
+        }
+        writtenRamCount = 0U;
+    };
     for (size_t d = 0U; d < deltaCount; ++d) {
         const DeltaKind kind = static_cast<DeltaKind>(packet.deltas[d].bytes[0]);
         const cow::BTreeKey key {
@@ -402,11 +539,51 @@ struct StreamReceiveContext {
         for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {
             ptr.digest.bytes[b] = packet.deltas[d].bytes[32U + b];
         }
+        if ((kind != DeltaKind::Removed) && (packet.deltas[d].bytes[1] == 1U)) {
+            cow::ExtentRange dstExt { };
+            if (cow::allocateExtent(*dstCtx.allocator, 1ULL, dstExt) != cow::AllocStatus::Ok) {
+                rollbackPayloads();
+                (void)deleteSubvolumeBatch(
+                    dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, targetGen);
+                return StreamStatus::TreeFailure;
+            }
+            bool stored = (dstCtx.store->deviceWrite != nullptr)
+                && dstCtx.store->deviceWrite(dstCtx.store->deviceCtx, dstExt.startBlock, packet.payloads[d]);
+            for (size_t s = 0U; (dstCtx.store->deviceWrite == nullptr) && (s < cow::kMaxShadowStoreBlocks); ++s) {
+                if (dstCtx.store->occupied[s]) {
+                    continue;
+                }
+                dstCtx.store->occupied[s]     = true;
+                dstCtx.store->blockIndices[s] = dstExt.startBlock;
+                dstCtx.store->blocks[s]       = packet.payloads[d];
+                ++dstCtx.store->count;
+                writtenRamBlocks[writtenRamCount] = dstExt.startBlock;
+                ++writtenRamCount;
+                stored = true;
+                break;
+            }
+            if (!stored) {
+                allocExts[allocExtCount] = dstExt;
+                ++allocExtCount;
+                rollbackPayloads();
+                (void)deleteSubvolumeBatch(
+                    dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, targetGen);
+                return StreamStatus::TreeFailure;
+            }
+            if (dstCtx.store->cache != nullptr) {
+                (void)cow::putCleanBlock(*dstCtx.store->cache, dstExt.startBlock, targetGen, packet.payloads[d]);
+            }
+            allocExts[allocExtCount] = dstExt;
+            ++allocExtCount;
+            (void)attachSubvolumeExtent(dstMgr, recvCtx.tempStagingId, dstExt);
+            ptr.blockIdx = dstExt.startBlock;
+        }
         cow::ShadowTreeRoot nextRoot { };
         const cow::TreeStatus rc = (kind == DeltaKind::Removed)
             ? cow::removeShadow(dstCtx, stagedRoot, key, nextRoot)
             : cow::insertShadow(dstCtx, stagedRoot, { key, ptr }, nextRoot);
         if (rc != cow::TreeStatus::Ok) {
+            rollbackPayloads();
             (void)deleteSubvolumeBatch(
                 dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, targetGen);
             return StreamStatus::TreeFailure;
@@ -421,6 +598,9 @@ struct StreamReceiveContext {
     dstMgr.slots[stageSlot].rootDigest   = stagedRoot.rootDigest;
     const SnapshotStatus snapRc
         = takeSnapshot(dstEngine, dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, cow::SubvolumeId { targetId });
+    if (snapRc != SnapshotStatus::Ok) {
+        rollbackPayloads();
+    }
     (void)deleteSubvolumeBatch(dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, targetGen);
     if (snapRc != SnapshotStatus::Ok) {
         return StreamStatus::TreeFailure;

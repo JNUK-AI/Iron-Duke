@@ -174,6 +174,21 @@ TEST(Phase006Unit, GptCrc32AndPartitionDiscovery)
     buildGptTableWire(spans, 2U, 4096ULL, hdr, entries);
     EXPECT_EQ(locateIronDukePartition(hdr, entries, sizeof(entries), nullptr, found),
         GptLocatorStatus::InvalidPartitionBounds);
+
+    // Standard 128-entry UEFI GPT table with Iron Duke partition at slot 127.
+    std::vector<GptPartitionSpan> full128(128U);
+    full128[127].typeGuid   = ironDukeTypeGuid();
+    full128[127].uniqueGuid = u1;
+    full128[127].firstLba   = 34ULL;
+    full128[127].lastLba    = 2081ULL;
+    uint8_t hdr128[kGptSectorBytes] { };
+    std::vector<uint8_t> entries128(128U * kGptEntryBytes, 0U);
+    buildGptTableWire(full128.data(), full128.size(), 4096ULL, hdr128, entries128.data());
+    ASSERT_EQ(locateIronDukePartition(hdr128, entries128.data(), entries128.size(), &u1, found, sizeof(hdr128)),
+        GptLocatorStatus::Ok);
+    EXPECT_EQ(found.entryIndex, 127U);
+    EXPECT_EQ(locateIronDukePartition(hdr128, entries128.data(), entries128.size(), &u1, found, 16U),
+        GptLocatorStatus::InvalidArgs);
 }
 
 TEST(Phase006Unit, UefiBlockAdapter512And4096ReadOnlyTranslation)
@@ -457,6 +472,97 @@ TEST(Phase006Fault, ExhaustedBootEnvironmentsAndCollapsedQuorumFailClosed)
     const MockFirmwareDisk* noZ1[3] = { nullptr, nullptr, nullptr };
     EXPECT_EQ(readRaidZ1StripeDataBlock(noZ1, m4k, ironduke::boot::RaidZ1ReadRequest { 0ULL, 0U, { } }, out),
         UefiReadStatus::QuorumLost);
+}
+
+TEST(Phase006Integration, SuperblockRootDegradedRaid1LoadAndVerifiedBootSelection)
+{
+    const FirmwareMediaDescriptor m4k { 4096U, 0ULL, 255ULL, true };
+    const size_t totalBytes = 256U * 4096U;
+    MockFirmwareDisk diskA { 4096U, true, false, std::vector<uint8_t>(totalBytes, 0U) };
+    MockFirmwareDisk diskB { 4096U, true, false, std::vector<uint8_t>(totalBytes, 0U) };
+
+    // 1. Write a real superblock ring slot + Merkle-signed BTree root node and resolve both.
+    ironduke::cow::BTreeNode rootNode { };
+    rootNode.header.subvolumeId  = 1ULL;
+    rootNode.header.nodeBlockIdx = 20ULL;
+    rootNode.header.generation   = 7ULL;
+    rootNode.header.level        = 0U;
+    rootNode.header.entryCount   = 0U;
+    BlockBuffer rootWire { };
+    ASSERT_TRUE(ironduke::cow::encodeNode(rootNode, rootWire));
+    std::memcpy(diskA.data.data() + (20U * 4096U), rootWire.bytes, 4096U);
+
+    ironduke::disk::SuperblockHeader sb { };
+    sb.generation        = 5ULL;
+    sb.totalBlocks       = 256ULL;
+    sb.subvolumeTreeRoot = 20ULL;
+    BlockBuffer sbWire { };
+    ASSERT_TRUE(ironduke::disk::encodeSuperblock(sb, sbWire));
+    const uint32_t slot = ironduke::disk::slotForGeneration(sb.generation);
+    BlockBuffer dummy { };
+    static_cast<void>(dummy);
+    ironduke::disk::BlockIndex sbBlk { };
+    ASSERT_TRUE(ironduke::disk::slotBlockIndex(ironduke::disk::VolumeGeometry { 256ULL }, slot, sbBlk));
+    std::memcpy(diskA.data.data() + (sbBlk.value * 4096U), sbWire.bytes, 4096U);
+
+    ironduke::disk::SuperblockHeader outSb { };
+    ironduke::cow::ShadowTreeRoot outTree { };
+    ASSERT_EQ(ironduke::boot::resolveBootSuperblockAndRoot(diskA, m4k, outSb, outTree), BootLoadStatus::Ok);
+    EXPECT_EQ(outSb.generation, 5ULL);
+    EXPECT_EQ(outTree.blockIdx, 20ULL);
+    EXPECT_EQ(outTree.generation, 7ULL);
+
+    // 2. Degraded RAID-1 multi-block kernel.elf load succeeds with 1 bit-rotted member.
+    std::vector<uint8_t> kernel(6000U, 0x5CU);
+    kernel[4096] = 0x9AU;
+    std::memcpy(diskA.data.data() + (30U * 4096U), kernel.data(), 4096U);
+    std::memcpy(diskA.data.data() + (31U * 4096U), kernel.data() + 4096U, 6000U - 4096U);
+    diskB.data = diskA.data;
+    diskA.data[(30U * 4096U) + 12U] ^= 0xFFU; // Corrupt block 30 on member A.
+
+    BootArtefactSpec spec { };
+    spec.kind        = BootArtefactKind::KernelElf;
+    spec.subvolumeId = 1ULL;
+    spec.byteLength  = kernel.size();
+    spec.blockCount  = 2U;
+    BlockBuffer kb0 { };
+    BlockBuffer kb1 { };
+    std::memcpy(kb0.bytes, kernel.data(), 4096U);
+    std::memcpy(kb1.bytes, kernel.data() + 4096U, 6000U - 4096U);
+    spec.blocks[0]           = { 30ULL, 3ULL, computeBlockMerkleDigest(kb0, BlockIdentity { 1ULL, 30ULL, 3ULL }) };
+    spec.blocks[1]           = { 31ULL, 3ULL, computeBlockMerkleDigest(kb1, BlockIdentity { 1ULL, 31ULL, 3ULL }) };
+    spec.expectedImageDigest = hashBytes(kernel.data(), kernel.size());
+
+    std::vector<uint8_t> loadedBuf(kernel.size(), 0U);
+    const MockFirmwareDisk* pair[2] = { &diskA, &diskB };
+    const LoadedArtefactSummary sum
+        = ironduke::boot::loadVerifiedArtefactDegradedRaid1(pair, m4k, spec, loadedBuf.data(), loadedBuf.size());
+    ASSERT_EQ(sum.status, BootLoadStatus::Ok);
+    EXPECT_TRUE(sum.executableReady);
+    EXPECT_EQ(std::memcmp(loadedBuf.data(), kernel.data(), kernel.size()), 0);
+
+    // 3. selectVerifiedBootSubvolume falls back from corrupt trial to healthy active kernel.
+    SubvolumeRootTree tree { };
+    SubvolumeRootEntry trialEntry { SubvolumeId { 2ULL }, 20ULL, 8ULL, { }, false, true };
+    SubvolumeRootEntry activeEntry { SubvolumeId { 1ULL }, 20ULL, 7ULL, { }, false, true };
+    ASSERT_EQ(upsertRoot(tree, trialEntry), SubvolumeStatus::Ok);
+    ASSERT_EQ(upsertRoot(tree, activeEntry), SubvolumeStatus::Ok);
+    BootArtefactSpec badSpec = spec;
+    badSpec.expectedImageDigest.bytes[0] ^= 0xFFU;
+    std::vector<uint8_t> trialOut(kernel.size(), 0U);
+    std::vector<uint8_t> activeOut(kernel.size(), 0U);
+    std::vector<uint8_t> fbOut(kernel.size(), 0U);
+    const ironduke::boot::BootEnvCandidate cands[3] = {
+        { badSpec, trialOut.data(), trialOut.size() },
+        { spec, activeOut.data(), activeOut.size() },
+        { spec, fbOut.data(), fbOut.size() },
+    };
+    BootEnvPins pins { SubvolumeId { 2ULL }, SubvolumeId { 1ULL }, SubvolumeId { 0ULL }, true };
+    const BootSelection sel = ironduke::boot::selectVerifiedBootSubvolume(diskB, m4k, tree, pins, cands);
+    ASSERT_EQ(sel.status, BootSelectStatus::Selected);
+    EXPECT_EQ(sel.chosenRole, BootSlotRole::Active);
+    EXPECT_EQ(sel.subvolumeId.value, 1ULL);
+    EXPECT_FALSE(pins.trialArmed);
 }
 
 } // namespace

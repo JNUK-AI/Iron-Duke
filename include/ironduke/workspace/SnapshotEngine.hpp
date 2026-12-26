@@ -53,6 +53,8 @@ struct SnapshotMeta {
     bool bootPinned { false };
     /// @brief True while this snapshot slot remains active.
     bool active { false };
+    /// @brief Lineage epoch active on the parent subvolume when this snapshot froze.
+    uint64_t lineageEpoch { 1ULL };
 };
 
 /// @brief Fixed-capacity registry of immutable snapshots and dependency counters.
@@ -153,6 +155,9 @@ struct SnapshotEngine {
     }
     const cow::SubvolumeRootEntry roRoot { snapshotId, src.rootBlockIdx, src.generation, src.rootDigest, true, true };
     if (cow::upsertRoot(mgr.rootTree, roRoot) != cow::SubvolumeStatus::Ok) {
+        for (size_t i = 0U; i < src.extentCount; ++i) {
+            (void)cow::releaseExtent(alloc, src.trackedExtents[i], src.generation + 1ULL);
+        }
         return SnapshotStatus::InvalidArgs;
     }
     mgr.slots[mgrSlot]                  = src;
@@ -164,7 +169,8 @@ struct SnapshotEngine {
     mgr.slots[mgrSlot].reclaimCursor    = 0U;
     ++mgr.activeCount;
     engine.snapshots[snapSlot]
-        = { snapshotId, sourceId, src.rootBlockIdx, src.generation, src.rootDigest, 0U, false, true };
+        = { snapshotId, sourceId, src.rootBlockIdx, src.generation, src.rootDigest, 0U, false, true, src.lineageEpoch };
+    mgr.slots[mgrSlot].dependentMirror = &engine.snapshots[snapSlot].dependentClones;
     ++engine.snapshotCount;
     return SnapshotStatus::Ok;
 }
@@ -211,16 +217,20 @@ struct SnapshotEngine {
     if (!shareTrackedExtents(alloc, snapDesc, nextGen)) {
         return SnapshotStatus::ExtentRefError;
     }
-    const cow::SubvolumeRootEntry cloneRoot { cloneId, snapDesc.rootBlockIdx, nextGen, snapDesc.rootDigest, false,
-        true };
+    const cow::SubvolumeRootEntry cloneRoot { cloneId, snapDesc.rootBlockIdx, snapDesc.generation, snapDesc.rootDigest,
+        false, true };
     if (cow::upsertRoot(mgr.rootTree, cloneRoot) != cow::SubvolumeStatus::Ok) {
+        for (size_t i = 0U; i < snapDesc.extentCount; ++i) {
+            (void)cow::releaseExtent(alloc, snapDesc.trackedExtents[i], nextGen);
+        }
         return SnapshotStatus::InvalidArgs;
     }
     mgr.slots[freeSlot]                  = snapDesc;
     mgr.slots[freeSlot].id               = cloneId;
     mgr.slots[freeSlot].originSnapshotId = snapshotId;
-    mgr.slots[freeSlot].generation       = nextGen;
+    mgr.slots[freeSlot].generation       = snapDesc.generation;
     mgr.slots[freeSlot].dependentCount   = 0U;
+    mgr.slots[freeSlot].dependentMirror  = nullptr;
     mgr.slots[freeSlot].readOnly         = false;
     mgr.slots[freeSlot].state            = SubvolLifecycleState::Live;
     mgr.slots[freeSlot].reclaimCursor    = 0U;
@@ -302,7 +312,8 @@ constexpr void syncSnapshotDependents(SnapshotEngine& engine, const SubvolumeMan
         }
     }
     (void)cow::removeRoot(mgr.rootTree, snapshotId);
-    mgr.slots[mgrSnapSlot] = SubvolumeDescriptor { };
+    mgr.slots[mgrSnapSlot].dependentMirror = nullptr;
+    mgr.slots[mgrSnapSlot]                 = SubvolumeDescriptor { };
     --mgr.activeCount;
     engine.snapshots[snapSlot] = SnapshotMeta { };
     --engine.snapshotCount;

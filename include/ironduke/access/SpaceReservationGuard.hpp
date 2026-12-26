@@ -238,6 +238,38 @@ struct SpaceReservationGuard {
             }
             guard.entries[i].usedBlocks -= releaseBlocks;
             guard.totalUsedBlocks -= releaseBlocks;
+            if ((guard.entries[i].usedBlocks == 0ULL) && (guard.entries[i].guaranteedBlocks == 0ULL)) {
+                guard.entries[i].active      = false;
+                guard.entries[i].subvolumeId = { 0ULL };
+                --guard.count;
+            }
+            return ReservationStatus::Ok;
+        }
+    }
+    return ReservationStatus::NotFound;
+}
+
+/// @brief Remove a zero-usage reservation record and release its table slot.
+/// @satisfies REQ-ID-005-06
+/// @param guard Reservation guard updated in place.
+/// @param subvolumeId Target non-zero subvolume identifier to remove.
+/// @return `ReservationStatus::Ok`, `InvalidArgs`, `NotFound`, or `Underflow`.
+[[nodiscard]] constexpr ReservationStatus removeReservationEntry(
+    SpaceReservationGuard& guard, cow::SubvolumeId subvolumeId) noexcept
+{
+    if (subvolumeId.value == 0ULL) {
+        return ReservationStatus::InvalidArgs;
+    }
+    for (size_t i = 0U; i < kMaxReservationEntries; ++i) {
+        if (guard.entries[i].active && (guard.entries[i].subvolumeId.value == subvolumeId.value)) {
+            if (guard.entries[i].usedBlocks > 0ULL) {
+                return ReservationStatus::Underflow;
+            }
+            guard.entries[i].active           = false;
+            guard.entries[i].subvolumeId      = { 0ULL };
+            guard.entries[i].guaranteedBlocks = 0ULL;
+            guard.entries[i].usedBlocks       = 0ULL;
+            --guard.count;
             return ReservationStatus::Ok;
         }
     }

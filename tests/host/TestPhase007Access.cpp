@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <stdint.h>
 
 namespace {
@@ -336,6 +337,67 @@ TEST(Phase007Fault, RunawayPeerStopsAtReservationPreservingGuaranteedSpace)
     ASSERT_EQ(releaseReservedUsage(guard, SubvolumeId { 1ULL }, 10ULL), ReservationStatus::Ok);
     EXPECT_EQ(unmetReservedBlocks(guard), 10ULL);
     EXPECT_EQ(allocateWithReservation(guard, SubvolumeId { 2ULL }, 1ULL), ReservationStatus::EncroachesReservation);
+
+    // Parent directory W|X DAC on delete/rename overrides target inode permissions.
+    CallerCreds user { 1000U, 1000U, 0U, { } };
+    InodeRecord roFile { };
+    roFile.id       = InodeId { 99ULL };
+    roFile.kind     = PosixNodeKind::Regular;
+    roFile.mode     = 0444U;
+    roFile.ownerUid = 2000U;
+    roFile.ownerGid = 2000U;
+    EXPECT_EQ(evaluatePosixDac(user, roFile, { kAccessWrite, true, 0777U, 2000U, 2000U }), DacStatus::Allowed);
+    InodeRecord rwFile = roFile;
+    rwFile.mode        = 0777U;
+    EXPECT_EQ(evaluatePosixDac(user, rwFile, { kAccessWrite, true, 0555U, 2000U, 2000U }), DacStatus::Denied);
+
+    // Real subtree ancestry verification blocks spoofed targetInsideBadgeSubtree booleans.
+    auto ns                  = std::make_unique<ironduke::posix::MutableNamespace>();
+    ns->subvolumeId          = 1ULL;
+    ns->nextInodeNumber      = 2ULL;
+    ns->inodes[0].active     = true;
+    ns->inodes[0].inode.id   = InodeId { 1ULL };
+    ns->inodes[0].inode.kind = PosixNodeKind::Directory;
+    ns->dirs[0].dirInode     = InodeId { 1ULL };
+    InodeId dirA { };
+    InodeId dirB { };
+    InodeId childA { };
+    ASSERT_EQ(ironduke::posix::createNode(*ns, InodeId { 1ULL }, "a", 1U, PosixNodeKind::Directory, dirA),
+        ironduke::posix::MutationStatus::Ok);
+    ASSERT_EQ(ironduke::posix::createNode(*ns, InodeId { 1ULL }, "b", 1U, PosixNodeKind::Directory, dirB),
+        ironduke::posix::MutationStatus::Ok);
+    ASSERT_EQ(ironduke::posix::createNode(*ns, dirA, "f", 1U, PosixNodeKind::Regular, childA),
+        ironduke::posix::MutationStatus::Ok);
+    Digest256 secret { };
+    secret.bytes[0] = 0x66U;
+    CapabilityBadge badgeA { };
+    ASSERT_EQ(mintRootBadge(secret, 1ULL, dirA, 1ULL, kRightRead, badgeA), BadgeStatus::Ok);
+    EXPECT_TRUE(ironduke::access::verifySubtreeDelegation(*ns, badgeA, childA));
+    EXPECT_FALSE(ironduke::access::verifySubtreeDelegation(*ns, badgeA, dirB));
+    AuthorityContext realCtx { secret, 1ULL, 1ULL, true /* spoofed! */, kRightRead, ns.get() };
+    InodeRecord outside = ns->inodes[ironduke::posix::findInodeSlot(*ns, dirB)].inode;
+    outside.mode        = 0777U;
+    EXPECT_EQ(authoriseOperation(realCtx, badgeA, user, outside, { kAccessRead, false, 0U, 0U }).verdict,
+        GateVerdict::DeniedByBadge);
+    InodeRecord inside = ns->inodes[ironduke::posix::findInodeSlot(*ns, childA)].inode;
+    inside.mode        = 0777U;
+    EXPECT_EQ(authoriseOperation(realCtx, badgeA, user, inside, { kAccessRead, false, 0U, 0U }).verdict,
+        GateVerdict::Authorised);
+
+    // 50 transient unreserved subvolumes auto-reclaim without exhausting 32-slot guard.
+    SpaceReservationGuard transient { };
+    ASSERT_EQ(initReservationGuard(transient, 1000ULL), ReservationStatus::Ok);
+    for (uint64_t sid = 1ULL; sid <= 50ULL; ++sid) {
+        ASSERT_EQ(allocateWithReservation(transient, SubvolumeId { sid }, 1ULL), ReservationStatus::Ok);
+        ASSERT_EQ(releaseReservedUsage(transient, SubvolumeId { sid }, 1ULL), ReservationStatus::Ok);
+    }
+    EXPECT_EQ(transient.count, 0U);
+    ASSERT_EQ(setReservation(transient, SubvolumeId { 77ULL }, 10ULL), ReservationStatus::Ok);
+    EXPECT_EQ(
+        ironduke::access::removeReservationEntry(transient, SubvolumeId { 0ULL }), ReservationStatus::InvalidArgs);
+    EXPECT_EQ(ironduke::access::removeReservationEntry(transient, SubvolumeId { 88ULL }), ReservationStatus::NotFound);
+    ASSERT_EQ(ironduke::access::removeReservationEntry(transient, SubvolumeId { 77ULL }), ReservationStatus::Ok);
+    EXPECT_EQ(transient.count, 0U);
 }
 
 } // namespace

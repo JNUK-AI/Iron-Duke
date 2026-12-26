@@ -22,6 +22,9 @@ inline constexpr size_t kMaxCasBytes = 65536U;
 /// @brief Maximum logical block count inside one content-addressed chunk.
 inline constexpr size_t kMaxCasBlocks = 16U;
 
+/// @brief Bit mask reserving `59` bits for commit generations inside `BTreeChildPtr::generation`.
+inline constexpr uint64_t kCasGenerationMask = 0x07FFFFFFFFFFFFFFULL;
+
 /// @brief Fixed wire width in bytes of one serialised content-addressed index entry.
 inline constexpr size_t kCasEntryWireBytes = 56U;
 
@@ -53,6 +56,8 @@ struct CasEntry {
     cow::ExtentRange extent { };
     /// @brief Exact chunk byte length inside `[4096 B, 65536 B]`.
     size_t byteLength { 0U };
+    /// @brief Commit generation recorded when the chunk entered the `CAS` index.
+    uint64_t generation { 0ULL };
 };
 
 /// @brief Fixed `56 B` little-endian wire encoding of one `CasEntry`.
@@ -96,20 +101,6 @@ struct CasDigestIndex {
     return entry.extent.startBlock <= (UINT64_MAX - entry.extent.blockCount);
 }
 
-/// @brief Derive a `16 B` little-endian `B+tree` key from a `256`-bit `BLAKE3` digest.
-/// @satisfies REQ-ID-006-01
-/// @param digest Full `32 B` `BLAKE3` content digest.
-/// @return Ordered `BTreeKey` packing digest bytes `0..15`.
-[[nodiscard]] constexpr cow::BTreeKey digestToBTreeKey(const security::Digest256& digest) noexcept
-{
-    cow::BTreeKey key { };
-    for (size_t b = 0U; b < 8U; ++b) {
-        key.objectId = key.objectId | (static_cast<uint64_t>(digest.bytes[b]) << (b * 8U));
-        key.offset   = key.offset | (static_cast<uint64_t>(digest.bytes[8U + b]) << (b * 8U));
-    }
-    return key;
-}
-
 /// @brief Look up a `256`-bit `BLAKE3` digest inside the copy-on-write `CAS` index tree.
 /// @satisfies REQ-ID-006-01
 /// @param index Index state holding the current shadow `B+tree` root.
@@ -120,8 +111,13 @@ struct CasDigestIndex {
 [[nodiscard]] constexpr CasIndexStatus findDigest(const CasDigestIndex& index, const cow::ShadowBlockStore& store,
     const security::Digest256& digest, CasEntry& outEntry) noexcept
 {
+    cow::BTreeKey key { };
+    for (size_t b = 0U; b < 8U; ++b) {
+        key.objectId = key.objectId | (static_cast<uint64_t>(digest.bytes[b]) << (b * 8U));
+        key.offset   = key.offset | (static_cast<uint64_t>(digest.bytes[8U + b]) << (b * 8U));
+    }
     cow::BTreeChildPtr foundPtr { };
-    const cow::TreeStatus rc = cow::lookup(store, index.treeRoot, digestToBTreeKey(digest), foundPtr);
+    const cow::TreeStatus rc = cow::lookup(store, index.treeRoot, key, foundPtr);
     if (rc == cow::TreeStatus::NotFound) {
         return CasIndexStatus::NotFound;
     }
@@ -131,9 +127,13 @@ struct CasDigestIndex {
     if (!security::constantTimeDigestEqual(foundPtr.digest, digest)) {
         return CasIndexStatus::KeyCollision;
     }
-    const size_t byteLen    = static_cast<size_t>(foundPtr.generation & 0xFFFFFFFFULL);
-    const size_t blockBytes = static_cast<size_t>(disk::kBlockBytes);
-    CasEntry candidate { digest, { foundPtr.blockIdx, static_cast<uint64_t>(byteLen / blockBytes) }, byteLen };
+    const uint64_t blockCount = foundPtr.generation >> 59U;
+    const uint64_t generation = foundPtr.generation & kCasGenerationMask;
+    if ((blockCount == 0ULL) || (blockCount > static_cast<uint64_t>(kMaxCasBlocks)) || (generation == 0ULL)) {
+        return CasIndexStatus::InvalidExtent;
+    }
+    const size_t byteLen = static_cast<size_t>(blockCount * static_cast<uint64_t>(disk::kBlockBytes));
+    CasEntry candidate { digest, { foundPtr.blockIdx, blockCount }, byteLen, generation };
     if (!isValidCasExtent(candidate)) {
         return CasIndexStatus::InvalidExtent;
     }
@@ -150,10 +150,15 @@ struct CasDigestIndex {
 [[nodiscard]] inline CasIndexStatus insertDigest(
     CasDigestIndex& index, cow::ShadowMutationContext& ctx, const CasEntry& entry) noexcept
 {
-    if ((ctx.store == nullptr) || (ctx.allocator == nullptr) || !isValidCasExtent(entry)) {
+    if ((ctx.store == nullptr) || (ctx.allocator == nullptr) || !isValidCasExtent(entry) || (ctx.nextGeneration == 0ULL)
+        || (ctx.nextGeneration > kCasGenerationMask)) {
         return CasIndexStatus::InvalidExtent;
     }
-    const cow::BTreeKey key = digestToBTreeKey(entry.digest);
+    cow::BTreeKey key { };
+    for (size_t b = 0U; b < 8U; ++b) {
+        key.objectId = key.objectId | (static_cast<uint64_t>(entry.digest.bytes[b]) << (b * 8U));
+        key.offset   = key.offset | (static_cast<uint64_t>(entry.digest.bytes[8U + b]) << (b * 8U));
+    }
     cow::BTreeChildPtr existingPtr { };
     const cow::TreeStatus findRc = cow::lookup(*ctx.store, index.treeRoot, key, existingPtr);
     if (findRc == cow::TreeStatus::Ok) {
@@ -163,7 +168,7 @@ struct CasDigestIndex {
     if (findRc != cow::TreeStatus::NotFound) {
         return CasIndexStatus::TreeFailure;
     }
-    const uint64_t packedMeta = (ctx.nextGeneration << 32U) | static_cast<uint64_t>(entry.byteLength);
+    const uint64_t packedMeta = (entry.extent.blockCount << 59U) | (ctx.nextGeneration & kCasGenerationMask);
     cow::BTreeNodeEntry nodeEntry { key, { entry.extent.startBlock, packedMeta, entry.digest } };
     cow::ShadowTreeRoot nextRoot { };
     if (cow::insertShadow(ctx, index.treeRoot, nodeEntry, nextRoot) != cow::TreeStatus::Ok) {
@@ -171,6 +176,45 @@ struct CasDigestIndex {
     }
     index.treeRoot = nextRoot;
     ++index.entryCount;
+    return CasIndexStatus::Ok;
+}
+
+/// @brief Remove an exact `256`-bit `BLAKE3` digest entry from the `CAS` index tree.
+/// @satisfies REQ-ID-006-01
+/// @param index Index state updated on successful shadow removal.
+/// @param ctx Shadow mutation context providing store, allocator, and generation guards.
+/// @param digest Exact `256`-bit `BLAKE3` content digest to remove.
+/// @return `CasIndexStatus::Ok`, `InvalidExtent`, `NotFound`, `KeyCollision`, or `TreeFailure`.
+[[nodiscard]] inline CasIndexStatus removeDigest(
+    CasDigestIndex& index, cow::ShadowMutationContext& ctx, const security::Digest256& digest) noexcept
+{
+    if ((ctx.store == nullptr) || (ctx.allocator == nullptr)) {
+        return CasIndexStatus::InvalidExtent;
+    }
+    cow::BTreeKey key { };
+    for (size_t b = 0U; b < 8U; ++b) {
+        key.objectId = key.objectId | (static_cast<uint64_t>(digest.bytes[b]) << (b * 8U));
+        key.offset   = key.offset | (static_cast<uint64_t>(digest.bytes[8U + b]) << (b * 8U));
+    }
+    cow::BTreeChildPtr existingPtr { };
+    const cow::TreeStatus findRc = cow::lookup(*ctx.store, index.treeRoot, key, existingPtr);
+    if (findRc == cow::TreeStatus::NotFound) {
+        return CasIndexStatus::NotFound;
+    }
+    if (findRc != cow::TreeStatus::Ok) {
+        return CasIndexStatus::TreeFailure;
+    }
+    if (!security::constantTimeDigestEqual(existingPtr.digest, digest)) {
+        return CasIndexStatus::KeyCollision;
+    }
+    cow::ShadowTreeRoot nextRoot { };
+    if (cow::removeShadow(ctx, index.treeRoot, key, nextRoot) != cow::TreeStatus::Ok) {
+        return CasIndexStatus::TreeFailure;
+    }
+    index.treeRoot = nextRoot;
+    if (index.entryCount > 0U) {
+        --index.entryCount;
+    }
     return CasIndexStatus::Ok;
 }
 

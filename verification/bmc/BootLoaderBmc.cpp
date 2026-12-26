@@ -63,7 +63,7 @@ int main()
     spec.blockCount  = __VERIFIER_nondet_uint();
     if (isValidBootArtefactSpec(spec)) {
         assert(spec.subvolumeId >= 1ULL);
-        assert((spec.blockCount >= 1U) && (spec.blockCount <= 32U));
+        assert((spec.blockCount >= 1U) && (spec.blockCount <= ironduke::boot::kMaxBootArtefactBlocks));
         assert(spec.byteLength >= 1ULL);
     }
 

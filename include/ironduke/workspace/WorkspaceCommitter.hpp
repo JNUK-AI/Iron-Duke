@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ironduke/access/CapabilityBadge.hpp"
 #include "ironduke/cow/ShadowBTree.hpp"
 #include "ironduke/cow/SubvolumeRootTree.hpp"
 #include "ironduke/security/MerkleVerifier.hpp"
@@ -32,6 +33,8 @@ enum class CommitStatus : uint8_t {
     ConflictDetected = 5U,
     /// @brief Shadow `B+tree` insertion or removal failed during commit.
     TreeFailure = 6U,
+    /// @brief Branch capability badge failed verification or was revoked before commit.
+    BadgeDenied = 7U,
 };
 
 /// @brief Conflict category reported for a diverged target path during commit.
@@ -45,6 +48,8 @@ enum class ConflictReason : uint8_t {
     CreatedInTarget = 2U,
     /// @brief Previously existing base path vanished from the live target.
     DeletedInTarget = 3U,
+    /// @brief Live target tree lookup failed integrity verification during conflict scan.
+    CorruptTarget = 4U,
 };
 
 /// @brief Conflict report record pairing expected base digest with observed live digest.
@@ -88,6 +93,10 @@ struct CommitOutcome {
     outConflict = MergeConflict { };
     cow::BTreeChildPtr livePtr { };
     const cow::TreeStatus rc = cow::lookup(store, liveRoot, edit.pathKey, livePtr);
+    if ((rc != cow::TreeStatus::Ok) && (rc != cow::TreeStatus::NotFound)) {
+        outConflict = { edit.pathKey, ConflictReason::CorruptTarget, edit.expectedBaseDigest, security::Digest256 { } };
+        return true;
+    }
     if (!edit.existedInBase) {
         if (rc == cow::TreeStatus::Ok) {
             outConflict = { edit.pathKey, ConflictReason::CreatedInTarget, edit.expectedBaseDigest, livePtr.digest };
@@ -100,7 +109,7 @@ struct CommitOutcome {
             = { edit.pathKey, ConflictReason::DeletedInTarget, edit.expectedBaseDigest, security::Digest256 { } };
         return true;
     }
-    if ((rc != cow::TreeStatus::Ok) || !security::constantTimeDigestEqual(livePtr.digest, edit.expectedBaseDigest)) {
+    if (!security::constantTimeDigestEqual(livePtr.digest, edit.expectedBaseDigest)) {
         outConflict = { edit.pathKey, ConflictReason::ModifiedInTarget, edit.expectedBaseDigest, livePtr.digest };
         return true;
     }
@@ -177,6 +186,15 @@ struct CommitOutcome {
         outOutcome.status = CommitStatus::BranchNotActive;
         return outOutcome.status;
     }
+    const uint64_t branchMinEpoch = sandbox.branches[branchSlot].minBadgeEpoch;
+    const uint64_t effectiveMin
+        = (sandbox.revokedBeforeEpoch > branchMinEpoch) ? sandbox.revokedBeforeEpoch : branchMinEpoch;
+    if (access::verifyBadge(sandbox.branches[branchSlot].badgeVerifyKey, sandbox.branches[branchSlot].agentBadge,
+            sandbox.branches[branchSlot].branchSubvolumeId.value, effectiveMin, access::kRightWrite)
+        != access::BadgeStatus::Ok) {
+        outOutcome.status = CommitStatus::BadgeDenied;
+        return outOutcome.status;
+    }
     const cow::SubvolumeId baseId = sandbox.branches[branchSlot].baseSubvolumeId;
     size_t baseSlot               = 0U;
     if (!findSubvolumeSlot(mgr, baseId, baseSlot) || (mgr.slots[baseSlot].state != SubvolLifecycleState::Live)) {
@@ -195,6 +213,12 @@ struct CommitOutcome {
         mgr.slots[baseSlot].rootDigest,
     };
     if (detectBranchConflicts(*ctx.store, liveRoot, sandbox.branches[branchSlot], outOutcome) > 0U) {
+        for (size_t c = 0U; c < outOutcome.conflictCount; ++c) {
+            if (outOutcome.conflicts[c].reason == ConflictReason::CorruptTarget) {
+                outOutcome.status = CommitStatus::TreeFailure;
+                return outOutcome.status;
+            }
+        }
         outOutcome.status = CommitStatus::ConflictDetected;
         return outOutcome.status;
     }
@@ -215,13 +239,22 @@ struct CommitOutcome {
         outOutcome.status = CommitStatus::TreeFailure;
         return outOutcome.status;
     }
-    mgr.slots[baseSlot].rootBlockIdx   = newRoot.blockIdx;
-    mgr.slots[baseSlot].rootLevel      = newRoot.level;
-    mgr.slots[baseSlot].generation     = newRoot.generation;
-    mgr.slots[baseSlot].rootDigest     = newRoot.rootDigest;
-    outOutcome.committedGeneration     = newRoot.generation;
-    outOutcome.appliedEdits            = sandbox.branches[branchSlot].editCount;
-    sandbox.branches[branchSlot].state = BranchState::Committed;
+    mgr.slots[baseSlot].rootBlockIdx    = newRoot.blockIdx;
+    mgr.slots[baseSlot].rootLevel       = newRoot.level;
+    mgr.slots[baseSlot].generation      = newRoot.generation;
+    mgr.slots[baseSlot].rootDigest      = newRoot.rootDigest;
+    const cow::SubvolumeId branchSubvol = sandbox.branches[branchSlot].branchSubvolumeId;
+    for (size_t pass = 0U; pass < kMaxSubvolOwnedExtents + 1U; ++pass) {
+        const DeleteBatchResult del
+            = deleteSubvolumeBatch(mgr, *ctx.allocator, branchSubvol, kMaxDeleteReclaimBatch, newRoot.generation);
+        if ((del.status != SubvolMgrStatus::Ok) || del.completed) {
+            break;
+        }
+    }
+    outOutcome.committedGeneration         = newRoot.generation;
+    outOutcome.appliedEdits                = sandbox.branches[branchSlot].editCount;
+    sandbox.branches[branchSlot].state     = BranchState::Committed;
+    sandbox.branches[branchSlot].editCount = 0U;
     --sandbox.activeBranches;
     outOutcome.status = CommitStatus::Ok;
     return outOutcome.status;

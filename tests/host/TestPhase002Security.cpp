@@ -7,10 +7,12 @@
 #include "ironduke/security/SubvolumeKeyStore.hpp"
 #include "ironduke/security/VolatileZeroiser.hpp"
 
+#include <chrono>
 #include <gtest/gtest.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <vector>
 
 namespace {
 
@@ -425,13 +427,21 @@ TEST(Phase002Perf, Blake3OneMegabyteAndRaidZ3Throughput)
 {
     BlockBuffer block { };
     fillSequence(block.bytes, sizeof(block.bytes));
-    uint32_t xorAcc = 0U;
+    const auto start = std::chrono::steady_clock::now();
+    Digest256 lastDig { };
+    Digest256 firstDig { };
     for (size_t i = 0U; i < 256U; ++i) {
         block.bytes[0]    = static_cast<uint8_t>(i);
         const Digest256 d = hashBlock(block);
-        xorAcc            = xorAcc ^ static_cast<uint32_t>(d.bytes[0]);
+        if (i == 0U) {
+            firstDig = d;
+        }
+        lastDig = d;
     }
-    EXPECT_TRUE(xorAcc <= 255U);
+    const auto end     = std::chrono::steady_clock::now();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+    EXPECT_LT(elapsed, 5000LL);
+    EXPECT_FALSE(constantTimeDigestEqual(firstDig, lastDig));
 
     BlockBuffer data[8] { };
     BlockBuffer parity[3] { };
@@ -603,6 +613,96 @@ TEST(Phase002Fault, ScrubHandlesMissingShardPointers)
     ScrubBatchReport report { };
     EXPECT_EQ(scrubBatch(&desc, 1U, report), ScrubOutcome::IsolatedFailure);
     EXPECT_EQ(report.errors[0].parityFailure, ParityStatus::NullShard);
+}
+
+TEST(Phase002Integration, ScrubDetectsMisdirectedBlockAndWritesBackToDevice)
+{
+    struct MockScrubDisk {
+        std::vector<uint8_t> bytes;
+        bool failWrite { false };
+        bool failFlush { false };
+        bool init { true };
+        uint32_t flushes { 0U };
+
+        uint64_t sectorCount() const noexcept
+        {
+            return bytes.size() / 512U;
+        }
+        uint32_t sectorBytes() const noexcept
+        {
+            return 512U;
+        }
+        bool isInitialised() const noexcept
+        {
+            return init;
+        }
+        uint32_t readSectors(uint64_t lba, uint32_t count, uint8_t* dst, size_t len) const noexcept
+        {
+            const size_t n = static_cast<size_t>(count) * 512U;
+            if ((dst == nullptr) || (len < n) || (((lba * 512U) + n) > bytes.size())) {
+                return 0U;
+            }
+            memcpy(dst, bytes.data() + (lba * 512U), n);
+            return count;
+        }
+        uint32_t writeSectors(uint64_t lba, uint32_t count, const uint8_t* src, size_t len) noexcept
+        {
+            const size_t n = static_cast<size_t>(count) * 512U;
+            if (failWrite || (src == nullptr) || (len < n) || (((lba * 512U) + n) > bytes.size())) {
+                return 0U;
+            }
+            memcpy(bytes.data() + (lba * 512U), src, n);
+            return count;
+        }
+        bool flush() noexcept
+        {
+            if (failFlush) {
+                return false;
+            }
+            ++flushes;
+            return true;
+        }
+    };
+
+    BlockBuffer d[2] { };
+    BlockBuffer p[2] { };
+    ScrubStripeDescriptor desc { };
+    prepareValidStripe(ParityConfig { 2U, 2U }, 3ULL, d, p, desc);
+    const BlockBuffer origD0 = d[0];
+
+    // Misdirected identity on shard 0 triggers corruption detection and healing.
+    desc.hasActualIdentities     = true;
+    desc.actualDataIdentities[0] = desc.dataPointers[0].identity;
+    desc.actualDataIdentities[1] = desc.dataPointers[1].identity;
+    desc.actualDataIdentities[0].blockIdx += 99ULL;
+    desc.dataPhysicalBlocks[0]   = 20ULL;
+    desc.dataPhysicalBlocks[1]   = 21ULL;
+    desc.parityPhysicalBlocks[0] = 22ULL;
+    desc.parityPhysicalBlocks[1] = 23ULL;
+
+    MockScrubDisk dev { std::vector<uint8_t>(256U * 4096U, 0U) };
+    // Even with intact payload bytes, wrong observed blockIdx fails verifyBlock.
+    ScrubBatchReport report { };
+    EXPECT_EQ(ironduke::security::scrubBatchOnDevice(dev, &desc, 1U, report), ScrubOutcome::IsolatedFailure);
+
+    // Fix identity observation, corrupt payload byte in data shard 0 and parity shard 0, verify real writeback.
+    desc.actualDataIdentities[0] = desc.dataPointers[0].identity;
+    desc.blocks.dataPresent[0]   = true;
+    desc.blocks.dataPresent[1]   = true;
+    desc.blocks.parityPresent[0] = true;
+    desc.blocks.parityPresent[1] = true;
+    d[0].bytes[12] ^= 0xAAU;
+    p[0].bytes[44] ^= 0x55U;
+    ASSERT_EQ(ironduke::security::scrubBatchOnDevice(dev, &desc, 1U, report), ScrubOutcome::Healed);
+    EXPECT_EQ(report.blocksHealed, 2U);
+    EXPECT_EQ(dev.flushes, 1U);
+    EXPECT_EQ(memcmp(dev.bytes.data() + (20U * 4096U), origD0.bytes, 4096U), 0);
+
+    // Writeback / flush failure reports writebackFailed == true.
+    d[0].bytes[12] ^= 0xFFU;
+    dev.failFlush = true;
+    EXPECT_EQ(ironduke::security::scrubBatchOnDevice(dev, &desc, 1U, report), ScrubOutcome::IsolatedFailure);
+    EXPECT_TRUE(report.errors[0].writebackFailed);
 }
 
 } // namespace

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ironduke/access/AuthorityGate.hpp"
 #include "ironduke/cas/ImmutableExtentPin.hpp"
 #include "ironduke/cas/TensorExtentAligner.hpp"
 #include "ironduke/cow/ExtentAllocator.hpp"
@@ -64,6 +65,8 @@ enum class WindowStatus : uint8_t {
     PinFailed = 8U,
     /// @brief Target window identifier was not active.
     NotFound = 9U,
+    /// @brief Authority gate denied capability badge or discretionary read permission.
+    AccessDenied = 10U,
 };
 
 /// @brief Export request binding client identity, extent alignment, protection flags, and Merkle proof.
@@ -85,6 +88,16 @@ struct TensorExportRequest {
     security::ParentPointer expectedParent { };
     /// @brief Observed `BLAKE3` digest computed across the tensor extent blocks.
     security::Digest256 observedDigest { };
+    /// @brief Observed commit generation verified against `expectedParent.identity.generation`.
+    uint64_t observedGeneration { 0ULL };
+    /// @brief Optional authority gate context enforcing capability and `DAC` checks.
+    const access::AuthorityContext* authContext { nullptr };
+    /// @brief Optional capability badge presented when `authContext` is non-null.
+    const access::CapabilityBadge* callerBadge { nullptr };
+    /// @brief Optional caller credentials presented when `authContext` is non-null.
+    const access::CallerCreds* callerCreds { nullptr };
+    /// @brief Optional target inode metadata presented when `authContext` is non-null.
+    const posix::InodeRecord* targetInode { nullptr };
 };
 
 /// @brief Descriptor representing one live read-only non-executable shared tensor window.
@@ -210,7 +223,7 @@ struct TensorWindowMapper {
 /// @param req Export request carrying protection flags, size, and Merkle digest.
 /// @param outWindow Output descriptor populated on success.
 /// @return `WindowStatus::Ok` or fail-closed rejection leaving state unchanged.
-// clean-allow: CC-004
+// clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr WindowStatus exportWindow(TensorWindowMapper& mapper, ImmutableExtentPinTable& pinTable,
     const TensorExportRequest& req, SharedWindowDesc& outWindow) noexcept
 {
@@ -219,10 +232,23 @@ struct TensorWindowMapper {
     if (reqStatus != WindowStatus::Ok) {
         return reqStatus;
     }
+    if (req.authContext != nullptr) {
+        if ((req.callerBadge == nullptr) || (req.callerCreds == nullptr) || (req.targetInode == nullptr)
+            || (req.authContext->targetSubvolumeId != req.subvolumeId)) {
+            return WindowStatus::AccessDenied;
+        }
+        access::DacRequest dacReq { };
+        dacReq.requestedMask                 = access::kAccessRead;
+        const access::AuthorityDecision auth = access::authoriseOperation(
+            *req.authContext, *req.callerBadge, *req.callerCreds, *req.targetInode, dacReq);
+        if (!auth.granted) {
+            return WindowStatus::AccessDenied;
+        }
+    }
     const security::BlockIdentity observedId {
         req.subvolumeId,
         req.extent.startBlock,
-        req.expectedParent.identity.generation,
+        req.observedGeneration,
     };
     if (security::verifyIdentityAndDigest(req.expectedParent, observedId, req.observedDigest)
         != security::VerifyStatus::Ok) {
@@ -231,7 +257,9 @@ struct TensorWindowMapper {
     size_t clientWindows       = 0U;
     const uint64_t clientBytes = clientMappedBytes(mapper, req.clientId, clientWindows);
     const uint64_t reqBytes    = static_cast<uint64_t>(req.byteLength);
-    if ((clientWindows >= mapper.maxWindowsPerClient) || (reqBytes > (mapper.maxBytesPerClient - clientBytes))
+    if ((clientWindows >= mapper.maxWindowsPerClient) || (clientBytes > mapper.maxBytesPerClient)
+        || (reqBytes > (mapper.maxBytesPerClient - clientBytes))
+        || (mapper.totalMappedBytes > mapper.maxTotalMappedBytes)
         || (reqBytes > (mapper.maxTotalMappedBytes - mapper.totalMappedBytes))) {
         return WindowStatus::QuotaExceeded;
     }

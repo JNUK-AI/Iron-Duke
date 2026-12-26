@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ironduke/disk/BlockDeviceContract.hpp"
 #include "ironduke/disk/DiskGeometry.hpp"
 #include "ironduke/disk/SectorTransport.hpp"
 #include "ironduke/raid/RaidProfilePolicy.hpp"
@@ -166,31 +167,6 @@ struct MemberFrameView {
     return (written > 0U) ? RouteStatus::Ok : RouteStatus::NoOnlineReplica;
 }
 
-/// @brief Overwrite every online corrupt replica in `route` with `verified`.
-/// @satisfies REQ-ID-012-03
-/// @param route Target extent route descriptor.
-/// @param replicaOk Flags identifying which members passed verification.
-/// @param verified Verified `4096 B` peer replica payload.
-/// @param ioMembers Backing member frame buffers updated in place.
-/// @return Count of corrupt peer replicas healed.
-[[nodiscard]] constexpr uint8_t healCorruptReplicas(const ExtentRoute& route, const bool (&replicaOk)[kMaxPoolDevices],
-    const disk::BlockBuffer& verified, MemberFrameView& ioMembers) noexcept
-{
-    uint8_t healed = 0U;
-    for (uint8_t r = 0U; r < route.replicaCount; ++r) {
-        const uint8_t m = route.members[r];
-        if ((m >= kMaxPoolDevices) || !ioMembers.memberOnline[m] || (ioMembers.memberBlocks[m] == nullptr)) {
-            continue;
-        }
-        if (!replicaOk[m]) {
-            *ioMembers.memberBlocks[m] = verified;
-            ioMembers.memberHealed[m]  = true;
-            ++healed;
-        }
-    }
-    return healed;
-}
-
 /// @brief Read one extent, verify replicas with `BLAKE3`, and heal corrupt peers.
 /// @satisfies REQ-ID-012-03
 /// @param route Target extent route descriptor.
@@ -199,6 +175,7 @@ struct MemberFrameView {
 /// @param outVerifiedBlock Output verified `4096 B` block (zeroed on failure).
 /// @param outHealedReplicas Output count of corrupt replicas rewritten.
 /// @return Verification and self-healing outcome code.
+// clean-allow: CC-004
 [[nodiscard]] inline RouteStatus readWithHeal(const ExtentRoute& route, const security::ParentPointer& parent,
     MemberFrameView& ioMembers, disk::BlockBuffer& outVerifiedBlock, uint8_t& outHealedReplicas) noexcept
 {
@@ -232,10 +209,121 @@ struct MemberFrameView {
         security::volatileZero(outVerifiedBlock.bytes, sizeof(outVerifiedBlock.bytes));
         return RouteStatus::UnrecoverableCorruption;
     }
-    outVerifiedBlock  = goodCopy;
-    outHealedReplicas = healCorruptReplicas(route, replicaOk, goodCopy, ioMembers);
+    outVerifiedBlock = goodCopy;
+    for (uint8_t r = 0U; r < route.replicaCount; ++r) {
+        const uint8_t m = route.members[r];
+        if ((m < kMaxPoolDevices) && ioMembers.memberOnline[m] && (ioMembers.memberBlocks[m] != nullptr)
+            && !replicaOk[m]) {
+            *ioMembers.memberBlocks[m] = goodCopy;
+            ioMembers.memberHealed[m]  = true;
+            ++outHealedReplicas;
+        }
+    }
     security::volatileZero(goodCopy.bytes, sizeof(goodCopy.bytes));
     return (outHealedReplicas > 0U) ? RouteStatus::Healed : RouteStatus::Ok;
+}
+
+/// @brief Route a logical block using the pool split metadata or data profile.
+/// @satisfies REQ-ID-012-03
+/// @param topology Assembled pool topology carrying split redundancy policy.
+/// @param isMetadata True for metadata blocks, false for user data blocks.
+/// @param logicalBlock Logical `4096 B` block address.
+/// @param outRoute Destination resolved extent route.
+/// @return `RouteStatus::Ok`, `InvalidProfile`, or `OutOfRange`.
+[[nodiscard]] constexpr RouteStatus routePolicyExtent(
+    const PoolTopology& topology, bool isMetadata, uint64_t logicalBlock, ExtentRoute& outRoute) noexcept
+{
+    const RaidProfile prof = profileForBlockClass(topology.policy, isMetadata);
+    return routeExtent(prof, topology.expectedMembers, topology.usableMemberBlocks, logicalBlock, outRoute);
+}
+
+/// @brief Write `sourceBlock` to `route.physicalBlock` across all online member devices.
+/// @satisfies REQ-ID-012-03
+/// @tparam Dev Block device adapter satisfying `disk::BlockDevice`.
+/// @param devices Array of non-owning device pointers indexed by member slot.
+/// @param online Online flags indexed by member slot.
+/// @param route Target extent route naming replicas and physical block offset.
+/// @param sourceBlock Source `4096 B` payload buffer.
+/// @return `RouteStatus::Ok`, `NullBuffer`, or `NoOnlineReplica`.
+template <disk::BlockDevice Dev>
+[[nodiscard]] inline RouteStatus writeMirroredOnDevices(Dev* const (&devices)[kMaxPoolDevices],
+    const bool (&online)[kMaxPoolDevices], const ExtentRoute& route, const disk::BlockBuffer& sourceBlock) noexcept
+{
+    uint8_t written = 0U;
+    for (uint8_t r = 0U; r < route.replicaCount; ++r) {
+        const uint8_t m = route.members[r];
+        if ((m >= kMaxPoolDevices) || !online[m]) {
+            continue;
+        }
+        if ((devices[m] == nullptr)
+            || (disk::writeBlock(*devices[m], { route.physicalBlock }, sourceBlock) != disk::TransferStatus::Ok)
+            || !devices[m]->flush()) {
+            return RouteStatus::NullBuffer;
+        }
+        ++written;
+    }
+    return (written > 0U) ? RouteStatus::Ok : RouteStatus::NoOnlineReplica;
+}
+
+/// @brief Read `route.physicalBlock` from online devices, verify `BLAKE3`, and heal corrupt peers.
+/// @satisfies REQ-ID-012-03
+/// @tparam Dev Block device adapter satisfying `disk::BlockDevice`.
+/// @param devices Array of non-owning device pointers indexed by member slot.
+/// @param online Online flags indexed by member slot.
+/// @param route Target extent route naming replicas and physical block offset.
+/// @param parent Expected Merkle identity and digest pointer.
+/// @param outVerifiedBlock Output verified `4096 B` block (zeroed on failure).
+/// @return `Ok`, `Healed`, `NoOnlineReplica`, or `UnrecoverableCorruption`.
+template <disk::BlockDevice Dev>
+// clean-allow: CC-001, CC-004
+[[nodiscard]] inline RouteStatus readWithHealOnDevices(Dev* const (&devices)[kMaxPoolDevices],
+    const bool (&online)[kMaxPoolDevices], const ExtentRoute& route, const security::ParentPointer& parent,
+    disk::BlockBuffer& outVerifiedBlock) noexcept
+{
+    bool replicaOk[kMaxPoolDevices] { };
+    bool haveValid      = false;
+    uint8_t onlineCount = 0U;
+    disk::BlockBuffer goodCopy { };
+    for (uint8_t r = 0U; r < route.replicaCount; ++r) {
+        const uint8_t m = route.members[r];
+        if ((m >= kMaxPoolDevices) || !online[m] || (devices[m] == nullptr)) {
+            continue;
+        }
+        ++onlineCount;
+        disk::BlockBuffer raw { };
+        disk::BlockBuffer candidate { };
+        if ((disk::readBlock(*devices[m], { route.physicalBlock }, raw) == disk::TransferStatus::Ok)
+            && (security::verifyBlock(raw, parent, parent.identity, candidate) == security::VerifyStatus::Ok)) {
+            replicaOk[m] = true;
+            if (!haveValid) {
+                goodCopy  = candidate;
+                haveValid = true;
+            }
+        }
+        security::volatileZero(raw.bytes, sizeof(raw.bytes));
+        security::volatileZero(candidate.bytes, sizeof(candidate.bytes));
+    }
+    if (onlineCount == 0U) {
+        security::volatileZero(outVerifiedBlock.bytes, sizeof(outVerifiedBlock.bytes));
+        return RouteStatus::NoOnlineReplica;
+    }
+    if (!haveValid) {
+        security::volatileZero(outVerifiedBlock.bytes, sizeof(outVerifiedBlock.bytes));
+        return RouteStatus::UnrecoverableCorruption;
+    }
+    uint8_t healed = 0U;
+    for (uint8_t r = 0U; r < route.replicaCount; ++r) {
+        const uint8_t m = route.members[r];
+        if ((m < kMaxPoolDevices) && online[m] && (devices[m] != nullptr) && !replicaOk[m]) {
+            if ((disk::writeBlock(*devices[m], { route.physicalBlock }, goodCopy) == disk::TransferStatus::Ok)
+                && devices[m]->flush()) {
+                ++healed;
+            }
+        }
+    }
+    outVerifiedBlock = goodCopy;
+    security::volatileZero(goodCopy.bytes, sizeof(goodCopy.bytes));
+    return (healed > 0U) ? RouteStatus::Healed : RouteStatus::Ok;
 }
 
 } // namespace ironduke::raid

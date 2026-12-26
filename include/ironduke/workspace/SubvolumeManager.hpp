@@ -20,6 +20,9 @@ inline constexpr size_t kMaxSubvolOwnedExtents = 16U;
 /// @brief Maximum extents reclaimed during one bounded deletion batch.
 inline constexpr size_t kMaxDeleteReclaimBatch = 8U;
 
+/// @brief Maximum ancestor lineage epochs retained across consecutive subvolume rollbacks.
+inline constexpr size_t kMaxLineageHistory = 16U;
+
 /// @brief Status codes returned by subvolume lifecycle and clone promotion operations.
 /// @satisfies REQ-ID-007-01
 enum class SubvolMgrStatus : uint8_t {
@@ -81,6 +84,18 @@ struct SubvolumeDescriptor {
     size_t reclaimCursor { 0U };
     /// @brief Tracked contiguous physical extents referenced by this subvolume.
     cow::ExtentRange trackedExtents[kMaxSubvolOwnedExtents] { };
+    /// @brief Active lineage epoch incremented on every rollback to invalidate discarded futures.
+    uint64_t lineageEpoch { 1ULL };
+    /// @brief Monotonic next lineage epoch issued during subsequent rollbacks.
+    uint64_t nextLineageEpoch { 2ULL };
+    /// @brief Number of valid ancestor epoch records stored in `ancestorHistoryEpoch`.
+    size_t ancestorHistoryCount { 0U };
+    /// @brief Historical lineage epochs remaining valid ancestors of this subvolume.
+    uint64_t ancestorHistoryEpoch[kMaxLineageHistory] { };
+    /// @brief Highest generation still reachable inside each recorded historical lineage epoch.
+    uint64_t ancestorHistoryMaxGen[kMaxLineageHistory] { };
+    /// @brief Optional mirror pointer synchronising `dependentCount` into `SnapshotMeta::dependentClones`.
+    uint32_t* dependentMirror { nullptr };
 };
 
 /// @brief Outcome descriptor emitted by one bounded subvolume deletion batch.
@@ -217,6 +232,9 @@ struct SubvolumeManager {
     size_t originSlot = 0U;
     if (findSubvolumeSlot(mgr, origin, originSlot) && (mgr.slots[originSlot].dependentCount > 0U)) {
         --mgr.slots[originSlot].dependentCount;
+        if (mgr.slots[originSlot].dependentMirror != nullptr) {
+            *mgr.slots[originSlot].dependentMirror = mgr.slots[originSlot].dependentCount;
+        }
     }
     mgr.slots[slot].originSnapshotId = cow::SubvolumeId { 0ULL };
     return SubvolMgrStatus::Ok;
@@ -258,6 +276,9 @@ struct SubvolumeManager {
         if ((origin.value != 0ULL) && findSubvolumeSlot(mgr, origin, originSlot)
             && (mgr.slots[originSlot].dependentCount > 0U)) {
             --mgr.slots[originSlot].dependentCount;
+            if (mgr.slots[originSlot].dependentMirror != nullptr) {
+                *mgr.slots[originSlot].dependentMirror = mgr.slots[originSlot].dependentCount;
+            }
         }
         mgr.slots[slot].originSnapshotId = cow::SubvolumeId { 0ULL };
         mgr.slots[slot].state            = SubvolLifecycleState::Deleting;

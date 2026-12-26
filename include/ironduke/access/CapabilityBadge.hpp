@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ironduke/posix/InodeRecord.hpp"
+#include "ironduke/posix/NamespaceMutations.hpp"
 #include "ironduke/security/Blake3Hasher.hpp"
 #include "ironduke/security/MerkleVerifier.hpp"
 
@@ -261,6 +262,21 @@ constexpr void encodeBadgeWire(const CapabilityBadge& badge, CapabilityBadgeWire
         outBadge.tag.bytes[b] = wire.bytes[kBadgePayloadBytes + b];
     }
     return BadgeStatus::Ok;
+}
+
+/// @brief Verify that `childSubtreeInode` lies inside `parentBadge`'s directory subtree.
+/// @satisfies REQ-ID-005-01
+/// @param ns Mutable namespace providing directory parent links.
+/// @param parentBadge Parent capability badge naming the confining root inode.
+/// @param childSubtreeInode Candidate child subtree root inode.
+/// @return True when `childSubtreeInode` descends from `parentBadge.subtreeRootInode`.
+[[nodiscard]] constexpr bool verifySubtreeDelegation(
+    const posix::MutableNamespace& ns, const CapabilityBadge& parentBadge, posix::InodeId childSubtreeInode) noexcept
+{
+    if ((parentBadge.subtreeRootInode.value == 0ULL) || (childSubtreeInode.value == 0ULL)) {
+        return false;
+    }
+    return posix::isDirectoryAncestor(ns, parentBadge.subtreeRootInode, childSubtreeInode);
 }
 
 } // namespace ironduke::access
