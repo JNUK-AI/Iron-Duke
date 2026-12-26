@@ -81,12 +81,12 @@ struct ImmutableExtentPinTable {
     return (lhs.startBlock < rhsEnd) && (rhs.startBlock < lhsEnd);
 }
 
-/// @brief Check whether any active immutable pin overlaps `query` in `subvolumeId`.
+/// @brief Check whether any active immutable pin overlaps `query` across all subvolumes.
 /// @satisfies REQ-ID-006-04
 /// @param table Pin table to inspect.
-/// @param subvolumeId Target non-zero subvolume identifier.
-/// @param query Candidate block extent to check for pin overlap.
-/// @return True when at least one active pin protects overlapping blocks.
+/// @param subvolumeId Calling non-zero subvolume identifier.
+/// @param query Candidate block extent to check for global pin overlap.
+/// @return True when any subvolume holds an active pin on overlapping blocks.
 [[nodiscard]] constexpr bool isExtentPinned(
     const ImmutableExtentPinTable& table, uint64_t subvolumeId, const cow::ExtentRange& query) noexcept
 {
@@ -94,8 +94,7 @@ struct ImmutableExtentPinTable {
         return false;
     }
     for (size_t i = 0U; i < kMaxPinnedExtents; ++i) {
-        if (table.records[i].active && (table.records[i].pinCount > 0U)
-            && (table.records[i].subvolumeId == subvolumeId)) {
+        if (table.records[i].active && (table.records[i].pinCount > 0U)) {
             if (extentsOverlap(table.records[i].extent, query)) {
                 return true;
             }

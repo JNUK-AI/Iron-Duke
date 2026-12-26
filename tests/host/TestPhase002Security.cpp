@@ -35,8 +35,6 @@ using ironduke::security::kAeadKeyBytes;
 using ironduke::security::kBlake3DigestBytes;
 using ironduke::security::keyedHash;
 using ironduke::security::KeySlotStatus;
-using ironduke::security::kMaxAeadGeneration;
-using ironduke::security::kMaxAeadSubvolumeId;
 using ironduke::security::kMaxDataShards;
 using ironduke::security::kMaxParityShards;
 using ironduke::security::kMaxScrubBatchStripes;
@@ -47,6 +45,7 @@ using ironduke::security::ParentPointer;
 using ironduke::security::ParityConfig;
 using ironduke::security::ParityStatus;
 using ironduke::security::poly1305Mac;
+using ironduke::security::reclaimShreddedSlot;
 using ironduke::security::reconstructShards;
 using ironduke::security::scrubBatch;
 using ironduke::security::ScrubBatchReport;
@@ -163,10 +162,12 @@ TEST(Phase002Unit, Blake3OfficialVectors)
         deriveKey(ctx, ctxLen, nullptr, 0U), "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d");
     expectDigestHex(
         deriveKey(ctx, ctxLen, seq, 4096U), "1e0d7f3db8c414c97c6307cbda6cd27ac3b030949da8e23be1a1a924ad2f25b9");
-    // Verify oversized context collapses cleanly to empty context without out-of-bounds read.
+    // Verify oversized context (> 256 B) hashes full context instead of collapsing to empty string.
+    char hugeBuf[512] { };
+    memset(hugeBuf, 'K', sizeof(hugeBuf));
     const Digest256 emptyCtx = deriveKey(nullptr, 0U, seq, 16U);
-    const Digest256 hugeCtx  = deriveKey(ctx, 512U, seq, 16U);
-    EXPECT_TRUE(constantTimeDigestEqual(emptyCtx, hugeCtx));
+    const Digest256 hugeCtx  = deriveKey(hugeBuf, sizeof(hugeBuf), seq, 16U);
+    EXPECT_FALSE(constantTimeDigestEqual(emptyCtx, hugeCtx));
 
     BlockBuffer block { };
     fillSequence(block.bytes, sizeof(block.bytes));
@@ -271,6 +272,33 @@ TEST(Phase002Unit, SubvolumeKeyStoreLifecycle)
     ASSERT_EQ(loadSubvolumeKey(store, master, 4ULL, loaded), KeySlotStatus::Ok);
     const AeadKey peerExpected = makeTestKey(4U);
     EXPECT_EQ(memcmp(loaded.bytes, peerExpected.bytes, kAeadKeyBytes), 0);
+
+    // Tampering slot state fails Poly1305 AAD verification on unwrap.
+    WrappedKeySlot tampered = store.slots[3];
+    EXPECT_EQ(unwrapKey(master, tampered, loaded), KeySlotStatus::Ok);
+    tampered.state = ironduke::security::kKeySlotEmpty;
+    EXPECT_EQ(unwrapKey(master, tampered, loaded), KeySlotStatus::NotFound);
+    tampered.state = 99U;
+    EXPECT_EQ(unwrapKey(master, tampered, loaded), KeySlotStatus::NotFound);
+    WrappedKeySlot wrappedHi { };
+    const uint64_t hiSub = (1ULL << 40U) + 7ULL;
+    const uint64_t hiGen = (1ULL << 48U) + 3ULL;
+    ASSERT_EQ(wrapKey(master, hiSub, hiGen, subKey, wrappedHi), KeySlotStatus::Ok);
+    ASSERT_EQ(unwrapKey(master, wrappedHi, loaded), KeySlotStatus::Ok);
+    EXPECT_EQ(memcmp(loaded.bytes, subKey.bytes, kAeadKeyBytes), 0);
+    // Re-wrap with altered state byte in AAD directly to confirm state binding.
+    WrappedKeySlot alteredState = wrappedHi;
+    alteredState.tag.bytes[0] ^= 0x01U;
+    EXPECT_EQ(unwrapKey(master, alteredState, loaded), KeySlotStatus::AuthFailed);
+
+    // Reclaiming a shredded slot allows storing a 17th subvolume key.
+    EXPECT_EQ(reclaimShreddedSlot(store, 0ULL), KeySlotStatus::InvalidInput);
+    EXPECT_EQ(reclaimShreddedSlot(store, 4ULL), KeySlotStatus::InvalidInput);
+    EXPECT_EQ(reclaimShreddedSlot(store, 99ULL), KeySlotStatus::NotFound);
+    ASSERT_EQ(reclaimShreddedSlot(store, 3ULL), KeySlotStatus::Ok);
+    ASSERT_EQ(storeSubvolumeKey(store, master, hiSub, subKey), KeySlotStatus::Ok);
+    ASSERT_EQ(loadSubvolumeKey(store, master, hiSub, loaded), KeySlotStatus::Ok);
+    EXPECT_EQ(memcmp(loaded.bytes, subKey.bytes, kAeadKeyBytes), 0);
 }
 
 TEST(Phase002Unit, Gf256AlgebraAndReedSolomonRoundTrip)
@@ -438,9 +466,40 @@ TEST(Phase002Security, RejectsTamperedTagsIdentitiesAndInvalidNonces)
 {
     const AeadKey key = makeTestKey(0x55U);
     AeadNonce nonce { };
-    EXPECT_FALSE(deriveBlockNonce(BlockIdentity { kMaxAeadSubvolumeId + 1ULL, 0ULL, 1ULL }, nonce));
+    EXPECT_FALSE(deriveBlockNonce(BlockIdentity { 1ULL, ironduke::disk::kMaxVolumeBlocks, 1ULL }, nonce));
     EXPECT_FALSE(deriveBlockNonce(BlockIdentity { 1ULL, 0ULL, 0ULL }, nonce));
-    EXPECT_FALSE(deriveBlockNonce(BlockIdentity { 1ULL, 0ULL, kMaxAeadGeneration + 1ULL }, nonce));
+
+    // Full 64-bit subvolume and generation IDs derive distinct valid nonces without truncation.
+    const uint64_t hiSub = (1ULL << 40U) + 7ULL;
+    const uint64_t hiGen = (1ULL << 48U) + 3ULL;
+    AeadNonce nonceA { };
+    AeadNonce nonceB { };
+    ASSERT_TRUE(deriveBlockNonce(BlockIdentity { hiSub, 12ULL, hiGen }, nonceA));
+    ASSERT_TRUE(deriveBlockNonce(BlockIdentity { hiSub + 1ULL, 12ULL, hiGen }, nonceB));
+    EXPECT_NE(memcmp(nonceA.bytes, nonceB.bytes, sizeof(nonceA.bytes)), 0);
+
+    // Long deriveKey contexts (> 256 B) hash full context rather than collapsing to empty string.
+    char longCtxA[300];
+    char longCtxB[300];
+    memset(longCtxA, 'A', sizeof(longCtxA));
+    memset(longCtxB, 'A', sizeof(longCtxB));
+    longCtxB[290]        = 'B';
+    const Digest256 kdfA = deriveKey(longCtxA, sizeof(longCtxA), key.bytes, kAeadKeyBytes);
+    const Digest256 kdfB = deriveKey(longCtxB, sizeof(longCtxB), key.bytes, kAeadKeyBytes);
+    const Digest256 kdf0 = deriveKey("", 0U, key.bytes, kAeadKeyBytes);
+    EXPECT_FALSE(constantTimeDigestEqual(kdfA, kdfB));
+    EXPECT_FALSE(constantTimeDigestEqual(kdfA, kdf0));
+
+    // Round-trip seal/open with full 64-bit subvolumeId and generation.
+    BlockBuffer hiPlain { };
+    fillSequence(hiPlain.bytes, sizeof(hiPlain.bytes));
+    BlockBuffer hiCipher { };
+    BlockBuffer hiOut { };
+    AeadTag hiTag { };
+    const BlockIdentity hiId { hiSub, 40ULL, hiGen };
+    ASSERT_TRUE(sealBlock(key, hiId, hiPlain, hiCipher, hiTag));
+    ASSERT_TRUE(openBlock(key, hiId, hiCipher, hiTag, hiOut));
+    EXPECT_EQ(memcmp(hiPlain.bytes, hiOut.bytes, sizeof(hiPlain.bytes)), 0);
 
     const BlockIdentity id { 3ULL, 40ULL, 9ULL };
     BlockBuffer plain { };

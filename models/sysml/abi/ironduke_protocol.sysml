@@ -124,7 +124,7 @@ package IronDukeAbiProtocol {
     part def PosixPathConstants {
         doc /* Fixed symlink hop and canonical path limits matching PathResolver.hpp. */
         attribute kMaxSymlinkHops : Integer = 40;
-        attribute kMaxPathBytes : Integer = 256;
+        attribute kMaxPathBytes : Integer = 512;
     }
 
     part def BootGptConstants {

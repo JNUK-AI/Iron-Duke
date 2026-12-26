@@ -28,6 +28,8 @@ enum class ExtentMapStatus : uint8_t {
     MapFull = 2U,
     /// @brief Requested read span extended outside file bounds.
     OutOfBounds = 3U,
+    /// @brief Requested read hit an external block requiring pool-backed I/O.
+    ExternalBlockRequired = 4U,
 };
 
 /// @brief Single mapping from a logical `4096 B` block offset to a physical extent.
@@ -113,39 +115,87 @@ constexpr void promoteInlineToBlock(const FileExtentMap& map, disk::BlockBuffer&
     }
 }
 
-/// @brief Bind or replace an external physical extent starting at `logicalBlockOffset`.
+/// @brief Bind or split an external physical extent covering `logicalBlockOffset`.
 /// @satisfies REQ-ID-004-03
 /// @param map Extent map updated in place.
 /// @param logicalBlockOffset Starting logical `4096 B` block index.
 /// @param physical Contiguous physical block range (`blockCount >= 1`).
 /// @param shared True when the extent is shared across clones.
 /// @return `ExtentMapStatus::Ok`, `InvalidArgs`, or `MapFull`.
+// clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr ExtentMapStatus bindBlockExtent(
     FileExtentMap& map, uint64_t logicalBlockOffset, const cow::ExtentRange& physical, bool shared) noexcept
 {
-    if (physical.blockCount == 0ULL) {
+    if ((physical.blockCount == 0ULL) || (logicalBlockOffset > (UINT64_MAX - physical.blockCount))) {
         return ExtentMapStatus::InvalidArgs;
     }
-    size_t freeSlot = kMaxFileExtents;
+    const uint64_t newStart = logicalBlockOffset;
+    const uint64_t newEnd   = logicalBlockOffset + physical.blockCount;
+    size_t adds             = 0U;
+    size_t removes          = 0U;
     for (size_t i = 0U; i < kMaxFileExtents; ++i) {
-        if (map.extents[i].active && (map.extents[i].logicalBlockOffset == logicalBlockOffset)) {
-            map.extents[i].physical = physical;
-            map.extents[i].shared   = shared;
-            map.isInline            = false;
-            return ExtentMapStatus::Ok;
+        const FileExtentEntry& cur = map.extents[i];
+        if (!cur.active) {
+            continue;
         }
-        if (!map.extents[i].active && (freeSlot == kMaxFileExtents)) {
-            freeSlot = i;
+        const uint64_t eStart = cur.logicalBlockOffset;
+        const uint64_t eEnd   = eStart + cur.physical.blockCount;
+        if ((eEnd <= newStart) || (eStart >= newEnd)) {
+            continue;
+        }
+        if ((eStart >= newStart) && (eEnd <= newEnd)) {
+            ++removes;
+        } else if ((eStart < newStart) && (eEnd > newEnd)) {
+            ++adds;
+        } else {
+            // Prefix or suffix trim reuses the existing slot.
         }
     }
-    if (freeSlot == kMaxFileExtents) {
+    if ((map.extentCount + adds + 1U - removes) > kMaxFileExtents) {
         return ExtentMapStatus::MapFull;
     }
-    map.extents[freeSlot].logicalBlockOffset = logicalBlockOffset;
-    map.extents[freeSlot].physical           = physical;
-    map.extents[freeSlot].shared             = shared;
-    map.extents[freeSlot].active             = true;
-    map.isInline                             = false;
+    for (size_t i = 0U; i < kMaxFileExtents; ++i) {
+        FileExtentEntry& cur = map.extents[i];
+        if (!cur.active) {
+            continue;
+        }
+        const uint64_t eStart = cur.logicalBlockOffset;
+        const uint64_t eEnd   = eStart + cur.physical.blockCount;
+        if ((eEnd <= newStart) || (eStart >= newEnd)) {
+            continue;
+        }
+        if ((eStart >= newStart) && (eEnd <= newEnd)) {
+            cur.active = false;
+            --map.extentCount;
+        } else if ((eStart < newStart) && (eEnd > newEnd)) {
+            size_t tailSlot = 0U;
+            while (map.extents[tailSlot].active) {
+                ++tailSlot;
+            }
+            const uint64_t tailOffset = newEnd - eStart;
+            map.extents[tailSlot]     = FileExtentEntry {
+                newEnd,
+                { cur.physical.startBlock + tailOffset, eEnd - newEnd },
+                cur.shared,
+                true,
+            };
+            ++map.extentCount;
+            cur.physical.blockCount = newStart - eStart;
+        } else if (eStart < newStart) {
+            cur.physical.blockCount = newStart - eStart;
+        } else {
+            const uint64_t cut      = newEnd - eStart;
+            cur.logicalBlockOffset  = newEnd;
+            cur.physical.startBlock = cur.physical.startBlock + cut;
+            cur.physical.blockCount = cur.physical.blockCount - cut;
+        }
+    }
+    size_t freeSlot = 0U;
+    while (map.extents[freeSlot].active) {
+        ++freeSlot;
+    }
+    map.extents[freeSlot] = FileExtentEntry { logicalBlockOffset, physical, shared, true };
+    map.isInline          = false;
     ++map.extentCount;
     return ExtentMapStatus::Ok;
 }
@@ -180,13 +230,13 @@ constexpr void promoteInlineToBlock(const FileExtentMap& map, disk::BlockBuffer&
     return res;
 }
 
-/// @brief Read inline bytes or synthesise zeros across unallocated sparse holes.
+/// @brief Read inline bytes or zero-fill sparse holes while rejecting external blocks.
 /// @satisfies REQ-ID-004-03
 /// @param map Source extent map.
 /// @param offset Starting byte offset inside the file.
 /// @param outBuf Destination byte buffer.
 /// @param len Requested read length in bytes.
-/// @return `ExtentMapStatus::Ok`, `InvalidArgs`, or `OutOfBounds`.
+/// @return `Ok`, `InvalidArgs`, `OutOfBounds`, or `ExternalBlockRequired`.
 [[nodiscard]] constexpr ExtentMapStatus readInlineOrExtent(
     const FileExtentMap& map, uint64_t offset, uint8_t* outBuf, size_t len) noexcept
 {
@@ -204,21 +254,33 @@ constexpr void promoteInlineToBlock(const FileExtentMap& map, disk::BlockBuffer&
             continue;
         }
         const BlockLookupResult hit = lookupLogicalBlock(map, pos / blkBytes);
-        outBuf[i]                   = hit.isHole ? static_cast<uint8_t>(0U) : outBuf[i];
+        if (!hit.isHole) {
+            for (size_t z = 0U; z < len; ++z) {
+                outBuf[z] = 0U;
+            }
+            return ExtentMapStatus::ExternalBlockRequired;
+        }
+        outBuf[i] = 0U;
     }
     return ExtentMapStatus::Ok;
 }
 
-/// @brief Adjust logical file length and drop external extents strictly past the new end of file.
+/// @brief Adjust logical file length and drop or trim external extents past the new end.
 /// @satisfies REQ-ID-004-03
 /// @param map Extent map updated in place.
 /// @param newByteLength New logical file size in bytes.
 constexpr void truncateExtentMap(FileExtentMap& map, uint64_t newByteLength) noexcept
 {
-    map.byteLength = newByteLength;
+    const uint64_t oldLen = map.byteLength;
+    map.byteLength        = newByteLength;
     if (map.isInline) {
+        if ((newByteLength > kMaxInlineBytes) && (oldLen == 0ULL)) {
+            map.isInline = false;
+            return;
+        }
+        const uint64_t zeroFrom = (newByteLength < oldLen) ? newByteLength : oldLen;
         for (size_t i = 0U; i < kMaxInlineBytes; ++i) {
-            if (static_cast<uint64_t>(i) >= newByteLength) {
+            if (static_cast<uint64_t>(i) >= zeroFrom) {
                 map.inlineData[i] = 0U;
             }
         }
@@ -227,9 +289,18 @@ constexpr void truncateExtentMap(FileExtentMap& map, uint64_t newByteLength) noe
     const uint64_t blkBytes = static_cast<uint64_t>(disk::kBlockBytes);
     const uint64_t keepBlks = (newByteLength == 0ULL) ? 0ULL : ((newByteLength + blkBytes - 1ULL) / blkBytes);
     for (size_t i = 0U; i < kMaxFileExtents; ++i) {
-        if (map.extents[i].active && (map.extents[i].logicalBlockOffset >= keepBlks)) {
+        if (!map.extents[i].active) {
+            continue;
+        }
+        const uint64_t start = map.extents[i].logicalBlockOffset;
+        const uint64_t end   = start + map.extents[i].physical.blockCount;
+        if (start >= keepBlks) {
             map.extents[i].active = false;
             --map.extentCount;
+        } else if (end > keepBlks) {
+            map.extents[i].physical.blockCount = keepBlks - start;
+        } else {
+            // Extent stays completely inside the truncated file length.
         }
     }
 }

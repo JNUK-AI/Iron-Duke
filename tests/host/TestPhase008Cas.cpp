@@ -314,7 +314,19 @@ TEST(Phase008Unit, ImmutableExtentPinTracksOverlapAndLimits)
     EXPECT_EQ(pinExtent(pins, 1ULL, ext), PinStatus::Ok);
     EXPECT_TRUE(isExtentPinned(pins, 1ULL, { 20ULL, 1ULL }));
     EXPECT_FALSE(isExtentPinned(pins, 0ULL, ext));
-    EXPECT_FALSE(isExtentPinned(pins, 2ULL, ext));
+    // Physical extent pins protect overlapping blocks across all subvolumes.
+    EXPECT_TRUE(isExtentPinned(pins, 2ULL, ext));
+    EXPECT_EQ(guardInPlaceMutation(pins, 2ULL, ext), PinStatus::InPlaceDenied);
+    EXPECT_EQ(unpinExtent(pins, 2ULL, ext), PinStatus::NotPinned);
+    ExtentAllocator crossAlloc { };
+    ASSERT_EQ(initExtentAllocator(crossAlloc, 32ULL, 0ULL), AllocStatus::Ok);
+    ExtentRange reserved { };
+    ASSERT_EQ(allocateExtent(crossAlloc, ext.blockCount, reserved), AllocStatus::Ok);
+    ASSERT_EQ(reserved.startBlock, ext.startBlock);
+    WriteRedirectResult crossRes { };
+    ASSERT_EQ(resolveConcurrentWrite(pins, crossAlloc, 2ULL, ext, crossRes), PinStatus::Ok);
+    EXPECT_TRUE(crossRes.redirectedToShadow);
+    EXPECT_NE(crossRes.targetExtent.startBlock, ext.startBlock);
 
     EXPECT_EQ(unpinExtent(pins, 0ULL, ext), PinStatus::InvalidExtent);
     EXPECT_EQ(unpinExtent(pins, 1ULL, { 40ULL, 2ULL }), PinStatus::NotPinned);

@@ -276,6 +276,18 @@ TEST(Phase005Unit, FileExtentMapInlineSparseHolesAndStreamIo)
     EXPECT_FALSE(map.isInline);
     EXPECT_EQ(inode.modifyTime.seconds, 2000LL);
 
+    // Inline bytes 0..7 must survive promotion when writing past block 0.
+    uint8_t headOut[8] { };
+    ASSERT_EQ(preadStream(*pool, inode, map, 0ULL, headOut, 8U, t1).status, StreamStatus::Ok);
+    EXPECT_EQ(std::memcmp(headOut, "IronDuke", 8U), 0);
+
+    // External blocks must report ExternalBlockRequired and zero outBuf via readInlineOrExtent.
+    uint8_t extScratch[8];
+    std::memset(extScratch, 0xEE, sizeof(extScratch));
+    EXPECT_EQ(readInlineOrExtent(map, 0ULL, extScratch, 8U), ExtentMapStatus::ExternalBlockRequired);
+    EXPECT_EQ(extScratch[0], 0U);
+    EXPECT_EQ(extScratch[7], 0U);
+
     // Block 1 is an unmapped sparse hole -> reads must return zero bytes.
     uint8_t holeBuf[8];
     std::memset(holeBuf, 0xCC, sizeof(holeBuf));
@@ -306,7 +318,51 @@ TEST(Phase005Unit, FileExtentMapInlineSparseHolesAndStreamIo)
     ASSERT_EQ(truncateStream(small, smap, 4ULL, t2).status, StreamStatus::Ok);
     EXPECT_EQ(small.byteLength, 4ULL);
     ASSERT_EQ(truncateStream(inode, map, 100ULL, t2).status, StreamStatus::Ok);
+    EXPECT_EQ(map.extentCount, 1U);
+    ASSERT_EQ(truncateStream(inode, map, 0ULL, t2).status, StreamStatus::Ok);
     EXPECT_EQ(map.extentCount, 0U);
+
+    // Growing an empty inline file past 256 B switches cleanly out of inline mode.
+    InodeRecord emptyFile = makeRegularInode(7ULL, 1ULL);
+    FileExtentMap emap { };
+    ASSERT_EQ(truncateStream(emptyFile, emap, 1024ULL, t2).status, StreamStatus::Ok);
+    EXPECT_FALSE(emap.isInline);
+    EXPECT_FALSE(emptyFile.hasInlineData);
+
+    // Multi-block CoW overwrite splits middle, prefix, and suffix cleanly; truncate trims straddling extent.
+    FileExtentMap splitMap { };
+    ASSERT_EQ(bindBlockExtent(splitMap, 10ULL, { 50ULL, 4ULL }, true), ExtentMapStatus::Ok);
+    ASSERT_EQ(bindBlockExtent(splitMap, 11ULL, { 80ULL, 1ULL }, false), ExtentMapStatus::Ok);
+    EXPECT_EQ(splitMap.extentCount, 3U);
+    EXPECT_EQ(lookupLogicalBlock(splitMap, 10ULL).physicalBlock, 50ULL);
+    EXPECT_EQ(lookupLogicalBlock(splitMap, 11ULL).physicalBlock, 80ULL);
+    EXPECT_EQ(lookupLogicalBlock(splitMap, 12ULL).physicalBlock, 52ULL);
+    EXPECT_EQ(lookupLogicalBlock(splitMap, 13ULL).physicalBlock, 53ULL);
+    EXPECT_EQ(bindBlockExtent(splitMap, 12ULL, { 90ULL, 1ULL }, false), ExtentMapStatus::Ok);
+    EXPECT_EQ(lookupLogicalBlock(splitMap, 13ULL).physicalBlock, 53ULL);
+    EXPECT_EQ(bindBlockExtent(splitMap, 13ULL, { 91ULL, 1ULL }, false), ExtentMapStatus::Ok);
+    EXPECT_EQ(lookupLogicalBlock(splitMap, 13ULL).physicalBlock, 91ULL);
+    ASSERT_EQ(bindBlockExtent(splitMap, 20ULL, { 100ULL, 4ULL }, false), ExtentMapStatus::Ok);
+    truncateExtentMap(splitMap, 22ULL * 4096ULL);
+    EXPECT_FALSE(lookupLogicalBlock(splitMap, 21ULL).isHole);
+    EXPECT_TRUE(lookupLogicalBlock(splitMap, 22ULL).isHole);
+
+    // Repeated unshared overwrites reclaim StreamDataPool slots without exhausting 128-slot pool.
+    auto recyclePool = std::make_unique<StreamDataPool>();
+    ExtentAllocator recycleAlloc { };
+    ASSERT_EQ(initExtentAllocator(recycleAlloc, 512ULL, 1ULL), AllocStatus::Ok);
+    FileStreamContext rctx { recyclePool.get(), &recycleAlloc, 2ULL };
+    InodeRecord rwInode = makeRegularInode(8ULL, 1ULL);
+    FileExtentMap rwMap { };
+    uint8_t big[300] { };
+    std::memset(big, 0x11, sizeof(big));
+    ASSERT_EQ(pwriteStream(rctx, rwInode, rwMap, 0ULL, big, sizeof(big), t1).status, StreamStatus::Ok);
+    for (uint64_t iter = 0ULL; iter < 200ULL; ++iter) {
+        rctx.nextGeneration = 3ULL + iter;
+        const uint8_t b     = static_cast<uint8_t>(iter & 0xFFU);
+        ASSERT_EQ(pwriteStream(rctx, rwInode, rwMap, 0ULL, &b, 1U, t1).status, StreamStatus::Ok);
+    }
+    EXPECT_EQ(recyclePool->count, 1U);
 
     // Reject non-regular inodes and invalid extent binds.
     InodeRecord dirNode = makeRegularInode(9ULL, 1ULL);
@@ -315,6 +371,7 @@ TEST(Phase005Unit, FileExtentMapInlineSparseHolesAndStreamIo)
     EXPECT_EQ(preadStream(*pool, dirNode, map, 0ULL, out, 1U, t1).status, StreamStatus::NotRegularFile);
     EXPECT_EQ(pwriteStream(ctx, dirNode, map, 0ULL, msg, 1U, t1).status, StreamStatus::NotRegularFile);
     EXPECT_EQ(bindBlockExtent(map, 0ULL, { 18ULL, 0ULL }, false), ExtentMapStatus::InvalidArgs);
+    EXPECT_EQ(bindBlockExtent(map, UINT64_MAX, { 18ULL, 2ULL }, false), ExtentMapStatus::InvalidArgs);
     FileExtentMap fullMap { };
     for (size_t i = 0U; i < kMaxFileExtents; ++i) {
         ASSERT_EQ(bindBlockExtent(fullMap, i, { 18ULL + i, 1ULL }, false), ExtentMapStatus::Ok);
@@ -363,6 +420,69 @@ TEST(Phase005Unit, PathResolverNormalisationChrootAndEloop)
     EXPECT_EQ(resolvePath(*view, "/missing", 8U, out), PathStatus::NotFound);
     EXPECT_EQ(resolvePath(*view, "/etc/conf/sub", 13U, out), PathStatus::NotDirectory);
     EXPECT_EQ(kMaxSymlinkHops, 40U);
+
+    // POSIX symlink/.. semantics: expand symlink target before collapsing "..".
+    auto posixView                     = std::make_unique<PathNamespaceView>();
+    posixView->chrootInode             = InodeId { 1ULL };
+    posixView->rootSubvolumeId         = 1ULL;
+    posixView->dirCount                = 4U;
+    posixView->directories[0].dirInode = InodeId { 1ULL };
+    posixView->directories[1].dirInode = InodeId { 10ULL };
+    posixView->directories[2].dirInode = InodeId { 11ULL };
+    posixView->directories[3].dirInode = InodeId { 12ULL };
+    ASSERT_EQ(
+        insertDirEntry(posixView->directories[0], "a", 1U, InodeId { 10ULL }, PosixNodeKind::Directory), DirStatus::Ok);
+    ASSERT_EQ(
+        insertDirEntry(posixView->directories[1], "b", 1U, InodeId { 11ULL }, PosixNodeKind::Directory), DirStatus::Ok);
+    ASSERT_EQ(insertDirEntry(posixView->directories[0], "link", 4U, InodeId { 20ULL }, PosixNodeKind::Symlink),
+        DirStatus::Ok);
+    ASSERT_EQ(
+        insertDirEntry(posixView->directories[1], "sib", 3U, InodeId { 12ULL }, PosixNodeKind::Regular), DirStatus::Ok);
+    // 255 B component must resolve cleanly now that kMaxPathBytes == 512.
+    char longName[256] { };
+    std::memset(longName, 'n', 255U);
+    ASSERT_EQ(insertDirEntry(posixView->directories[0], longName, 255U, InodeId { 30ULL }, PosixNodeKind::Regular),
+        DirStatus::Ok);
+    posixView->symlinkCount = 2U;
+    posixView->symlinks[0]  = { InodeId { 20ULL }, 1ULL, "/a/b", 4U, true };
+    // Relative symlink chain pushing canonical output beyond kMaxPathBytes returns PathTooLong safely.
+    ASSERT_EQ(insertDirEntry(posixView->directories[1], "deep", 4U, InodeId { 21ULL }, PosixNodeKind::Symlink),
+        DirStatus::Ok);
+    char longRelTarget[256] { };
+    std::memset(longRelTarget, 'x', 200U);
+    longRelTarget[200] = '/';
+    std::memset(longRelTarget + 201U, 'y', 54U);
+    posixView->symlinks[1] = { InodeId { 21ULL }, 1ULL, { }, 255U, true };
+    std::memcpy(posixView->symlinks[1].target, longRelTarget, 255U);
+
+    ASSERT_EQ(resolvePath(*posixView, "/link/../sib", 12U, out), PathStatus::Ok);
+    EXPECT_STREQ(out.canonical, "/a/sib");
+    EXPECT_EQ(out.targetInode.value, 12ULL);
+
+    char longPath[257] { };
+    longPath[0] = '/';
+    std::memset(longPath + 1U, 'n', 255U);
+    ASSERT_EQ(resolvePath(*posixView, longPath, 256U, out), PathStatus::Ok);
+    EXPECT_EQ(out.targetInode.value, 30ULL);
+
+    // Oversized input path reports PathTooLong cleanly.
+    char hugePath[kMaxPathBytes + 8U] { };
+    hugePath[0] = '/';
+    std::memset(hugePath + 1U, 'z', kMaxPathBytes + 6U);
+    EXPECT_EQ(resolvePath(*posixView, hugePath, kMaxPathBytes + 4U, out), PathStatus::PathTooLong);
+
+    // Relative symlink splicing past kMaxPathBytes reports PathTooLong without OOB write.
+    char suffixPath[400] { };
+    suffixPath[0] = '/';
+    suffixPath[1] = 'a';
+    suffixPath[2] = '/';
+    suffixPath[3] = 'd';
+    suffixPath[4] = 'e';
+    suffixPath[5] = 'e';
+    suffixPath[6] = 'p';
+    suffixPath[7] = '/';
+    std::memset(suffixPath + 8U, 's', 300U);
+    EXPECT_EQ(resolvePath(*posixView, suffixPath, 308U, out), PathStatus::PathTooLong);
 }
 
 TEST(Phase005Integration, CrossSubvolumePortalAndReflinkCowIsolation)

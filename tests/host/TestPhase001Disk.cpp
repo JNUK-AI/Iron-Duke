@@ -295,6 +295,25 @@ TEST(Phase001Unit, SuperblockWireRoundTripAndValidation)
     ASSERT_TRUE(encodeSuperblock(good, sbWire));
     ASSERT_TRUE(decodeSuperblock(sbWire, decHeader));
     EXPECT_EQ(decHeader.activeBootSubvolId, 1ULL);
+
+    // Verify independent 128-bit halves and full diffusion across the superblock body.
+    uint8_t baseDigest[32] { };
+    std::memcpy(baseDigest, sbWire.bytes + 4064U, 32U);
+    EXPECT_NE(std::memcmp(baseDigest, baseDigest + 16U, 16U), 0);
+
+    BlockBuffer flippedHead = sbWire;
+    flippedHead.bytes[0] ^= 0x01U;
+    uint8_t headDigest[32] { };
+    ironduke::disk::computeSuperblockDigest(flippedHead, headDigest);
+    EXPECT_NE(std::memcmp(baseDigest, headDigest, 16U), 0);
+    EXPECT_NE(std::memcmp(baseDigest + 16U, headDigest + 16U, 16U), 0);
+
+    BlockBuffer flippedTail = sbWire;
+    flippedTail.bytes[4063] ^= 0x80U;
+    uint8_t tailDigest[32] { };
+    ironduke::disk::computeSuperblockDigest(flippedTail, tailDigest);
+    EXPECT_NE(std::memcmp(baseDigest, tailDigest, 16U), 0);
+    EXPECT_NE(std::memcmp(baseDigest + 16U, tailDigest + 16U, 16U), 0);
 }
 
 TEST(Phase001Unit, SuperblockRingLayoutAndRotation)
@@ -358,6 +377,16 @@ TEST(Phase001Unit, CheckpointCommitRejectsInvalidInputs)
     EXPECT_EQ(commitCheckpoint(dev, 1ULL, h1, nullptr, 0U).status, CommitStatus::InvalidSuperblock);
     EXPECT_EQ(
         commitCheckpoint(dev, 0ULL, makeHeader(1ULL, 512ULL), nullptr, 0U).status, CommitStatus::InvalidSuperblock);
+    // Reject 4k and non-consecutive generation skips so the previous valid slot is never overwritten in place.
+    ASSERT_EQ(commitCheckpoint(dev, 0ULL, makeHeader(1ULL, 256ULL), nullptr, 0U).status, CommitStatus::Ok);
+    EXPECT_EQ(
+        commitCheckpoint(dev, 1ULL, makeHeader(5ULL, 256ULL), nullptr, 0U).status, CommitStatus::InvalidSuperblock);
+    EXPECT_EQ(
+        commitCheckpoint(dev, 1ULL, makeHeader(9ULL, 256ULL), nullptr, 0U).status, CommitStatus::InvalidSuperblock);
+    const RecoveryChoice intact = selectLatestValidSuperblock(dev);
+    ASSERT_EQ(intact.status, RecoveryStatus::Ok);
+    EXPECT_EQ(intact.header.generation, 1ULL);
+    EXPECT_EQ(intact.selectedSlot, 1U);
 
     const VolumeGeometry geom { 256ULL };
     EXPECT_EQ(writeShadowBatch(dev, geom, nullptr, 1U), CommitStatus::InvalidShadowBatch);

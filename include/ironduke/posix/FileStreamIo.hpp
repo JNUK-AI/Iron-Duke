@@ -178,16 +178,43 @@ struct FileStreamContext {
     }
     const uint64_t firstBlk = offset / blkSz;
     const uint64_t lastBlk  = (endPos - 1ULL) / blkSz;
+    if (map.isInline && (map.byteLength > 0ULL) && (firstBlk > 0ULL)) {
+        if (ctx.pool->count >= kMaxStreamDataBlocks) {
+            return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
+        }
+        disk::BlockBuffer promoted { };
+        promoteInlineToBlock(map, promoted);
+        cow::ExtentRange zeroRange { };
+        if (cow::allocateExtent(*ctx.allocator, 1ULL, zeroRange) != cow::AllocStatus::Ok) {
+            return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
+        }
+        size_t promoSlot = 0U;
+        while (ctx.pool->occupied[promoSlot]) {
+            ++promoSlot;
+        }
+        ctx.pool->blocks[promoSlot]       = promoted;
+        ctx.pool->blockIndices[promoSlot] = zeroRange.startBlock;
+        ctx.pool->occupied[promoSlot]     = true;
+        ++ctx.pool->count;
+        if (bindBlockExtent(map, 0ULL, zeroRange, false) != ExtentMapStatus::Ok) {
+            ctx.pool->occupied[promoSlot]     = false;
+            ctx.pool->blockIndices[promoSlot] = 0ULL;
+            --ctx.pool->count;
+            (void)cow::releaseExtent(*ctx.allocator, zeroRange, ctx.nextGeneration);
+            return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
+        }
+    }
     for (uint64_t lBlk = firstBlk; lBlk <= lastBlk; ++lBlk) {
         if (ctx.pool->count >= kMaxStreamDataBlocks) {
             return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
         }
         disk::BlockBuffer shadow { };
+        size_t oldSlot               = kMaxStreamDataBlocks;
         const BlockLookupResult prev = lookupLogicalBlock(map, lBlk);
         if (prev.isInline) {
             promoteInlineToBlock(map, shadow);
         } else if (!prev.isHole) {
-            const size_t oldSlot = findPoolSlot(*ctx.pool, prev.physicalBlock);
+            oldSlot = findPoolSlot(*ctx.pool, prev.physicalBlock);
             if (oldSlot == kMaxStreamDataBlocks) {
                 return { StreamStatus::CorruptExtent, 0U, inode.byteLength };
             }
@@ -214,11 +241,20 @@ struct FileStreamContext {
         ctx.pool->blockIndices[dstSlot] = newRange.startBlock;
         ctx.pool->occupied[dstSlot]     = true;
         ++ctx.pool->count;
+        if (bindBlockExtent(map, lBlk, newRange, false) != ExtentMapStatus::Ok) {
+            ctx.pool->occupied[dstSlot]     = false;
+            ctx.pool->blockIndices[dstSlot] = 0ULL;
+            --ctx.pool->count;
+            (void)cow::releaseExtent(*ctx.allocator, newRange, ctx.nextGeneration);
+            return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
+        }
         if (!prev.isHole && !prev.isInline) {
             (void)cow::releaseExtent(*ctx.allocator, { prev.physicalBlock, 1ULL }, ctx.nextGeneration);
-        }
-        if (bindBlockExtent(map, lBlk, newRange, false) != ExtentMapStatus::Ok) {
-            return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
+            if (!prev.shared && (oldSlot < kMaxStreamDataBlocks)) {
+                ctx.pool->occupied[oldSlot]     = false;
+                ctx.pool->blockIndices[oldSlot] = 0ULL;
+                --ctx.pool->count;
+            }
         }
     }
     map.byteLength      = newLen;
@@ -266,10 +302,16 @@ struct FileStreamContext {
     truncateExtentMap(map, newByteLength);
     inode.byteLength = newByteLength;
     if (map.isInline) {
-        inode.inlineLength = static_cast<uint16_t>(newByteLength);
+        const size_t inlineLen
+            = (newByteLength <= kMaxInlineBytes) ? static_cast<size_t>(newByteLength) : kMaxInlineBytes;
+        inode.hasInlineData = true;
+        inode.inlineLength  = static_cast<uint16_t>(inlineLen);
         for (size_t i = 0U; i < kMaxInlineBytes; ++i) {
             inode.inlineBytes[i] = map.inlineData[i];
         }
+    } else {
+        inode.hasInlineData = false;
+        inode.inlineLength  = 0U;
     }
     inode.modifyTime = now;
     inode.changeTime = now;

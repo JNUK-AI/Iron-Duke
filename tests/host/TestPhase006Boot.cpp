@@ -334,10 +334,30 @@ TEST(Phase006Integration, DegradedRaid1AndRaidZ1VerifiedKernelLoad)
     std::memcpy(z1.data.data(), d1.bytes, 4096U);
     std::memcpy(zp.data.data(), p0.bytes, 4096U);
     const MockFirmwareDisk* zStripe[3] = { &z0, &z1, &zp };
+    const ironduke::boot::RaidZ1ReadRequest zReq0 { 0ULL, 0U, rawDig };
     BlockBuffer rebuilt { };
-    ASSERT_EQ(readRaidZ1StripeDataBlock(zStripe, m4k, 0ULL, 0U, rebuilt), UefiReadStatus::Ok);
+    ASSERT_EQ(readRaidZ1StripeDataBlock(zStripe, m4k, zReq0, rebuilt), UefiReadStatus::Ok);
     EXPECT_EQ(std::memcmp(rebuilt.bytes, d0.bytes, 4096U), 0);
-    EXPECT_EQ(readRaidZ1StripeDataBlock(zStripe, m4k, 0ULL, 2U, rebuilt), UefiReadStatus::InvalidMedia);
+    const ironduke::boot::RaidZ1ReadRequest zReqBad { 0ULL, 2U, rawDig };
+    EXPECT_EQ(readRaidZ1StripeDataBlock(zStripe, m4k, zReqBad, rebuilt), UefiReadStatus::InvalidMedia);
+
+    // Silent bit-rot on online target shard 0 must be detected, healed, and re-verified.
+    MockFirmwareDisk z0Rot { 4096U, true, false, std::vector<uint8_t>(totalBytes, 0U) };
+    std::memcpy(z0Rot.data.data(), d0.bytes, 4096U);
+    z0Rot.data[42] ^= 0x01U;
+    const MockFirmwareDisk* zRotStripe[3] = { &z0Rot, &z1, &zp };
+    rebuilt                               = BlockBuffer { };
+    ASSERT_EQ(readRaidZ1StripeDataBlock(zRotStripe, m4k, zReq0, rebuilt), UefiReadStatus::Ok);
+    EXPECT_EQ(std::memcmp(rebuilt.bytes, d0.bytes, 4096U), 0);
+
+    // Double-shard bit-rot must fail closed with QuorumLost and zeroed output buffer.
+    MockFirmwareDisk z1Rot = z1;
+    z1Rot.data[7] ^= 0x80U;
+    const MockFirmwareDisk* zDoubleRot[3] = { &z0Rot, &z1Rot, &zp };
+    std::memset(rebuilt.bytes, 0xCC, 4096U);
+    EXPECT_EQ(readRaidZ1StripeDataBlock(zDoubleRot, m4k, zReq0, rebuilt), UefiReadStatus::QuorumLost);
+    EXPECT_EQ(rebuilt.bytes[0], 0U);
+    EXPECT_EQ(rebuilt.bytes[4095], 0U);
 }
 
 TEST(Phase006System, CorruptTrialFallsBackAndEmitsValidBootModule)
@@ -435,7 +455,8 @@ TEST(Phase006Fault, ExhaustedBootEnvironmentsAndCollapsedQuorumFailClosed)
     EXPECT_EQ(readMirroredPartitionBlock(noMirrors, m4k, 0ULL, { }, out), UefiReadStatus::QuorumLost);
 
     const MockFirmwareDisk* noZ1[3] = { nullptr, nullptr, nullptr };
-    EXPECT_EQ(readRaidZ1StripeDataBlock(noZ1, m4k, 0ULL, 0U, out), UefiReadStatus::QuorumLost);
+    EXPECT_EQ(readRaidZ1StripeDataBlock(noZ1, m4k, ironduke::boot::RaidZ1ReadRequest { 0ULL, 0U, { } }, out),
+        UefiReadStatus::QuorumLost);
 }
 
 } // namespace

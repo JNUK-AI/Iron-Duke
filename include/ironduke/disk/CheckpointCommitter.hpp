@@ -107,24 +107,19 @@ template <BlockDevice Dev>
     if (deriveVolumeGeometry(devGeom, volGeom) != DeviceStatus::Ok) {
         return outcome;
     }
-    const bool headerBad = !validateSuperblockFields(nextHeader) || (nextHeader.totalBlocks != volGeom.totalBlocks);
-    if (headerBad || (nextHeader.generation <= previousGeneration)) {
-        outcome.status = CommitStatus::InvalidSuperblock;
-        return outcome;
-    }
     const uint32_t slot = slotForGeneration(nextHeader.generation);
+    const bool badSlot  = (previousGeneration > 0ULL) && (slot != nextSlotIndex(slotForGeneration(previousGeneration)));
+    const bool badHdr   = !validateSuperblockFields(nextHeader) || (nextHeader.totalBlocks != volGeom.totalBlocks)
+        || (nextHeader.generation <= previousGeneration) || badSlot;
     BlockIndex sbBlock { };
-    if (!slotBlockIndex(volGeom, slot, sbBlock)) {
-        outcome.status = CommitStatus::InvalidSuperblock;
-        return outcome;
-    }
-    outcome.targetSlot  = slot;
-    outcome.targetBlock = sbBlock;
     BlockBuffer sbWire { };
-    if (!encodeSuperblock(nextHeader, sbWire)) {
+    static_cast<void>(slotBlockIndex(volGeom, slot, sbBlock));
+    if (badHdr || !encodeSuperblock(nextHeader, sbWire)) {
         outcome.status = CommitStatus::InvalidSuperblock;
         return outcome;
     }
+    outcome.targetSlot          = slot;
+    outcome.targetBlock         = sbBlock;
     const CommitStatus shadowRc = writeShadowBatch(dev, volGeom, writes, writeCount);
     if (shadowRc != CommitStatus::Ok) {
         outcome.status = shadowRc;

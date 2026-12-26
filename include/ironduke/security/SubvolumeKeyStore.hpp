@@ -26,7 +26,7 @@ inline constexpr uint8_t kKeySlotActive = 1U;
 inline constexpr uint8_t kKeySlotShredded = 2U;
 
 /// @brief Byte size of the key-wrap additional authenticated data tuple.
-inline constexpr size_t kKeyWrapAadBytes = 16U;
+inline constexpr size_t kKeyWrapAadBytes = 17U;
 
 /// @brief Context string separating key-wrapping keys from block encryption keys.
 inline constexpr char kKeyWrapContext[] = "ironduke subvolume key wrap v1";
@@ -80,25 +80,26 @@ struct SubvolumeKeyStore {
 /// @brief Derive a domain-separated key-encryption key and unique wrap nonce.
 /// @satisfies REQ-ID-002-04
 /// @param masterKey Pool master key (`32 B`).
-/// @param subvolumeId Target subvolume identifier (`1..kMaxAeadSubvolumeId`).
-/// @param wrapGeneration Monotonic wrap generation (`1..kMaxAeadGeneration`).
+/// @param subvolumeId Target subvolume identifier (`>= 1`).
+/// @param wrapGeneration Monotonic wrap generation (`>= 1`).
 /// @param outKek Destination `32 B` derived key-encryption key.
 /// @param outNonce Destination `12 B` wrap nonce.
 /// @return True when inputs fall inside valid key-wrap bounds.
-[[nodiscard]] constexpr bool deriveWrapKeyAndNonce(const AeadKey& masterKey, uint64_t subvolumeId,
-    uint64_t wrapGeneration, AeadKey& outKek, AeadNonce& outNonce) noexcept
+[[nodiscard]] inline bool deriveWrapKeyAndNonce(const AeadKey& masterKey, uint64_t subvolumeId, uint64_t wrapGeneration,
+    AeadKey& outKek, AeadNonce& outNonce) noexcept
 {
-    if ((subvolumeId == 0ULL) || (subvolumeId > kMaxAeadSubvolumeId)) {
+    if (subvolumeId == 0ULL) {
         return false;
     }
     const BlockIdentity id { subvolumeId, 0ULL, wrapGeneration };
     if (!deriveBlockNonce(id, outNonce)) {
         return false;
     }
-    const Digest256 kekDigest = deriveKey(kKeyWrapContext, kKeyWrapContextLen, masterKey.bytes, kAeadKeyBytes);
+    Digest256 kekDigest = deriveKey(kKeyWrapContext, kKeyWrapContextLen, masterKey.bytes, kAeadKeyBytes);
     for (size_t i = 0U; i < kAeadKeyBytes; ++i) {
         outKek.bytes[i] = kekDigest.bytes[i];
     }
+    volatileZero(kekDigest.bytes, sizeof(kekDigest.bytes));
     return true;
 }
 
@@ -124,6 +125,7 @@ struct SubvolumeKeyStore {
         aad[b]                   = static_cast<uint8_t>((subvolumeId >> shift) & 0xFFULL);
         aad[8U + b]              = static_cast<uint8_t>((wrapGeneration >> shift) & 0xFFULL);
     }
+    aad[16] = kKeySlotActive;
     uint8_t otkStream[kChaChaBlockBytes] { };
     uint8_t keyStream[kChaChaBlockBytes] { };
     chacha20Block(kek, 0U, nonce, otkStream);
@@ -176,6 +178,7 @@ struct SubvolumeKeyStore {
         aad[b]                   = static_cast<uint8_t>((slot.subvolumeId >> shift) & 0xFFULL);
         aad[8U + b]              = static_cast<uint8_t>((slot.wrapGeneration >> shift) & 0xFFULL);
     }
+    aad[16] = slot.state;
     uint8_t otkStream[kChaChaBlockBytes] { };
     chacha20Block(kek, 0U, nonce, otkStream);
     uint8_t otk[kAeadKeyBytes] { };
@@ -211,7 +214,7 @@ struct SubvolumeKeyStore {
 [[nodiscard]] inline KeySlotStatus storeSubvolumeKey(
     SubvolumeKeyStore& store, const AeadKey& masterKey, uint64_t subvolumeId, const AeadKey& subvolumeKey) noexcept
 {
-    if ((subvolumeId == 0ULL) || (subvolumeId > kMaxAeadSubvolumeId)) {
+    if (subvolumeId == 0ULL) {
         return KeySlotStatus::InvalidInput;
     }
     size_t freeIdx = kMaxSubvolumeKeySlots;
@@ -243,7 +246,7 @@ struct SubvolumeKeyStore {
 [[nodiscard]] inline KeySlotStatus loadSubvolumeKey(
     const SubvolumeKeyStore& store, const AeadKey& masterKey, uint64_t subvolumeId, AeadKey& outSubvolumeKey) noexcept
 {
-    if ((subvolumeId == 0ULL) || (subvolumeId > kMaxAeadSubvolumeId)) {
+    if (subvolumeId == 0ULL) {
         volatileZero(outSubvolumeKey.bytes, sizeof(outSubvolumeKey.bytes));
         return KeySlotStatus::InvalidInput;
     }
@@ -264,7 +267,7 @@ struct SubvolumeKeyStore {
 /// @return `KeySlotStatus::Ok` when the matching slot is shredded.
 [[nodiscard]] inline KeySlotStatus shredKeySlot(SubvolumeKeyStore& store, uint64_t subvolumeId) noexcept
 {
-    if ((subvolumeId == 0ULL) || (subvolumeId > kMaxAeadSubvolumeId)) {
+    if (subvolumeId == 0ULL) {
         return KeySlotStatus::InvalidInput;
     }
     for (size_t i = 0U; i < kMaxSubvolumeKeySlots; ++i) {
@@ -272,6 +275,32 @@ struct SubvolumeKeyStore {
             volatileZero(store.slots[i].wrappedKey, sizeof(store.slots[i].wrappedKey));
             volatileZero(store.slots[i].tag.bytes, sizeof(store.slots[i].tag.bytes));
             store.slots[i].state = kKeySlotShredded;
+            return KeySlotStatus::Ok;
+        }
+    }
+    return KeySlotStatus::NotFound;
+}
+
+/// @brief Reclaim a previously shredded slot so new subvolumes can reuse its capacity.
+/// @satisfies REQ-ID-002-04
+/// @param store Target wrapped key store.
+/// @param subvolumeId Retired subvolume identifier holding a shredded slot.
+/// @return `KeySlotStatus::Ok` when the shredded slot resets to empty.
+[[nodiscard]] inline KeySlotStatus reclaimShreddedSlot(SubvolumeKeyStore& store, uint64_t subvolumeId) noexcept
+{
+    if (subvolumeId == 0ULL) {
+        return KeySlotStatus::InvalidInput;
+    }
+    for (size_t i = 0U; i < kMaxSubvolumeKeySlots; ++i) {
+        if ((store.slots[i].state != kKeySlotEmpty) && (store.slots[i].subvolumeId == subvolumeId)) {
+            if (store.slots[i].state != kKeySlotShredded) {
+                return KeySlotStatus::InvalidInput;
+            }
+            volatileZero(store.slots[i].wrappedKey, sizeof(store.slots[i].wrappedKey));
+            volatileZero(store.slots[i].tag.bytes, sizeof(store.slots[i].tag.bytes));
+            store.slots[i].subvolumeId    = 0ULL;
+            store.slots[i].wrapGeneration = 0ULL;
+            store.slots[i].state          = kKeySlotEmpty;
             return KeySlotStatus::Ok;
         }
     }

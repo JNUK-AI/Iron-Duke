@@ -365,12 +365,14 @@ TEST(Phase003System, RaidZ3SurvivesThreeDroppedDrivesAndResilvers)
     memset(bufs[1].bytes, 0xCC, sizeof(BlockBuffer));
     memset(bufs[4].bytes, 0xDD, sizeof(BlockBuffer));
     memset(bufs[9].bytes, 0xEE, sizeof(BlockBuffer));
-    const BlockBuffer orig9 = plain[6];
-    static_cast<void>(orig9);
+    const BlockBuffer origData0 = plain[0];
+    const BlockBuffer origData3 = plain[3];
 
     uint8_t rebuilt = 0U;
     EXPECT_EQ(readReconstructed(stripe, rebuilt), RaidZStatus::Reconstructed);
     EXPECT_EQ(rebuilt, 3U);
+    EXPECT_EQ(memcmp(bufs[1].bytes, origData0.bytes, sizeof(BlockBuffer)), 0);
+    EXPECT_EQ(memcmp(bufs[4].bytes, origData3.bytes, sizeof(BlockBuffer)), 0);
 
     // Promote replacement drives sequentially once quorum stays intact.
     EXPECT_EQ(transitionMemberHealth(health, 1U, MemberHealth::Online), PoolOperatingMode::DegradedOnline);
@@ -529,6 +531,65 @@ TEST(Phase003Fault, TopologyRejectionQuorumCollapseAndWriteHoles)
     badEntry.isRaidZ     = true;
     EXPECT_EQ(resilverBatch(rsState, cur, &badEntry, 1U, rep), ResilverStatus::UnrecoverableExtent);
     EXPECT_EQ(rsState.members[3], MemberHealth::Resilvering);
+}
+
+TEST(Phase003Fault, DegradedRaidZWritesSucceedAndFailuresDoNotClobber)
+{
+    // Degraded RAID-Z1: parity member offline during full-stripe write leaves offline buffer intact.
+    BlockBuffer z1Bufs[4] { };
+    BlockBuffer z1Plain[3] { };
+    const BlockBuffer* z1Ptrs[3] = { &z1Plain[0], &z1Plain[1], &z1Plain[2] };
+    RaidZStripe z1 { };
+    z1.profile     = RaidProfile::RaidZ1;
+    z1.memberCount = 4U;
+    z1.stripeIndex = 0ULL;
+    for (uint8_t m = 0U; m < 4U; ++m) {
+        z1.memberBuffers[m] = &z1Bufs[m];
+        z1.memberOnline[m]  = (m != 3U);
+        fillPattern(z1Bufs[m], static_cast<uint8_t>(0xA0U + m));
+    }
+    for (size_t d = 0U; d < 3U; ++d) {
+        fillPattern(z1Plain[d], static_cast<uint8_t>(0x10U + d));
+    }
+    const BlockBuffer offlineSentinel = z1Bufs[3];
+    ASSERT_EQ(writeFullStripe(z1, 1ULL, 1ULL, z1Ptrs, 3U), RaidZStatus::Ok);
+    EXPECT_EQ(memcmp(z1Bufs[3].bytes, offlineSentinel.bytes, sizeof(BlockBuffer)), 0);
+    uint8_t rebuilt = 0U;
+    ASSERT_EQ(readReconstructed(z1, rebuilt), RaidZStatus::Reconstructed);
+    EXPECT_EQ(rebuilt, 1U);
+    EXPECT_EQ(memcmp(z1Bufs[0].bytes, z1Plain[0].bytes, sizeof(BlockBuffer)), 0);
+
+    // Degraded RAID-Z2: 1 data drive and 1 parity drive offline simultaneously.
+    BlockBuffer z2Bufs[6] { };
+    BlockBuffer z2Plain[4] { };
+    const BlockBuffer* z2Ptrs[4] = { &z2Plain[0], &z2Plain[1], &z2Plain[2], &z2Plain[3] };
+    RaidZStripe z2 { };
+    z2.profile     = RaidProfile::RaidZ2;
+    z2.memberCount = 6U;
+    z2.stripeIndex = 0ULL;
+    for (uint8_t m = 0U; m < 6U; ++m) {
+        z2.memberBuffers[m] = &z2Bufs[m];
+        z2.memberOnline[m]  = (m != 1U) && (m != 5U);
+        fillPattern(z2Bufs[m], static_cast<uint8_t>(0xB0U + m));
+    }
+    for (size_t d = 0U; d < 4U; ++d) {
+        fillPattern(z2Plain[d], static_cast<uint8_t>(0x20U + d));
+    }
+    ASSERT_EQ(writeFullStripe(z2, 2ULL, 1ULL, z2Ptrs, 4U), RaidZStatus::Ok);
+    rebuilt = 0U;
+    ASSERT_EQ(readReconstructed(z2, rebuilt), RaidZStatus::Reconstructed);
+    EXPECT_EQ(rebuilt, 2U);
+    EXPECT_EQ(memcmp(z2Bufs[1].bytes, z2Plain[1].bytes, sizeof(BlockBuffer)), 0);
+
+    // TooManyFailures and NullShard must leave every online buffer byte-for-byte unchanged.
+    const BlockBuffer savedOnline = z2Bufs[0];
+    z2.memberOnline[2]            = false;
+    EXPECT_EQ(writeFullStripe(z2, 2ULL, 2ULL, z2Ptrs, 4U), RaidZStatus::TooManyFailures);
+    EXPECT_EQ(memcmp(z2Bufs[0].bytes, savedOnline.bytes, sizeof(BlockBuffer)), 0);
+    z2.memberOnline[2]  = true;
+    z2.memberBuffers[3] = nullptr;
+    EXPECT_EQ(writeFullStripe(z2, 2ULL, 2ULL, z2Ptrs, 4U), RaidZStatus::NullShard);
+    EXPECT_EQ(memcmp(z2Bufs[0].bytes, savedOnline.bytes, sizeof(BlockBuffer)), 0);
 }
 
 } // namespace

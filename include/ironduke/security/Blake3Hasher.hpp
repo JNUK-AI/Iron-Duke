@@ -2,6 +2,7 @@
 
 #include "ironduke/disk/DiskGeometry.hpp"
 #include "ironduke/disk/SectorTransport.hpp"
+#include "ironduke/security/VolatileZeroiser.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -195,14 +196,24 @@ constexpr void compressWords(const uint32_t (&cv)[kBlake3CvWords], const uint32_
     for (size_t i = 0U; i < kBlake3CvWords; ++i) {
         outCv[i] = state[i] ^ state[i + kBlake3CvWords];
     }
+    if !consteval {
+        for (size_t i = 0U; i < kBlake3BlockWords; ++i) {
+            volatile uint32_t* sSlot = &state[i];
+            volatile uint32_t* mSlot = &msg[i];
+            *sSlot                   = 0U;
+            *mSlot                   = 0U;
+        }
+    }
 }
 
 /// @brief Load up to `64 B` from `src` into `16` zero-padded little-endian words.
 /// @satisfies REQ-ID-002-01
+/// @tparam ByteT Source byte element type (`uint8_t` or `char`).
 /// @param src Input byte pointer (`nullptr` yields zero words).
 /// @param srcLen Number of valid input bytes (`<= 64`).
 /// @param outWords Destination `16`-word message buffer.
-constexpr void loadBlockWords(const uint8_t* src, size_t srcLen, uint32_t (&outWords)[kBlake3BlockWords]) noexcept
+template <typename ByteT>
+constexpr void loadBlockWords(const ByteT* src, size_t srcLen, uint32_t (&outWords)[kBlake3BlockWords]) noexcept
 {
     for (size_t i = 0U; i < kBlake3BlockWords; ++i) {
         outWords[i] = 0U;
@@ -212,19 +223,21 @@ constexpr void loadBlockWords(const uint8_t* src, size_t srcLen, uint32_t (&outW
     }
     for (size_t i = 0U; i < srcLen; ++i) {
         const unsigned int shift = static_cast<unsigned int>((i & 3U) * kBlake3ByteShift);
-        const uint32_t byteVal   = static_cast<uint32_t>(src[i]);
+        const uint32_t byteVal   = static_cast<uint32_t>(static_cast<uint8_t>(src[i]));
         outWords[i >> 2U]        = outWords[i >> 2U] | (byteVal << shift);
     }
 }
 
 /// @brief Compress all `64 B` blocks inside one `BLAKE3` leaf chunk.
 /// @satisfies REQ-ID-002-01
+/// @tparam ByteT Source byte element type (`uint8_t` or `char`).
 /// @param chunk Pointer to chunk start bytes.
 /// @param chunkLen Length of chunk data (`0..1024 B`).
 /// @param chunkCounter Zero-based chunk sequence index.
 /// @param baseFlags Domain flags plus optional single-chunk root marker.
 /// @param ioCv Input key or initialisation vector chaining value updated on output.
-constexpr void compressChunkBlocks(const uint8_t* chunk, size_t chunkLen, uint64_t chunkCounter, uint32_t baseFlags,
+template <typename ByteT>
+constexpr void compressChunkBlocks(const ByteT* chunk, size_t chunkLen, uint64_t chunkCounter, uint32_t baseFlags,
     uint32_t (&ioCv)[kBlake3CvWords]) noexcept
 {
     const bool isRootChunk  = (baseFlags & kBlake3SingleChunkRootBit) != 0U;
@@ -234,7 +247,7 @@ constexpr void compressChunkBlocks(const uint8_t* chunk, size_t chunkLen, uint64
         const size_t offset = blk * kBlake3BlockBytes;
         const size_t rem    = (chunkLen > offset) ? (chunkLen - offset) : 0U;
         const size_t blkLen = (rem > kBlake3BlockBytes) ? kBlake3BlockBytes : rem;
-        const uint8_t* src  = (chunk == nullptr) ? nullptr : (chunk + offset);
+        const ByteT* src    = (chunk == nullptr) ? nullptr : (chunk + offset);
         uint32_t words[kBlake3BlockWords] { };
         loadBlockWords(src, blkLen, words);
         uint32_t flags = domain;
@@ -260,18 +273,20 @@ constexpr void compressChunkBlocks(const uint8_t* chunk, size_t chunkLen, uint64
 
 /// @brief Compute a `256`-bit `BLAKE3` digest using explicit key words and domain flags.
 /// @satisfies REQ-ID-002-01
+/// @tparam ByteT Source byte element type (`uint8_t` or `char`).
 /// @param data Input byte buffer (`nullptr` hashes `0 B`).
 /// @param byteLen Input length in bytes.
 /// @param keyWords Initial `8`-word chaining value.
 /// @param baseFlags Domain separation flag bits.
 /// @return Resulting `32 B` `BLAKE3` digest.
+template <typename ByteT>
 // clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr Digest256 hashWithWords(
-    const uint8_t* data, size_t byteLen, const uint32_t (&keyWords)[kBlake3CvWords], uint32_t baseFlags) noexcept
+    const ByteT* data, size_t byteLen, const uint32_t (&keyWords)[kBlake3CvWords], uint32_t baseFlags) noexcept
 {
-    uint8_t zeroByte   = 0U;
-    size_t effLen      = byteLen;
-    const uint8_t* src = data;
+    ByteT zeroByte   = static_cast<ByteT>(0);
+    size_t effLen    = byteLen;
+    const ByteT* src = data;
     if (src == nullptr) {
         src    = &zeroByte;
         effLen = 0U;
@@ -316,6 +331,14 @@ constexpr void compressChunkBlocks(const uint8_t* chunk, size_t chunkLen, uint64
         out.bytes[(i * 4U) + 2U] = static_cast<uint8_t>((stack[0][i] >> 16U) & 0xFFU);
         out.bytes[(i * 4U) + 3U] = static_cast<uint8_t>((stack[0][i] >> 24U) & 0xFFU);
     }
+    if !consteval {
+        for (size_t s = 0U; s < kBlake3MaxStackDepth; ++s) {
+            for (size_t i = 0U; i < kBlake3CvWords; ++i) {
+                volatile uint32_t* slot = &stack[s][i];
+                *slot                   = 0U;
+            }
+        }
+    }
     return out;
 }
 
@@ -355,12 +378,19 @@ constexpr void compressChunkBlocks(const uint8_t* chunk, size_t chunkLen, uint64
         }
         keyWords[i] = word;
     }
-    return hashWithWords(data, byteLen, keyWords, kBlake3KeyedHash);
+    const Digest256 out = hashWithWords(data, byteLen, keyWords, kBlake3KeyedHash);
+    if !consteval {
+        for (size_t i = 0U; i < kBlake3CvWords; ++i) {
+            volatile uint32_t* slot = &keyWords[i];
+            *slot                   = 0U;
+        }
+    }
+    return out;
 }
 
 /// @brief Derive a domain-separated `256`-bit key using `BLAKE3` key derivation mode.
 /// @satisfies REQ-ID-002-01
-/// @param context Domain context string bytes (capped at `256 B`).
+/// @param context Domain context string bytes of arbitrary length.
 /// @param contextLen Length of the context string in bytes.
 /// @param keyMaterial Input secret keying material.
 /// @param materialLen Length of keying material in bytes.
@@ -368,12 +398,8 @@ constexpr void compressChunkBlocks(const uint8_t* chunk, size_t chunkLen, uint64
 [[nodiscard]] constexpr Digest256 deriveKey(
     const char* context, size_t contextLen, const uint8_t* keyMaterial, size_t materialLen) noexcept
 {
-    uint8_t ctxBuf[kBlake3MaxContextBytes] { };
-    const size_t copyLen = ((context == nullptr) || (contextLen > kBlake3MaxContextBytes)) ? 0U : contextLen;
-    for (size_t i = 0U; i < copyLen; ++i) {
-        ctxBuf[i] = static_cast<uint8_t>(context[i]);
-    }
-    const Digest256 ctxDigest = hashWithWords(ctxBuf, copyLen, kBlake3Iv, kBlake3DeriveKeyContext);
+    Digest256 ctxDigest
+        = hashWithWords(context, (context == nullptr) ? 0U : contextLen, kBlake3Iv, kBlake3DeriveKeyContext);
     uint32_t ctxWords[kBlake3CvWords] { };
     for (size_t i = 0U; i < kBlake3CvWords; ++i) {
         uint32_t word = 0U;
@@ -383,7 +409,15 @@ constexpr void compressChunkBlocks(const uint8_t* chunk, size_t chunkLen, uint64
         }
         ctxWords[i] = word;
     }
-    return hashWithWords(keyMaterial, materialLen, ctxWords, kBlake3DeriveKeyMaterial);
+    const Digest256 out = hashWithWords(keyMaterial, materialLen, ctxWords, kBlake3DeriveKeyMaterial);
+    if !consteval {
+        volatileZero(ctxDigest.bytes, sizeof(ctxDigest.bytes));
+        for (size_t i = 0U; i < kBlake3CvWords; ++i) {
+            volatile uint32_t* slot = &ctxWords[i];
+            *slot                   = 0U;
+        }
+    }
+    return out;
 }
 
 } // namespace ironduke::security

@@ -51,10 +51,10 @@ using ironduke::security::zeroSpan;
 int main()
 {
     // 1. BLAKE3 compression determinism under identical symbolic word inputs.
-    uint32_t msgWords[kBlake3BlockWords] {};
+    uint32_t msgWords[kBlake3BlockWords] { };
     msgWords[0] = __VERIFIER_nondet_uint();
-    uint32_t cvA[kBlake3CvWords] {};
-    uint32_t cvB[kBlake3CvWords] {};
+    uint32_t cvA[kBlake3CvWords] { };
+    uint32_t cvB[kBlake3CvWords] { };
     const uint32_t metaRoot[4] = { 0U, 0U, 4U, kBlake3Root };
     compressWords(kBlake3Iv, msgWords, metaRoot, cvA);
     compressWords(kBlake3Iv, msgWords, metaRoot, cvB);
@@ -72,8 +72,8 @@ int main()
         __VERIFIER_nondet_ulonglong(),
         __VERIFIER_nondet_ulonglong(),
     };
-    Digest256 pDig {};
-    Digest256 aDig {};
+    Digest256 pDig { };
+    Digest256 aDig { };
     pDig.bytes[0] = __VERIFIER_nondet_uchar();
     aDig.bytes[0] = __VERIFIER_nondet_uchar();
     const ParentPointer ptr { pId, pDig };
@@ -86,20 +86,18 @@ int main()
         assert(constantTimeDigestEqual(pDig, aDig));
     }
 
-    // 3. ChaCha20-Poly1305 bijective nonce derivation and tag rejection.
-    AeadNonce nonce {};
+    // 3. ChaCha20-Poly1305 deterministic nonce derivation and tag rejection.
+    AeadNonce nonce { };
+    AeadNonce nonceRepeat { };
     if (deriveBlockNonce(pId, nonce)) {
-        assert(pId.subvolumeId <= kMaxAeadSubvolumeId);
         assert(pId.blockIdx < kMaxVolumeBlocks);
         assert(pId.generation >= 1ULL);
-        assert(pId.generation <= kMaxAeadGeneration);
-        const uint64_t backSub = static_cast<uint64_t>(nonce.bytes[0])
-            | (static_cast<uint64_t>(nonce.bytes[1]) << 8U)
-            | (static_cast<uint64_t>(nonce.bytes[2]) << 16U);
-        assert(backSub == pId.subvolumeId);
+        assert(deriveBlockNonce(pId, nonceRepeat));
+        assert(nonce.bytes[0] == nonceRepeat.bytes[0]);
+        assert(nonce.bytes[11] == nonceRepeat.bytes[11]);
     }
-    AeadTag t0 {};
-    AeadTag t1 {};
+    AeadTag t0 { };
+    AeadTag t1 { };
     t0.bytes[0] = __VERIFIER_nondet_uchar();
     t1.bytes[0] = __VERIFIER_nondet_uchar();
     if (verifyTagConstantTime(t0, t1)) {
@@ -108,7 +106,7 @@ int main()
     static_assert(kAeadTagBytes == 16U);
 
     // 4. VolatileZeroiser scrubs all bytes unconditionally.
-    ScrubbedBuffer<8> secret {};
+    ScrubbedBuffer<8> secret { };
     const uint8_t symByte = __VERIFIER_nondet_uchar();
     secret.bytes[0]       = symByte;
     secret.bytes[7]       = symByte;
@@ -133,13 +131,13 @@ int main()
     assert(gfMul(gx, 1U) == gx);
     assert(gfMul(gx, gy) == gfMul(gy, gx));
 
-    BlockBuffer d0 {};
-    BlockBuffer d1 {};
-    BlockBuffer p0 {};
+    BlockBuffer d0 { };
+    BlockBuffer d1 { };
+    BlockBuffer p0 { };
     d0.bytes[0] = gx;
     d1.bytes[0] = gy;
     const ParityConfig rsCfg { 2U, 1U };
-    StripeView stripe {};
+    StripeView stripe { };
     stripe.dataBlocks[0]    = &d0;
     stripe.dataBlocks[1]    = &d1;
     stripe.parityBlocks[0]  = &p0;

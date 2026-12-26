@@ -13,7 +13,7 @@ namespace ironduke::posix {
 inline constexpr size_t kMaxSymlinkHops = 40U;
 
 /// @brief Maximum byte length including null terminator of canonical `POSIX` paths.
-inline constexpr size_t kMaxPathBytes = 256U;
+inline constexpr size_t kMaxPathBytes = 512U;
 
 /// @brief Maximum directories or symlinks held inside one bounded resolver view.
 inline constexpr size_t kMaxResolverNodes = 64U;
@@ -23,7 +23,7 @@ inline constexpr size_t kMaxResolverNodes = 64U;
 enum class PathStatus : uint8_t {
     /// @brief Path resolved cleanly inside `chroot` confinement.
     Ok = 0U,
-    /// @brief Input path was empty, null, contained embedded null, or overflowed `256 B`.
+    /// @brief Input path was empty, null, or contained an embedded null byte.
     InvalidPath = 1U,
     /// @brief One path component exceeded `255 B`.
     NameTooLong = 2U,
@@ -33,6 +33,8 @@ enum class PathStatus : uint8_t {
     NotDirectory = 4U,
     /// @brief Symbolic link expansion exceeded `40` hops (`ELOOP`).
     SymlinkLoop = 5U,
+    /// @brief Input or expanded canonical path exceeded `kMaxPathBytes`.
+    PathTooLong = 6U,
 };
 
 /// @brief Canonical resolved path output describing target inode and hop count.
@@ -93,8 +95,11 @@ struct PathNamespaceView {
 [[nodiscard]] constexpr PathStatus normalisePath(
     const char* input, size_t inputLen, char (&outNorm)[kMaxPathBytes], size_t& outLen) noexcept
 {
-    if ((input == nullptr) || (inputLen == 0U) || (inputLen >= kMaxPathBytes)) {
+    if ((input == nullptr) || (inputLen == 0U)) {
         return PathStatus::InvalidPath;
+    }
+    if (inputLen >= kMaxPathBytes) {
+        return PathStatus::PathTooLong;
     }
     for (size_t i = 0U; i < inputLen; ++i) {
         if (input[i] == '\0') {
@@ -130,7 +135,7 @@ struct PathNamespaceView {
             continue;
         }
         if (segCount >= 64U) {
-            return PathStatus::InvalidPath;
+            return PathStatus::PathTooLong;
         }
         segStarts[segCount] = start;
         segLens[segCount]   = compLen;
@@ -141,13 +146,13 @@ struct PathNamespaceView {
     for (size_t s = 0U; s < segCount; ++s) {
         if (s > 0U) {
             if ((w + 1U) >= kMaxPathBytes) {
-                return PathStatus::InvalidPath;
+                return PathStatus::PathTooLong;
             }
             outNorm[w] = '/';
             ++w;
         }
         if ((w + segLens[s]) >= kMaxPathBytes) {
-            return PathStatus::InvalidPath;
+            return PathStatus::PathTooLong;
         }
         for (size_t c = 0U; c < segLens[s]; ++c) {
             outNorm[w] = input[segStarts[s] + c];
@@ -255,12 +260,23 @@ constexpr void extractNextComponent(
 [[nodiscard]] constexpr PathStatus resolvePath(
     const PathNamespaceView& view, const char* rawPath, size_t rawLen, ResolvedPath& outResolved) noexcept
 {
-    char work[kMaxPathBytes] { };
-    size_t workLen          = 0U;
-    const PathStatus normRc = normalisePath(rawPath, rawLen, work, workLen);
-    if (normRc != PathStatus::Ok) {
-        return normRc;
+    if ((rawPath == nullptr) || (rawLen == 0U)) {
+        return PathStatus::InvalidPath;
     }
+    if (rawLen >= kMaxPathBytes) {
+        return PathStatus::PathTooLong;
+    }
+    for (size_t i = 0U; i < rawLen; ++i) {
+        if (rawPath[i] == '\0') {
+            return PathStatus::InvalidPath;
+        }
+    }
+    char work[kMaxPathBytes] { };
+    for (size_t i = 0U; i < rawLen; ++i) {
+        work[i] = rawPath[i];
+    }
+    work[rawLen]     = '\0';
+    size_t workLen   = rawLen;
     InodeId curInode = view.chrootInode;
     uint32_t hops    = 0U;
     size_t pos       = 0U;
@@ -274,6 +290,9 @@ constexpr void extractNextComponent(
         extractNextComponent(work, workLen, pos, compStart, compLen);
         if (compLen == 0U) {
             break;
+        }
+        if (compLen > kMaxNameBytes) {
+            return PathStatus::NameTooLong;
         }
         if ((compLen == 1U) && (work[compStart] == '.')) {
             continue;
@@ -305,10 +324,13 @@ constexpr void extractNextComponent(
             }
             ++hops;
             const SymlinkTarget& sym = view.symlinks[symIdx];
+            while ((pos < workLen) && (work[pos] == '/')) {
+                ++pos;
+            }
             char nextWork[kMaxPathBytes] { };
             const size_t nextLen = spliceSymlinkPath(sym.target, sym.targetLen, work + pos, workLen - pos, nextWork);
             if (nextLen >= kMaxPathBytes) {
-                return PathStatus::InvalidPath;
+                return PathStatus::PathTooLong;
             }
             for (size_t i = 0U; i <= nextLen; ++i) {
                 work[i] = nextWork[i];
@@ -322,7 +344,7 @@ constexpr void extractNextComponent(
             continue;
         }
         if (depth >= 64U) {
-            return PathStatus::InvalidPath;
+            return PathStatus::PathTooLong;
         }
         parentStack[depth] = curInode;
         nameLens[depth]    = compLen;
@@ -336,8 +358,14 @@ constexpr void extractNextComponent(
     size_t w                 = 1U;
     for (size_t d = 0U; d < depth; ++d) {
         if (d > 0U) {
+            if ((w + 1U) >= kMaxPathBytes) {
+                return PathStatus::PathTooLong;
+            }
             outResolved.canonical[w] = '/';
             ++w;
+        }
+        if ((w + nameLens[d]) >= kMaxPathBytes) {
+            return PathStatus::PathTooLong;
         }
         for (size_t c = 0U; c < nameLens[d]; ++c) {
             outResolved.canonical[w] = nameStack[d][c];

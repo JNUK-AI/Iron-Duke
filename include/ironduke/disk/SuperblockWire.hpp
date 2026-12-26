@@ -200,9 +200,17 @@ constexpr void computeSuperblockDigest(const BlockBuffer& buffer, uint8_t (&outD
         const uint64_t r1 = (x << kDigestRotA) | (x >> (kLaneBits - kDigestRotA));
         lanes[idx]        = (r1 * kDigestMixPrime) ^ lanes[(idx + 1U) & 3U];
     }
+    const uint64_t finalSeeds[kDigestLanes] = { kDigestSeed0, kDigestSeed1, kDigestSeed2, kDigestSeed3 };
     for (size_t lane = 0U; lane < kDigestLanes; ++lane) {
-        const uint64_t mix   = lanes[lane] ^ lanes[(lane + 2U) & 3U];
-        const uint64_t final = ((mix << kDigestRotB) | (mix >> (kLaneBits - kDigestRotB))) * kDigestMixPrime;
+        const unsigned int rot = kDigestRotB + static_cast<unsigned int>(lane * 7U);
+        const uint64_t prev    = lanes[(lane + 3U) & 3U];
+        const uint64_t next    = lanes[(lane + 1U) & 3U];
+        const uint64_t mixed   = (lanes[lane] ^ next ^ finalSeeds[lane]) + (prev * kDigestMixPrime);
+        const uint64_t spun    = (mixed << rot) | (mixed >> (kLaneBits - rot));
+        lanes[lane]            = (spun * kDigestMixPrime) ^ (prev >> (lane + 1U));
+    }
+    for (size_t lane = 0U; lane < kDigestLanes; ++lane) {
+        const uint64_t final = lanes[lane] ^ (lanes[(lane + 3U) & 3U] >> (lane + 1U)) ^ finalSeeds[lane];
         const EncodedLe64 le = encodeBlockIndexLe64({ final });
         for (size_t b = 0U; b < kEncodedBlockIndexBytes; ++b) {
             outDigest[(lane * kEncodedBlockIndexBytes) + b] = le.bytes[b];

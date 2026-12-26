@@ -119,27 +119,50 @@ struct RaidZStripe {
     return true;
 }
 
-/// @brief Validate full-stripe input buffers and online flags before committing parity.
+/// @brief Stage full-stripe data and parity shards locally before writing online members.
 /// @satisfies REQ-ID-012-04
+/// @param stripe Target `RAID-Z` stripe state holding member pointers and online flags.
 /// @param cfg Derived Reed-Solomon configuration.
 /// @param plainData Input block pointer array.
-/// @param view Bound rotated `StripeView`.
-/// @return True when all data and parity buffers are non-null and online.
-[[nodiscard]] constexpr bool stageFullStripeData(
-    const security::ParityConfig& cfg, const disk::BlockBuffer* const* plainData, security::StripeView& view) noexcept
+/// @param outData Local staging array for encoded data shards.
+/// @param outParity Local staging array for encoded parity shards.
+/// @return `RaidZStatus::Ok`, `NullShard`, or `TooManyFailures`.
+// clean-allow: CC-004
+[[nodiscard]] constexpr RaidZStatus stageFullStripeData(const RaidZStripe& stripe, const security::ParityConfig& cfg,
+    const disk::BlockBuffer* const* plainData, disk::BlockBuffer (&outData)[security::kMaxDataShards],
+    disk::BlockBuffer (&outParity)[security::kMaxParityShards]) noexcept
 {
-    for (uint8_t d = 0U; d < cfg.dataShards; ++d) {
-        if ((plainData[d] == nullptr) || !view.dataPresent[d]) {
-            return false;
+    uint8_t offlineCount = 0U;
+    for (uint8_t m = 0U; m < stripe.memberCount; ++m) {
+        if (!stripe.memberOnline[m]) {
+            ++offlineCount;
+        } else if (stripe.memberBuffers[m] == nullptr) {
+            return RaidZStatus::NullShard;
+        } else {
+            // Online member buffer pointer is valid.
         }
-        *view.dataBlocks[d] = *plainData[d];
+    }
+    if (offlineCount > cfg.parityShards) {
+        return RaidZStatus::TooManyFailures;
+    }
+    security::StripeView staging { };
+    for (uint8_t d = 0U; d < cfg.dataShards; ++d) {
+        if (plainData[d] == nullptr) {
+            return RaidZStatus::NullShard;
+        }
+        outData[d]             = *plainData[d];
+        staging.dataBlocks[d]  = &outData[d];
+        staging.dataPresent[d] = true;
     }
     for (uint8_t p = 0U; p < cfg.parityShards; ++p) {
-        if (!view.parityPresent[p]) {
-            return false;
-        }
+        outParity[p]             = disk::BlockBuffer { };
+        staging.parityBlocks[p]  = &outParity[p];
+        staging.parityPresent[p] = false;
     }
-    return true;
+    if (security::encodeParity(cfg, staging) != security::ParityStatus::Ok) {
+        return RaidZStatus::NullShard;
+    }
+    return RaidZStatus::Ok;
 }
 
 /// @brief Commit a full-stripe copy-on-write `RAID-Z` generation without write holes.
@@ -149,7 +172,8 @@ struct RaidZStripe {
 /// @param newGeneration Strictly increasing commit generation.
 /// @param plainData Array of `dataCount` input `4096 B` block pointers.
 /// @param dataCount Must equal `dataShards` for full-stripe commit.
-/// @return `RaidZStatus::Ok` when all data and parity shards commit cleanly.
+/// @return `RaidZStatus::Ok` when all online data and parity shards commit cleanly.
+// clean-allow: CC-004
 [[nodiscard]] constexpr RaidZStatus writeFullStripe(RaidZStripe& stripe, uint64_t subvolumeId, uint64_t newGeneration,
     const disk::BlockBuffer* const* plainData, size_t dataCount) noexcept
 {
@@ -161,20 +185,27 @@ struct RaidZStripe {
         || (newGeneration <= stripe.committedGeneration)) {
         return RaidZStatus::WriteHoleRejected;
     }
-    security::StripeView view { };
-    if (!bindRaidZView(stripe, cfg, view) || !stageFullStripeData(cfg, plainData, view)) {
-        return RaidZStatus::NullShard;
-    }
-    if (security::encodeParity(cfg, view) != security::ParityStatus::Ok) {
-        return RaidZStatus::NullShard;
+    disk::BlockBuffer stagedData[security::kMaxDataShards] { };
+    disk::BlockBuffer stagedParity[security::kMaxParityShards] { };
+    const RaidZStatus stageRc = stageFullStripeData(stripe, cfg, plainData, stagedData, stagedParity);
+    if (stageRc != RaidZStatus::Ok) {
+        return stageRc;
     }
     for (uint8_t d = 0U; d < cfg.dataShards; ++d) {
+        const uint8_t m = memberIndexForShard(stripe.stripeIndex, stripe.memberCount, d);
+        if (stripe.memberOnline[m]) {
+            *stripe.memberBuffers[m] = stagedData[d];
+        }
         const security::BlockIdentity id { subvolumeId, (stripe.stripeIndex * cfg.dataShards) + d, newGeneration };
-        stripe.dataPointers[d]
-            = security::ParentPointer { id, security::computeBlockMerkleDigest(*view.dataBlocks[d], id) };
+        stripe.dataPointers[d] = security::ParentPointer { id, security::computeBlockMerkleDigest(stagedData[d], id) };
     }
     for (uint8_t p = 0U; p < cfg.parityShards; ++p) {
-        stripe.parityDigests[p] = security::hashBlock(*view.parityBlocks[p]);
+        const uint8_t m
+            = memberIndexForShard(stripe.stripeIndex, stripe.memberCount, static_cast<uint8_t>(cfg.dataShards + p));
+        if (stripe.memberOnline[m]) {
+            *stripe.memberBuffers[m] = stagedParity[p];
+        }
+        stripe.parityDigests[p] = security::hashBlock(stagedParity[p]);
     }
     stripe.committedGeneration = newGeneration;
     return RaidZStatus::Ok;

@@ -178,22 +178,31 @@ template <typename Reader>
     return UefiReadStatus::QuorumLost;
 }
 
-/// @brief Read or reconstruct one data block from a three-member `RAID-Z1` boot stripe.
+/// @brief Request parameters for verified three-member `RAID-Z1` boot shard reads.
+/// @satisfies REQ-ID-011-02
+struct RaidZ1ReadRequest {
+    /// @brief Logical `4096 B` stripe block index inside the partition.
+    uint64_t fsBlockIdx { 0ULL };
+    /// @brief Requested logical data shard index (`0` or `1`).
+    size_t targetDataShard { 0U };
+    /// @brief Expected `256`-bit `BLAKE3` digest of the target data shard.
+    security::Digest256 expectedDigest { };
+};
+
+/// @brief Read or reconstruct one verified data block from a three-member `RAID-Z1` stripe.
 /// @satisfies REQ-ID-011-02
 /// @tparam Reader Const read-only firmware reader type.
 /// @param readers Three const reader pointers ordered `{data0, data1, parity0}`.
 /// @param media Shared partition media descriptor.
-/// @param fsBlockIdx Logical `4096 B` stripe block index inside the partition.
-/// @param targetDataShard Requested data shard index (`0` or `1`).
-/// @param outBlock Output `4096 B` data block buffer.
+/// @param req Stripe offset, target data shard index, and expected `BLAKE3` digest.
+/// @param outBlock Output `4096 B` data block buffer (zeroed on failure).
 /// @return `UefiReadStatus::Ok`, `InvalidMedia`, or `QuorumLost`.
 // clean-allow: CC-004
 template <typename Reader>
 [[nodiscard]] constexpr UefiReadStatus readRaidZ1StripeDataBlock(const Reader* const (&readers)[3],
-    const FirmwareMediaDescriptor& media, uint64_t fsBlockIdx, size_t targetDataShard,
-    disk::BlockBuffer& outBlock) noexcept
+    const FirmwareMediaDescriptor& media, const RaidZ1ReadRequest& req, disk::BlockBuffer& outBlock) noexcept
 {
-    if (targetDataShard >= 2U) {
+    if (req.targetDataShard >= 2U) {
         return UefiReadStatus::InvalidMedia;
     }
     disk::BlockBuffer shards[3] { };
@@ -202,17 +211,21 @@ template <typename Reader>
     health.memberCount = 3U;
     health.policy      = { raid::RaidProfile::RaidZ1, raid::RaidProfile::RaidZ1 };
     for (size_t i = 0U; i < 3U; ++i) {
-        const bool readable = (readers[i] != nullptr) && readers[i]->isPresent()
-            && (readPartitionBlock(*readers[i], media, fsBlockIdx, shards[i]) == UefiReadStatus::Ok);
-        present[i]        = readable;
-        health.members[i] = readable ? raid::MemberHealth::Online : raid::MemberHealth::Faulted;
+        const bool ok = (readers[i] != nullptr) && readers[i]->isPresent()
+            && (readPartitionBlock(*readers[i], media, req.fsBlockIdx, shards[i]) == UefiReadStatus::Ok);
+        present[i]        = ok;
+        health.members[i] = ok ? raid::MemberHealth::Online : raid::MemberHealth::Faulted;
     }
     if (!raid::canBootUefiDegraded(health)) {
+        outBlock = disk::BlockBuffer { };
         return UefiReadStatus::QuorumLost;
     }
-    if (present[targetDataShard]) {
-        outBlock = shards[targetDataShard];
-        return UefiReadStatus::Ok;
+    if (present[req.targetDataShard]) {
+        if (security::constantTimeDigestEqual(security::hashBlock(shards[req.targetDataShard]), req.expectedDigest)) {
+            outBlock = shards[req.targetDataShard];
+            return UefiReadStatus::Ok;
+        }
+        present[req.targetDataShard] = false;
     }
     security::StripeView view { };
     view.dataBlocks[0]    = &shards[0];
@@ -222,10 +235,13 @@ template <typename Reader>
     view.dataPresent[1]   = present[1];
     view.parityPresent[0] = present[2];
     const security::ParityConfig cfg { 2U, 1U };
-    if (security::reconstructShards(cfg, view, static_cast<size_t>(disk::kBlockBytes)) != security::ParityStatus::Ok) {
+    const security::ParityStatus rc = security::reconstructShards(cfg, view, static_cast<size_t>(disk::kBlockBytes));
+    if ((rc != security::ParityStatus::Ok)
+        || !security::constantTimeDigestEqual(security::hashBlock(shards[req.targetDataShard]), req.expectedDigest)) {
+        outBlock = disk::BlockBuffer { };
         return UefiReadStatus::QuorumLost;
     }
-    outBlock = shards[targetDataShard];
+    outBlock = shards[req.targetDataShard];
     return UefiReadStatus::Ok;
 }
 

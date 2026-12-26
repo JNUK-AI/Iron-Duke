@@ -2,6 +2,7 @@
 
 #include "ironduke/disk/DiskGeometry.hpp"
 #include "ironduke/disk/SectorTransport.hpp"
+#include "ironduke/security/Blake3Hasher.hpp"
 #include "ironduke/security/MerkleVerifier.hpp"
 #include "ironduke/security/VolatileZeroiser.hpp"
 
@@ -29,11 +30,17 @@ inline constexpr size_t kPolyBlockBytes = 16U;
 /// @brief Number of `64 B` `ChaCha20` blocks covering one `4096 B` volume block.
 inline constexpr uint32_t kAeadBlocksPerBlock = 64U;
 
-/// @brief Maximum subvolume ID representable in the `24`-bit nonce field.
-inline constexpr uint64_t kMaxAeadSubvolumeId = 0xFFFFFFULL;
+/// @brief Maximum subvolume ID accepted by `BLAKE3`-derived block nonces.
+inline constexpr uint64_t kMaxAeadSubvolumeId = UINT64_MAX;
 
-/// @brief Maximum commit generation representable in the `36`-bit nonce field.
-inline constexpr uint64_t kMaxAeadGeneration = 0xFFFFFFFFFULL;
+/// @brief Maximum commit generation accepted by `BLAKE3`-derived block nonces.
+inline constexpr uint64_t kMaxAeadGeneration = UINT64_MAX;
+
+/// @brief Domain separation context string for `BLAKE3`-derived `AEAD` block nonces.
+inline constexpr char kAeadNonceContext[] = "ironduke aead block nonce v1";
+
+/// @brief Byte length of `kAeadNonceContext` excluding the null terminator.
+inline constexpr size_t kAeadNonceContextLen = sizeof(kAeadNonceContext) - 1U;
 
 /// @brief Bit offset of the `36`-bit block index inside the `96`-bit nonce.
 inline constexpr unsigned int kNonceBlockShift = 24U;
@@ -95,29 +102,29 @@ struct AeadTag {
 
 static_assert(sizeof(AeadTag) == 16U, "AeadTag must equal 16 B");
 
-/// @brief Derive a bijective `96`-bit nonce from `(subvolumeId, blockIdx, generation)`.
+/// @brief Derive a `96`-bit nonce from the full `(subvolumeId, blockIdx, generation)` tuple.
 /// @satisfies REQ-ID-002-03
-/// @param identity Block identity tuple (`24`-bit subvolume, `36`-bit block, `36`-bit generation).
+/// @param identity Block identity tuple covering full `64`-bit subvolume and generation IDs.
 /// @param outNonce Destination `12 B` nonce updated on success.
-/// @return True when every identity field fits its disjoint nonce bit field.
+/// @return True when block index lies inside volume bounds and generation is non-zero.
 [[nodiscard]] constexpr bool deriveBlockNonce(const BlockIdentity& identity, AeadNonce& outNonce) noexcept
 {
-    if ((identity.subvolumeId > kMaxAeadSubvolumeId) || (identity.blockIdx >= disk::kMaxVolumeBlocks)) {
+    if ((identity.blockIdx >= disk::kMaxVolumeBlocks) || (identity.generation == 0ULL)) {
         return false;
     }
-    if ((identity.generation == 0ULL) || (identity.generation > kMaxAeadGeneration)) {
-        return false;
+    uint8_t idWire[kBlockIdentityWireBytes] { };
+    const uint64_t fields[3] = { identity.subvolumeId, identity.blockIdx, identity.generation };
+    for (size_t f = 0U; f < 3U; ++f) {
+        for (size_t b = 0U; b < 8U; ++b) {
+            idWire[(f * 8U) + b] = static_cast<uint8_t>((fields[f] >> static_cast<unsigned int>(b * 8U)) & 0xFFULL);
+        }
     }
-    const uint64_t lo64 = identity.subvolumeId | (identity.blockIdx << kNonceBlockShift)
-        | ((identity.generation & 0xFULL) << kNonceGenLoShift);
-    const uint32_t hi32 = static_cast<uint32_t>(identity.generation >> kNonceGenHiShift);
-    for (size_t i = 0U; i < 8U; ++i) {
-        const unsigned int shift = static_cast<unsigned int>(i * 8U);
-        outNonce.bytes[i]        = static_cast<uint8_t>((lo64 >> shift) & 0xFFULL);
+    Digest256 nonceDigest = deriveKey(kAeadNonceContext, kAeadNonceContextLen, idWire, kBlockIdentityWireBytes);
+    for (size_t i = 0U; i < kAeadNonceBytes; ++i) {
+        outNonce.bytes[i] = nonceDigest.bytes[i];
     }
-    for (size_t i = 0U; i < 4U; ++i) {
-        const unsigned int shift = static_cast<unsigned int>(i * 8U);
-        outNonce.bytes[8U + i]   = static_cast<uint8_t>((hi32 >> shift) & 0xFFU);
+    if !consteval {
+        volatileZero(nonceDigest.bytes, sizeof(nonceDigest.bytes));
     }
     return true;
 }
@@ -152,43 +159,43 @@ constexpr void chacha20Block(
         const size_t o = i * 4U;
         base[4U + i]   = static_cast<uint32_t>(key.bytes[o]) | (static_cast<uint32_t>(key.bytes[o + 1U]) << 8U)
             | (static_cast<uint32_t>(key.bytes[o + 2U]) << 16U) | (static_cast<uint32_t>(key.bytes[o + 3U]) << 24U);
+        if (i < 3U) {
+            base[13U + i] = static_cast<uint32_t>(nonce.bytes[o]) | (static_cast<uint32_t>(nonce.bytes[o + 1U]) << 8U)
+                | (static_cast<uint32_t>(nonce.bytes[o + 2U]) << 16U)
+                | (static_cast<uint32_t>(nonce.bytes[o + 3U]) << 24U);
+        }
     }
     base[12] = counter;
-    for (size_t i = 0U; i < 3U; ++i) {
-        const size_t o = i * 4U;
-        base[13U + i]  = static_cast<uint32_t>(nonce.bytes[o]) | (static_cast<uint32_t>(nonce.bytes[o + 1U]) << 8U)
-            | (static_cast<uint32_t>(nonce.bytes[o + 2U]) << 16U) | (static_cast<uint32_t>(nonce.bytes[o + 3U]) << 24U);
-    }
     uint32_t st[16] { };
     for (size_t i = 0U; i < 16U; ++i) {
         st[i] = base[i];
     }
     for (size_t dr = 0U; dr < kChaChaDoubleRounds; ++dr) {
         for (size_t k = 0U; k < 8U; ++k) {
-            const size_t ia = kChaChaLanes[k][0];
-            const size_t ib = kChaChaLanes[k][1];
-            const size_t ic = kChaChaLanes[k][2];
-            const size_t id = kChaChaLanes[k][3];
-            st[ia] += st[ib];
-            uint32_t t = st[id] ^ st[ia];
-            st[id]     = (t << 16U) | (t >> 16U);
-            st[ic] += st[id];
-            t      = st[ib] ^ st[ic];
-            st[ib] = (t << 12U) | (t >> 20U);
-            st[ia] += st[ib];
-            t      = st[id] ^ st[ia];
-            st[id] = (t << 8U) | (t >> 24U);
-            st[ic] += st[id];
-            t      = st[ib] ^ st[ic];
-            st[ib] = (t << 7U) | (t >> 25U);
+            uint32_t& a = st[kChaChaLanes[k][0]];
+            uint32_t& b = st[kChaChaLanes[k][1]];
+            uint32_t& c = st[kChaChaLanes[k][2]];
+            uint32_t& d = st[kChaChaLanes[k][3]];
+            a += b;
+            d = ((d ^ a) << 16U) | ((d ^ a) >> 16U);
+            c += d;
+            b = ((b ^ c) << 12U) | ((b ^ c) >> 20U);
+            a += b;
+            d = ((d ^ a) << 8U) | ((d ^ a) >> 24U);
+            c += d;
+            b = ((b ^ c) << 7U) | ((b ^ c) >> 25U);
         }
     }
     for (size_t i = 0U; i < 16U; ++i) {
-        const uint32_t outWord  = st[i] + base[i];
-        outStream[i * 4U]       = static_cast<uint8_t>(outWord & 0xFFU);
-        outStream[(i * 4U) + 1] = static_cast<uint8_t>((outWord >> 8U) & 0xFFU);
-        outStream[(i * 4U) + 2] = static_cast<uint8_t>((outWord >> 16U) & 0xFFU);
-        outStream[(i * 4U) + 3] = static_cast<uint8_t>((outWord >> 24U) & 0xFFU);
+        const uint32_t w        = st[i] + base[i];
+        outStream[i * 4U]       = static_cast<uint8_t>(w & 0xFFU);
+        outStream[(i * 4U) + 1] = static_cast<uint8_t>((w >> 8U) & 0xFFU);
+        outStream[(i * 4U) + 2] = static_cast<uint8_t>((w >> 16U) & 0xFFU);
+        outStream[(i * 4U) + 3] = static_cast<uint8_t>((w >> 24U) & 0xFFU);
+        if !consteval {
+            *static_cast<volatile uint32_t*>(&base[i]) = 0U;
+            *static_cast<volatile uint32_t*>(&st[i])   = 0U;
+        }
     }
 }
 
@@ -311,6 +318,16 @@ constexpr void poly1305ProcessBlock(
     for (size_t i = 0U; i < 8U; ++i) {
         tag.bytes[i]      = static_cast<uint8_t>((outLo >> static_cast<unsigned int>(i * 8U)) & 0xFFULL);
         tag.bytes[8U + i] = static_cast<uint8_t>((outHi >> static_cast<unsigned int>(i * 8U)) & 0xFFULL);
+    }
+    if !consteval {
+        for (size_t i = 0U; i < 4U; ++i) {
+            volatile uint64_t* kSlot = &keyW[i];
+            *kSlot                   = 0ULL;
+        }
+        for (size_t i = 0U; i < 5U; ++i) {
+            volatile uint64_t* aSlot = &acc[i];
+            *aSlot                   = 0ULL;
+        }
     }
     return tag;
 }
