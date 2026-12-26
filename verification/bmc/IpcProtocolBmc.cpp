@@ -11,6 +11,9 @@ extern "C" unsigned long long __VERIFIER_nondet_ulonglong(void);
 extern "C" unsigned int __VERIFIER_nondet_uint(void);
 
 using ironduke::ipc::BlkIpcAdapter;
+using ironduke::ipc::DecodedIpcRequest;
+using ironduke::ipc::encodeFrame;
+using ironduke::ipc::FrameStatus;
 using ironduke::ipc::IronDukeOp;
 using ironduke::ipc::isMutatingIronDukeOp;
 using ironduke::ipc::isValidIronDukeOp;
@@ -22,6 +25,7 @@ using ironduke::ipc::kIronDukeOpMax;
 using ironduke::ipc::kIronDukeOpMin;
 using ironduke::ipc::kPathBytes;
 using ironduke::ipc::kPayloadBytes;
+using ironduke::ipc::SharedIpcFrame;
 
 int main()
 {
@@ -49,6 +53,13 @@ int main()
     assert(!ironduke::ipc::flushIpc(adapter));
     assert(kBlkTransferSectors == 8U);
     assert(kBlkMaxTransferBytes == 7680U);
+
+    // 4. SharedBufferCodec encodeFrame rejects invalid opcode fail-closed.
+    ironduke::security::Digest256 authKey { };
+    DecodedIpcRequest req { };
+    req.opcode = static_cast<IronDukeOp>(0U);
+    SharedIpcFrame frame { };
+    assert(encodeFrame(authKey, req, nullptr, frame) == FrameStatus::InvalidOpcode);
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");

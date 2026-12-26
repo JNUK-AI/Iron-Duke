@@ -17,6 +17,7 @@ using ironduke::disk::BlockBuffer;
 using ironduke::disk::kMaxVolumeBlocks;
 using ironduke::security::AeadNonce;
 using ironduke::security::AeadTag;
+using ironduke::security::accumulateScaledBlock;
 using ironduke::security::BlockIdentity;
 using ironduke::security::compressWords;
 using ironduke::security::constantTimeDigestEqual;
@@ -130,6 +131,10 @@ int main()
     assert(gfMul(gx, 0U) == 0U);
     assert(gfMul(gx, 1U) == gx);
     assert(gfMul(gx, gy) == gfMul(gy, gx));
+    uint8_t accDst[1] = { 0U };
+    uint8_t accSrc[1] = { gx };
+    accumulateScaledBlock(accDst, accSrc, gy, 1U);
+    assert(accDst[0] == gfMul(gx, gy));
 
     BlockBuffer d0 { };
     BlockBuffer d1 { };

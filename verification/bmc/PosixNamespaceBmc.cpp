@@ -18,10 +18,18 @@ using ironduke::cow::ExtentAllocator;
 using ironduke::cow::initExtentAllocator;
 using ironduke::posix::BlockLookupResult;
 using ironduke::posix::cloneFileExtents;
+using ironduke::posix::DirectoryBTree;
+using ironduke::posix::DirStatus;
+using ironduke::posix::encodeInode;
+using ironduke::posix::ExtentMapStatus;
+using ironduke::posix::extractNextComponent;
 using ironduke::posix::FileExtentMap;
 using ironduke::posix::FileStreamContext;
 using ironduke::posix::InodeId;
 using ironduke::posix::InodeRecord;
+using ironduke::posix::InodeStatus;
+using ironduke::posix::InodeWire;
+using ironduke::posix::insertDirEntry;
 using ironduke::posix::IoResult;
 using ironduke::posix::isValidEntryName;
 using ironduke::posix::isValidInodeRecord;
@@ -40,6 +48,7 @@ using ironduke::posix::preadStream;
 using ironduke::posix::pwriteStream;
 using ironduke::posix::ReflinkResult;
 using ironduke::posix::ReflinkStatus;
+using ironduke::posix::storeInlinePayload;
 using ironduke::posix::StreamDataPool;
 using ironduke::posix::StreamStatus;
 using ironduke::posix::truncateStream;
@@ -160,6 +169,19 @@ int main()
     assert(zMap.inlineData[1] == 0U);
     assert(zMap.inlineData[2] == 0U);
     assert(zMap.inlineData[3] == 0U);
+
+    // 9. Mutator coverage across InodeRecord, DirectoryBTree, FileExtentMap, and PathResolver.
+    InodeWire iWire { };
+    assert(encodeInode(zInode, iWire) == InodeStatus::InvalidArgs || encodeInode(zInode, iWire) == InodeStatus::Ok);
+    DirectoryBTree dir { };
+    assert(insertDirEntry(dir, "ok", 2U, InodeId { 4ULL }, PosixNodeKind::Regular) == DirStatus::Ok);
+    const uint8_t smallData[2] = { fill, 0U };
+    assert(storeInlinePayload(zInode, zMap, smallData, 2U) == ExtentMapStatus::Ok);
+    size_t pPos   = 0U;
+    size_t pStart = 0U;
+    size_t pLen   = 0U;
+    extractNextComponent("/a", 2U, pPos, pStart, pLen);
+    assert(pLen == 1U);
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");

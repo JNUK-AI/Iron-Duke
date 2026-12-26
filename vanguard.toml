@@ -409,6 +409,9 @@ require_smt_solver_checks = true
 forbid_tla_tautology_invariants = true
 min_tla_distinct_states = 4
 require_bmc_component_linkage = true
+require_bmc_mutator_coverage = true
+# `verifyBlock` unconditionally loops across 4096 B; constituent checks run directly in `SecurityCryptoBmc.cpp`.
+bmc_mutator_waivers = ["include/ironduke/security/MerkleVerifier.hpp"]
 require_bmc_symbolic_inputs = true
 forbid_bmc_silent_assume_return = true
 
@@ -511,6 +514,8 @@ timeout_s = 120.0
 require_all_glob = "tests/host/*.cpp"
 require_all_fuzz_glob = "tests/fuzz/*.cpp"
 require_fuzz_assertions = true
+require_stateful_differential_fuzz = true
+min_stateful_fuzz_runs = 5000
 include_dirs = ["include"]
 
 [[sanitisers.test_suites]]
@@ -657,10 +662,19 @@ source = "tests/fuzz/FuzzCliArgsAndTar.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=2048", "-seed=79", "-timeout=5"]
 
+[[sanitisers.fuzz_targets]]
+name = "fuzz_posix_stateful_diff"
+kind = "stateful_differential"
+source = "tests/fuzz/FuzzPosixStatefulDiff.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=1024", "-seed=83", "-timeout=5"]
+
 [testing]
 profile = "full"
 default_timeout_s = 120
 require_explicit_waivers = true
+require_resilience_rollback_gates = true
+min_resilience_fault_gates = 1
 
 [[testing.gates]]
 id = "unit_disk"
@@ -716,6 +730,7 @@ tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 id = "resilience_disk_faults"
 category = "resilience"
 driver = "command"
+fault_injection = true
 cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
@@ -806,6 +821,7 @@ max_rss_kb = 65536
 id = "resilience_raid_faults"
 category = "resilience"
 driver = "command"
+fault_injection = true
 cmd = ["{build_dir}/ironduke_phase003_tests", "--gtest_filter=*Phase003Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
@@ -888,6 +904,7 @@ tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 id = "resilience_posix_rename"
 category = "resilience"
 driver = "command"
+fault_injection = true
 cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
@@ -1148,6 +1165,7 @@ tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 id = "resilience_ipc_blk_fault"
 category = "resilience"
 driver = "command"
+fault_injection = true
 cmd = ["{build_dir}/ironduke_phase011_tests", "--gtest_filter=*Phase011Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
@@ -1220,6 +1238,7 @@ tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 id = "resilience_cli_faults"
 category = "resilience"
 driver = "command"
+fault_injection = true
 cmd = ["{build_dir}/ironduke_phase012_tests", "--gtest_filter=*Phase012Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"

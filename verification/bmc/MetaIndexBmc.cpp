@@ -18,6 +18,7 @@ using ironduke::meta::AttrStatus;
 using ironduke::meta::authoriseAttrWrite;
 using ironduke::meta::classifyNamespace;
 using ironduke::meta::decodeProvenance;
+using ironduke::meta::encodeAttribute;
 using ironduke::meta::encodeProvenance;
 using ironduke::meta::isValidUtf8;
 using ironduke::meta::kMaxAttrNameBytes;
@@ -32,7 +33,10 @@ using ironduke::meta::ProvenanceWire;
 using ironduke::meta::Q15Vector;
 using ironduke::meta::quantiseNormalised;
 using ironduke::meta::QuantStatus;
+using ironduke::meta::registerCentroid;
+using ironduke::meta::TypedAttribute;
 using ironduke::meta::VectorIndexStatus;
+using ironduke::meta::VectorSimilarityIndex;
 
 int main()
 {
@@ -75,6 +79,18 @@ int main()
     assert(kMaxVectorDims == 1536U);
     assert(static_cast<uint8_t>(AttrStatus::Ok) == 0U);
     assert(static_cast<uint8_t>(VectorIndexStatus::Ok) == 0U);
+
+    // 5. Mutator coverage for TypedAttributeCodec and VectorSimilarityIndex.
+    TypedAttribute attr { };
+    attr.nameLen = 1U;
+    attr.name[0] = 'k';
+    uint8_t attrBuf[8] { };
+    assert(encodeAttribute(attr, attrBuf, sizeof(attrBuf)) == AttrStatus::CorruptWire
+        || encodeAttribute(attr, attrBuf, sizeof(attrBuf)) == AttrStatus::InvalidArgs);
+    VectorSimilarityIndex vIdx { };
+    size_t outBucket = 0U;
+    assert(registerCentroid(vIdx, qv, outBucket) == VectorIndexStatus::InvalidArgs
+        || registerCentroid(vIdx, qv, outBucket) == VectorIndexStatus::Ok);
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
