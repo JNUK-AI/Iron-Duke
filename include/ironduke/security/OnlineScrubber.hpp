@@ -1,0 +1,228 @@
+#pragma once
+
+#include "ironduke/security/Blake3Hasher.hpp"
+#include "ironduke/security/MerkleVerifier.hpp"
+#include "ironduke/security/ReedSolomonParity.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/// @brief Cryptographic hashing, Merkle verification, encryption, zeroing, parity, and scrubbing.
+namespace ironduke::security {
+
+/// @brief Maximum stripes processed inside one bounded online scrub batch.
+inline constexpr size_t kMaxScrubBatchStripes = 16U;
+
+/// @brief Maximum isolated failure records retained inside one scrub report.
+inline constexpr size_t kMaxScrubErrors = 16U;
+
+/// @brief Summary outcome for one bounded online scrub pass.
+/// @satisfies REQ-ID-002-07
+enum class ScrubOutcome : uint8_t {
+    /// @brief Every verified block passed with zero repairs needed.
+    Clean = 0U,
+    /// @brief Damaged shards were reconstructed and re-verified cleanly.
+    Healed = 1U,
+    /// @brief At least one stripe failed recovery and was isolated safely.
+    IsolatedFailure = 2U,
+    /// @brief Caller passed a null pointer or out-of-range batch size.
+    InvalidBatch = 3U,
+};
+
+/// @brief Fail-closed diagnostic record describing one unrecoverable scrub stripe.
+/// @satisfies REQ-ID-002-07
+struct ScrubErrorRecord {
+    /// @brief Logical stripe identifier that failed healing.
+    uint64_t stripeIndex { 0ULL };
+    /// @brief Count of corrupt or missing data shards observed.
+    uint8_t damagedDataShards { 0U };
+    /// @brief Count of corrupt or missing parity shards observed.
+    uint8_t damagedParityShards { 0U };
+    /// @brief Reed-Solomon reconstruction outcome code.
+    ParityStatus parityFailure { ParityStatus::Ok };
+    /// @brief True when healed blocks passed checks but rewrite failed.
+    bool writebackFailed { false };
+};
+
+/// @brief Bounded report emitted by one `scrubBatch` invocation.
+/// @satisfies REQ-ID-002-07
+struct ScrubBatchReport {
+    /// @brief Aggregate outcome across all stripes in the batch.
+    ScrubOutcome outcome { ScrubOutcome::Clean };
+    /// @brief Total stripes examined in this batch.
+    uint32_t stripesScanned { 0U };
+    /// @brief Total individual data and parity blocks checked.
+    uint32_t blocksVerified { 0U };
+    /// @brief Total corrupt blocks healed and re-verified.
+    uint32_t blocksHealed { 0U };
+    /// @brief Total stripes isolated as unrecoverable.
+    uint32_t unrecoverableStripes { 0U };
+    /// @brief Valid error entries written inside `errors`.
+    uint32_t errorCount { 0U };
+    /// @brief Fixed-capacity array of fail-closed error records.
+    ScrubErrorRecord errors[kMaxScrubErrors] { };
+};
+
+/// @brief Input descriptor binding one stripe to Merkle digests and shard buffers.
+/// @satisfies REQ-ID-002-07
+struct ScrubStripeDescriptor {
+    /// @brief Logical stripe identifier.
+    uint64_t stripeIndex { 0ULL };
+    /// @brief Configured data and parity shard counts.
+    ParityConfig parityConfig { };
+    /// @brief Parent Merkle pointers for each data shard.
+    ParentPointer dataPointers[kMaxDataShards] { };
+    /// @brief Expected `BLAKE3` digests for each parity shard.
+    Digest256 parityDigests[kMaxParityShards] { };
+    /// @brief Non-owning shard buffers and presence flags.
+    StripeView blocks { };
+    /// @brief Simulated or device write-back acknowledgement for healed stripes.
+    bool rewriteSucceeded { true };
+};
+
+/// @brief Verify every data and parity block in `stripe` and clear damaged flags.
+/// @satisfies REQ-ID-002-07
+/// @param stripe Stripe descriptor inspected and updated with shard integrity state.
+/// @param outDamagedData Output count of missing or corrupt data shards.
+/// @param outDamagedParity Output count of missing or corrupt parity shards.
+/// @return Total count of blocks verified during inspection.
+[[nodiscard]] inline uint32_t inspectStripeIntegrity(
+    ScrubStripeDescriptor& stripe, uint8_t& outDamagedData, uint8_t& outDamagedParity) noexcept
+{
+    uint32_t verified = 0U;
+    outDamagedData    = 0U;
+    outDamagedParity  = 0U;
+    for (size_t d = 0U; d < stripe.parityConfig.dataShards; ++d) {
+        if ((stripe.blocks.dataBlocks[d] == nullptr) || !stripe.blocks.dataPresent[d]) {
+            stripe.blocks.dataPresent[d] = false;
+            ++outDamagedData;
+            continue;
+        }
+        disk::BlockBuffer scratch { };
+        const VerifyStatus st = verifyBlock(
+            *stripe.blocks.dataBlocks[d], stripe.dataPointers[d], stripe.dataPointers[d].identity, scratch);
+        volatileZero(scratch.bytes, sizeof(scratch.bytes));
+        ++verified;
+        if (st != VerifyStatus::Ok) {
+            stripe.blocks.dataPresent[d] = false;
+            ++outDamagedData;
+        }
+    }
+    for (size_t p = 0U; p < stripe.parityConfig.parityShards; ++p) {
+        if ((stripe.blocks.parityBlocks[p] == nullptr) || !stripe.blocks.parityPresent[p]) {
+            stripe.blocks.parityPresent[p] = false;
+            ++outDamagedParity;
+            continue;
+        }
+        const Digest256 actual = hashBlock(*stripe.blocks.parityBlocks[p]);
+        ++verified;
+        if (!constantTimeDigestEqual(actual, stripe.parityDigests[p])) {
+            stripe.blocks.parityPresent[p] = false;
+            ++outDamagedParity;
+        }
+    }
+    return verified;
+}
+
+/// @brief Reconstruct missing shards in `stripe` and re-verify every restored block.
+/// @satisfies REQ-ID-002-07
+/// @param stripe Stripe descriptor with damaged shard presence flags cleared.
+/// @param outHealedBlocks Output count of shards restored and verified.
+/// @return `ParityStatus::Ok` only when reconstruction and re-verification pass.
+[[nodiscard]] inline ParityStatus healVerifiedStripe(ScrubStripeDescriptor& stripe, uint32_t& outHealedBlocks) noexcept
+{
+    uint32_t missingCount = 0U;
+    for (size_t d = 0U; d < stripe.parityConfig.dataShards; ++d) {
+        if (!stripe.blocks.dataPresent[d]) {
+            ++missingCount;
+        }
+    }
+    for (size_t p = 0U; p < stripe.parityConfig.parityShards; ++p) {
+        if (!stripe.blocks.parityPresent[p]) {
+            ++missingCount;
+        }
+    }
+    const ParityStatus status = reconstructShards(stripe.parityConfig, stripe.blocks);
+    if (status != ParityStatus::Ok) {
+        outHealedBlocks = 0U;
+        return status;
+    }
+    uint8_t remData   = 0U;
+    uint8_t remParity = 0U;
+    static_cast<void>(inspectStripeIntegrity(stripe, remData, remParity));
+    if ((remData != 0U) || (remParity != 0U)) {
+        outHealedBlocks = 0U;
+        return ParityStatus::TooManyErasures;
+    }
+    outHealedBlocks = missingCount;
+    return ParityStatus::Ok;
+}
+
+/// @brief Append one fail-closed error record into `report` within fixed bounds.
+/// @satisfies REQ-ID-002-07
+/// @param report Target scrub batch report.
+/// @param record Failure record to append when room remains.
+constexpr void appendScrubError(ScrubBatchReport& report, const ScrubErrorRecord& record) noexcept
+{
+    if (report.errorCount < kMaxScrubErrors) {
+        report.errors[report.errorCount] = record;
+        ++report.errorCount;
+    }
+    ++report.unrecoverableStripes;
+    report.outcome = ScrubOutcome::IsolatedFailure;
+}
+
+/// @brief Inspect, heal, re-verify, and account for one stripe inside `report`.
+/// @satisfies REQ-ID-002-07
+/// @param stripe Target stripe descriptor.
+/// @param report Accumulating batch scrub report.
+inline void scrubSingleStripe(ScrubStripeDescriptor& stripe, ScrubBatchReport& report) noexcept
+{
+    ++report.stripesScanned;
+    if (!validateParityConfig(stripe.parityConfig)) {
+        appendScrubError(report, ScrubErrorRecord { stripe.stripeIndex, 0U, 0U, ParityStatus::InvalidConfig, false });
+        return;
+    }
+    uint8_t badData   = 0U;
+    uint8_t badParity = 0U;
+    report.blocksVerified += inspectStripeIntegrity(stripe, badData, badParity);
+    if ((badData == 0U) && (badParity == 0U)) {
+        return;
+    }
+    uint32_t healed      = 0U;
+    const ParityStatus s = healVerifiedStripe(stripe, healed);
+    if (s != ParityStatus::Ok) {
+        appendScrubError(report, ScrubErrorRecord { stripe.stripeIndex, badData, badParity, s, false });
+        return;
+    }
+    if (!stripe.rewriteSucceeded) {
+        appendScrubError(report, ScrubErrorRecord { stripe.stripeIndex, badData, badParity, ParityStatus::Ok, true });
+        return;
+    }
+    report.blocksHealed += healed;
+    if (report.outcome == ScrubOutcome::Clean) {
+        report.outcome = ScrubOutcome::Healed;
+    }
+}
+
+/// @brief Scrub a bounded batch of stripes (`1..16`), healing or isolating faults.
+/// @satisfies REQ-ID-002-07
+/// @param stripes Array of stripe descriptors to inspect.
+/// @param stripeCount Number of stripes (`1..kMaxScrubBatchStripes`).
+/// @param outReport Output aggregate report for the batch.
+/// @return Batch summary outcome code.
+[[nodiscard]] inline ScrubOutcome scrubBatch(
+    ScrubStripeDescriptor* stripes, size_t stripeCount, ScrubBatchReport& outReport) noexcept
+{
+    outReport = ScrubBatchReport { };
+    if ((stripes == nullptr) || (stripeCount == 0U) || (stripeCount > kMaxScrubBatchStripes)) {
+        outReport.outcome = ScrubOutcome::InvalidBatch;
+        return ScrubOutcome::InvalidBatch;
+    }
+    for (size_t i = 0U; i < stripeCount; ++i) {
+        scrubSingleStripe(stripes[i], outReport);
+    }
+    return outReport.outcome;
+}
+
+} // namespace ironduke::security

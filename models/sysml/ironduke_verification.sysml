@@ -1,5 +1,5 @@
 package IronDukeVerification {
-    doc /* Formal verification traces linking Phase 001 disk requirements to headers, proofs, and tests. */
+    doc /* Formal verification traces linking disk and security requirements to headers, proofs, and tests. */
     private import VanguardNormative::*;
 
     verification def VerifyAtomicDiskSubstrate {
@@ -130,6 +130,137 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase001Disk.cpp";
             testCategories = "unit, resilience, system, coverage";
             testTargets = "unit_disk, resilience_disk_faults, system_disk_powerloss, coverage_gcov";
+        }
+    }
+
+    verification def VerifyCryptographicSecurityAndSelfHealing {
+        doc /* Parent trace covering BLAKE3, Merkle verification, AEAD, key erasure, zeroing, parity, and scrubbing. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-002";
+            subsystem = "Security";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/ironduke/security/Blake3Hasher.hpp, include/ironduke/security/MerkleVerifier.hpp, include/ironduke/security/ChaChaPolyAead.hpp, include/ironduke/security/SubvolumeKeyStore.hpp, include/ironduke/security/VolatileZeroiser.hpp, include/ironduke/security/ReedSolomonParity.hpp, include/ironduke/security/OnlineScrubber.hpp";
+            tlaModel = "verification/tla/KeyErasureAndScrub.tla";
+            runtimeTest = "tests/host/TestPhase002Security.cpp";
+            testCategories = "unit, integration, system, fuzz, performance, security, resilience, coverage";
+            testTargets = "unit_security, integration_security_scrub, system_online_scrub, fuzz_sanitisers, perf_blake3_rs, security_static, security_crypto_tamper, resilience_rs_scrub, coverage_gcov";
+        }
+    }
+
+    verification def VerifyBlake3CryptographicHasher {
+        doc /* Verifies constant-time 256-bit BLAKE3 digests, keyed hashing, and domain-separated key derivation. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-002-01";
+            parentRequirementId = "REQ-ID-002";
+            subsystem = "Security";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/ironduke/security/Blake3Hasher.hpp";
+            bmcProof = "verification/bmc/SecurityCryptoBmc.cpp";
+            runtimeTest = "tests/host/TestPhase002Security.cpp";
+            testCategories = "unit, fuzz, security, performance, coverage";
+            testTargets = "unit_security, fuzz_sanitisers, security_static, security_crypto_tamper, perf_blake3_rs, coverage_gcov";
+        }
+    }
+
+    verification def VerifyParentMerkleBlockVerifier {
+        doc /* Verifies parent-stored 256-bit BLAKE3 digests and exact block identity before returning data. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-002-02";
+            parentRequirementId = "REQ-ID-002";
+            subsystem = "Security";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/ironduke/security/MerkleVerifier.hpp";
+            smtProof = "verification/smt/REQ-ID-002-02.py";
+            bmcProof = "verification/bmc/SecurityCryptoBmc.cpp";
+            runtimeTest = "tests/host/TestPhase002Security.cpp";
+            testCategories = "unit, security, resilience, coverage";
+            testTargets = "unit_security, security_static, security_crypto_tamper, resilience_rs_scrub, coverage_gcov";
+        }
+    }
+
+    verification def VerifyChaChaPolyBlockAead {
+        doc /* Verifies ChaCha20-Poly1305 sealing, unique nonces, and fail-closed 128-bit tag rejection. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-002-03";
+            parentRequirementId = "REQ-ID-002";
+            subsystem = "Security";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/ironduke/security/ChaChaPolyAead.hpp";
+            smtProof = "verification/smt/REQ-ID-002-03.py";
+            bmcProof = "verification/bmc/SecurityCryptoBmc.cpp";
+            runtimeTest = "tests/host/TestPhase002Security.cpp";
+            testCategories = "unit, security, fuzz, coverage";
+            testTargets = "unit_security, security_static, security_crypto_tamper, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifySubvolumeKeyWrapAndShred {
+        doc /* Verifies wrapped 256-bit subvolume key slots and irreversible cryptographic erasure on shred. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-002-04";
+            parentRequirementId = "REQ-ID-002";
+            subsystem = "Security";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/ironduke/security/SubvolumeKeyStore.hpp";
+            smtProof = "verification/smt/REQ-ID-002-04.py";
+            tlaModel = "verification/tla/KeyErasureAndScrub.tla";
+            runtimeTest = "tests/host/TestPhase002Security.cpp";
+            testCategories = "unit, security, integration, coverage";
+            testTargets = "unit_security, security_static, security_crypto_tamper, integration_security_scrub, coverage_gcov";
+        }
+    }
+
+    verification def VerifyVolatileMemoryZeroiser {
+        doc /* Verifies volatile zero overwriting for secret keys and plaintext scratch buffers. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-002-05";
+            parentRequirementId = "REQ-ID-002";
+            subsystem = "Security";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/ironduke/security/VolatileZeroiser.hpp";
+            bmcProof = "verification/bmc/SecurityCryptoBmc.cpp";
+            runtimeTest = "tests/host/TestPhase002Security.cpp";
+            testCategories = "unit, security, coverage";
+            testTargets = "unit_security, security_static, security_crypto_tamper, coverage_gcov";
+        }
+    }
+
+    verification def VerifyReedSolomonStripeCodec {
+        doc /* Verifies Cauchy GF(256) encoding and reconstruction across one to three parity shards. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-002-06";
+            parentRequirementId = "REQ-ID-002";
+            subsystem = "Security";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/ironduke/security/ReedSolomonParity.hpp";
+            smtProof = "verification/smt/REQ-ID-002-06.py";
+            bmcProof = "verification/bmc/SecurityCryptoBmc.cpp";
+            runtimeTest = "tests/host/TestPhase002Security.cpp";
+            testCategories = "unit, resilience, fuzz, performance, coverage";
+            testTargets = "unit_security, resilience_rs_scrub, fuzz_sanitisers, perf_blake3_rs, coverage_gcov";
+        }
+    }
+
+    verification def VerifyBoundedOnlineScrubber {
+        doc /* Verifies bounded online scrub batches, safe stripe healing, and fail-closed failure isolation. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-002-07";
+            parentRequirementId = "REQ-ID-002";
+            subsystem = "Security";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/ironduke/security/OnlineScrubber.hpp";
+            tlaModel = "verification/tla/KeyErasureAndScrub.tla";
+            runtimeTest = "tests/host/TestPhase002Security.cpp";
+            testCategories = "unit, resilience, integration, system, coverage";
+            testTargets = "unit_security, resilience_rs_scrub, integration_security_scrub, system_online_scrub, coverage_gcov";
         }
     }
 }

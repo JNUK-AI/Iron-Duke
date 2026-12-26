@@ -18,6 +18,11 @@ target_link_libraries(ironduke_phase001_tests PRIVATE ironduke GTest::gtest GTes
 target_compile_options(ironduke_phase001_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME unit_phase001_disk COMMAND ironduke_phase001_tests)
 
+add_executable(ironduke_phase002_tests tests/host/TestPhase002Security.cpp)
+target_link_libraries(ironduke_phase002_tests PRIVATE ironduke GTest::gtest GTest::gtest_main)
+target_compile_options(ironduke_phase002_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME unit_phase002_security COMMAND ironduke_phase002_tests)
+
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/Doxyfile.in"
     "${CMAKE_CURRENT_BINARY_DIR}/Doxyfile"

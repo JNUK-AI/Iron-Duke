@@ -1,5 +1,5 @@
 package IronDukeAbiProtocol {
-    doc /* Normative ABI opcodes and Phase 001 disk layout constants for Iron Duke. */
+    doc /* Normative ABI opcodes, Phase 001 disk constants, and Phase 002 security constants. */
     private import ScalarValues::*;
 
     part def IronDukeOps {
@@ -50,13 +50,42 @@ package IronDukeAbiProtocol {
         attribute kSuperblockBytes : Integer = 4096;
     }
 
+    part def Blake3Constants {
+        doc /* Fixed BLAKE3 digest byte sizes matching Blake3Hasher.hpp. */
+        attribute kBlake3DigestBytes : Integer = 32;
+        attribute kDigest256Bytes : Integer = 32;
+    }
+
+    part def AeadConstants {
+        doc /* Fixed ChaCha20-Poly1305 key, nonce, and tag sizes matching ChaChaPolyAead.hpp. */
+        attribute kAeadKeyBytes : Integer = 32;
+        attribute kAeadNonceBytes : Integer = 12;
+        attribute kAeadTagBytes : Integer = 16;
+    }
+
+    part def KeyStoreConstants {
+        doc /* Fixed subvolume key slot limits and wire size matching SubvolumeKeyStore.hpp. */
+        attribute kMaxSubvolumeKeySlots : Integer = 16;
+        attribute kWrappedKeySlotBytes : Integer = 72;
+    }
+
+    part def ParityConstants {
+        doc /* Fixed Reed-Solomon data and parity shard caps matching ReedSolomonParity.hpp. */
+        attribute kMaxDataShards : Integer = 15;
+        attribute kMaxParityShards : Integer = 3;
+    }
+
     part def IronDukeAbiBundle {
-        doc /* Wired ABI container uniting reserved opcodes and Phase 001 disk constants. */
+        doc /* Wired ABI container uniting reserved opcodes, disk constants, and security constants. */
         part ops : IronDukeOps;
         part geometry : DiskGeometryConstants;
         part transport : SectorTransportConstants;
         part ring : SuperblockRingConstants;
         part superblock : SuperblockWireConstants;
+        part blake3 : Blake3Constants;
+        part aead : AeadConstants;
+        part keyStore : KeyStoreConstants;
+        part parity : ParityConstants;
     }
 
     part ironDukeAbi : IronDukeAbiBundle;

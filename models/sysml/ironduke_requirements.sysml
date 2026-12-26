@@ -1,5 +1,5 @@
 package IronDukeRequirements {
-    doc /* Normative Phase 001 requirements for the Iron Duke disk substrate. */
+    doc /* Normative Phase 001 and Phase 002 requirements for Iron Duke storage and security. */
     private import VanguardNormative::*;
 
     requirement def <'REQ-ID-001'> AtomicDiskSubstrate {
@@ -85,6 +85,94 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 1: Mount Recovery";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-002'> CryptographicSecurityAndSelfHealing {
+        doc /* The security module shall enforce BLAKE3 Merkle verification, ChaCha20-Poly1305 subvolume encryption, key zeroing, and Reed-Solomon self-healing parity. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 2: Cryptographic Security and Self-Healing";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-002-01'> Blake3CryptographicHasher :> CryptographicSecurityAndSelfHealing {
+        doc /* The BLAKE3 hasher shall compute constant-time 256-bit cryptographic digests and domain-separated derived keys across 4096 B blocks. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 2: BLAKE3 Hashing and Key Derivation";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-002-02'> ParentMerkleBlockVerifier :> CryptographicSecurityAndSelfHealing {
+        doc /* The Merkle verifier shall validate the parent-stored 256-bit BLAKE3 digest and block identity before returning any metadata or data block. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 2: Merkle Block Verification";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-002-03'> ChaChaPolyBlockAead :> CryptographicSecurityAndSelfHealing {
+        doc /* The AEAD cipher shall encrypt 4096 B blocks using ChaCha20-Poly1305 with unique subvolume-block-generation nonces and reject invalid 128-bit authentication tags. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 2: ChaCha20-Poly1305 Block Encryption";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-002-04'> SubvolumeKeyWrapAndShred :> CryptographicSecurityAndSelfHealing {
+        doc /* The subvolume key store shall wrap independent 256-bit subvolume keys and destroy a target wrapped key slot for instant cryptographic erasure. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 2: Subvolume Key Wrapping and Erasure";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-002-05'> VolatileMemoryZeroiser :> CryptographicSecurityAndSelfHealing {
+        doc /* The volatile zeroiser shall overwrite key material and plaintext scratch buffers with zero bytes before releasing memory. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 2: Volatile Memory Zeroing";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-002-06'> ReedSolomonStripeCodec :> CryptographicSecurityAndSelfHealing {
+        doc /* The Reed-Solomon codec shall encode and reconstruct one to three GF(256) parity shards across data stripes of 4096 B blocks. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 2: Reed-Solomon Parity";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-002-07'> BoundedOnlineScrubber :> CryptographicSecurityAndSelfHealing {
+        doc /* The online scrubber shall verify bounded block batches, rewrite healed blocks safely, and isolate unrecoverable corruption with fail-closed error records. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 2: Online Scrubbing";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }

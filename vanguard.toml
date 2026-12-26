@@ -19,13 +19,13 @@ inline_req_roots = ["include"]
 inline_req_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 satisfies_id_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 module_path_regex = "(?:^|/)include/ironduke/([a-z0-9_]+)/"
-ratcheted_modules = ["disk"]
+ratcheted_modules = ["disk", "security"]
 strict_symbol_component_match = true
 strict_tcb_paths = true
 tcb_files = ["verification/TCB.md"]
 tcb_path_regex = "TCB_FILE:\\s*`([^`]+)`"
 normative_ref_fields = ["standard", "volume", "clause", "normType", "uri"]
-valid_planned_phases = ["Phase 2", "Phase 3", "Phase 4", "Phase 5", "Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10", "Phase 11", "Phase 12"]
+valid_planned_phases = ["Phase 3", "Phase 4", "Phase 5", "Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10", "Phase 11", "Phase 12"]
 require_planned_evidence = true
 
 [granularity]
@@ -76,6 +76,40 @@ constexpr = ["kFormatVersion", "kSuperblockDigestBytes"]
 [abi.constants.sizeof]
 kSuperblockBytes = "Superblock"
 
+[[abi.constants]]
+label = "Blake3Constants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "Blake3Constants"
+cpp_file = "include/ironduke/security/Blake3Hasher.hpp"
+constexpr = ["kBlake3DigestBytes", "kDigest256Bytes"]
+
+[abi.constants.sizeof]
+kDigest256Bytes = "Digest256"
+
+[[abi.constants]]
+label = "AeadConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "AeadConstants"
+cpp_file = "include/ironduke/security/ChaChaPolyAead.hpp"
+constexpr = ["kAeadKeyBytes", "kAeadNonceBytes", "kAeadTagBytes"]
+
+[[abi.constants]]
+label = "KeyStoreConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "KeyStoreConstants"
+cpp_file = "include/ironduke/security/SubvolumeKeyStore.hpp"
+constexpr = ["kMaxSubvolumeKeySlots", "kWrappedKeySlotBytes"]
+
+[abi.constants.sizeof]
+kWrappedKeySlotBytes = "WrappedKeySlot"
+
+[[abi.constants]]
+label = "ParityConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "ParityConstants"
+cpp_file = "include/ironduke/security/ReedSolomonParity.hpp"
+constexpr = ["kMaxDataShards", "kMaxParityShards"]
+
 [proofs]
 smt_dirs = ["verification/smt"]
 tla_dirs = ["verification/tla"]
@@ -120,12 +154,12 @@ project_roots = ["include"]
 
 [[doxygen.ast_profiles]]
 name = "phase001"
-umbrella_header_dirs = ["include/ironduke/disk"]
+umbrella_header_dirs = ["include/ironduke/disk", "include/ironduke/security"]
 flags = ["-std=c++23", "-I{source_root}/include"]
 
 [ste100]
 acronym_allowlist = "docs/acronym-allowlist.json"
-project_identifiers = ["Iron", "Duke", "IronDuke", "VictoriOS", "Vanguard", "SysML", "Doxygen", "IronDukeOp", "Btrfs", "ZFS", "BootInfo", "BootModule", "BlockDevice", "BlockBuffer", "Superblock"]
+project_identifiers = ["Iron", "Duke", "IronDuke", "VictoriOS", "Vanguard", "SysML", "Doxygen", "IronDukeOp", "Btrfs", "ZFS", "BootInfo", "BootModule", "BlockDevice", "BlockBuffer", "Superblock", "ChaCha20", "Poly1305"]
 enforce_british_english = true
 enforce_metric_si_units = true
 markdown_files = ["README.md", "AGENTS.md", "PLAN.md", "docs/ironduke-standard.md", "verification/TCB.md"]
@@ -197,11 +231,23 @@ sources = ["tests/host/TestPhase001Disk.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 
+[[sanitisers.test_suites]]
+name = "ironduke_phase002_asan"
+sources = ["tests/host/TestPhase002Security.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+
 [[sanitisers.fuzz_targets]]
 name = "fuzz_superblock_wire"
 source = "tests/fuzz/FuzzSuperblockWire.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=4160", "-seed=23", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_security_codecs"
+source = "tests/fuzz/FuzzSecurityCodecs.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=4160", "-seed=29", "-timeout=5"]
 
 [testing]
 profile = "full"
@@ -266,13 +312,58 @@ cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run = 4
 
+[[testing.gates]]
+id = "unit_security"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002Unit*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 5
+
+[[testing.gates]]
+id = "integration_security_scrub"
+category = "integration"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002Integration*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "system_online_scrub"
+category = "system"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002System*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "perf_blake3_rs"
+category = "performance"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002Perf*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+max_rss_kb = 65536
+
+[[testing.gates]]
+id = "security_crypto_tamper"
+category = "security"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002Security*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 2
+
+[[testing.gates]]
+id = "resilience_rs_scrub"
+category = "resilience"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002Fault*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 2
+
 [[testing.waivers]]
 category = "smoke"
 rationale = "Deferred to Phase 012 when irondukectl CLI binary and boot image formatter land."
-
-[[testing.waivers]]
-category = "performance"
-rationale = "Deferred to Phase 002 and Phase 012 when cryptographic and conformance benchmarks land."
 
 [[testing.waivers]]
 category = "usability"
