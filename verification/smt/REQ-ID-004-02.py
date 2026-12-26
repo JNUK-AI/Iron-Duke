@@ -26,24 +26,38 @@ domain = And(
     Implies(matched, And(hash_a == hash_b, name_eq)),
 )
 
+mutant_domain = And(
+    Implies(
+        name_valid,
+        And(
+            name_len >= 1,
+            name_len <= MAX_NAME_BYTES,
+            Not(has_slash),
+            Not(has_null),
+        ),
+    ),
+    Implies(matched, hash_a == hash_b),
+)
+
 claim = And(
     Implies(name_valid, And(name_len <= MAX_NAME_BYTES, Not(has_slash), Not(has_null))),
     Implies(And(hash_a == hash_b, Not(name_eq)), Not(matched)),
 )
 
 witness = And(name_valid, name_len == 255, hash_a == 77, hash_b == 77, Not(name_eq), Not(matched))
-mutant = And(hash_a == hash_b, Not(name_eq), matched)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

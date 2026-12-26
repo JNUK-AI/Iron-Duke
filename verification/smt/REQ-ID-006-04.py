@@ -11,27 +11,27 @@ redirected = Bool("redirected")
 
 pin_end = pin_start + pin_len
 shadow_end = shadow_start + shadow_len
+overlaps = And(ULT(pin_start, shadow_end), ULT(shadow_start, pin_end))
 
 domain = And(
     UGT(pin_len, BitVecVal(0, 64)),
     UGT(shadow_len, BitVecVal(0, 64)),
     ULE(pin_start, BitVecVal(0xFFFFFFFFFFFFFFFF, 64) - pin_len),
     ULE(shadow_start, BitVecVal(0xFFFFFFFFFFFFFFFF, 64) - shadow_len),
-    Implies(
-        pinned,
-        And(
-            redirected,
-            Or(ULE(shadow_end, pin_start), ULE(pin_end, shadow_start)),
-        ),
-    ),
+    Implies(pinned, And(redirected, Not(overlaps))),
+)
+
+mutant_domain = And(
+    UGT(pin_len, BitVecVal(0, 64)),
+    UGT(shadow_len, BitVecVal(0, 64)),
+    ULE(pin_start, BitVecVal(0xFFFFFFFFFFFFFFFF, 64) - pin_len),
+    ULE(shadow_start, BitVecVal(0xFFFFFFFFFFFFFFFF, 64) - shadow_len),
+    Implies(pinned, redirected),
 )
 
 claim = Implies(
     pinned,
-    And(
-        redirected,
-        Not(And(ULT(pin_start, shadow_end), ULT(shadow_start, pin_end))),
-    ),
+    And(redirected, Or(ULE(pin_end, shadow_start), ULE(shadow_end, pin_start))),
 )
 
 witness = And(
@@ -41,18 +41,19 @@ witness = And(
     shadow_start == BitVecVal(22, 64),
     shadow_len == BitVecVal(4, 64),
 )
-mutant = And(pinned, ULT(pin_start, shadow_end), ULT(shadow_start, pin_end))
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

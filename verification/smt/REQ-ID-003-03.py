@@ -19,6 +19,15 @@ domain = And(
     Implies(drained, And(retire_gen >= 1, committed_gen >= retire_gen)),
 )
 
+mutant_domain = And(
+    total_data >= 1,
+    free_blocks >= 0,
+    active_blocks >= 0,
+    quarantined_blocks >= 0,
+    free_blocks + active_blocks + quarantined_blocks == total_data,
+    Implies(drained, retire_gen >= 1),
+)
+
 claim = And(
     free_blocks <= total_data,
     Implies(And(retire_gen > committed_gen), Not(drained)),
@@ -33,18 +42,19 @@ witness = And(
     committed_gen == 2,
     Not(drained),
 )
-mutant = And(drained, retire_gen == committed_gen + 1)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

@@ -30,12 +30,25 @@ def profile_valid(profile: Int, members: Int) -> Bool:
     )
 
 
+def profile_valid_relaxed(profile: Int, members: Int) -> Bool:
+    """Return relaxed Z3 constraint omitting minimum member count checks."""
+    return And(
+        profile >= 0,
+        profile <= 7,
+        members >= 1,
+        members <= 16,
+        Implies(profile == SINGLE, members == 1),
+        Implies(profile == RAID10, members % 2 == 0),
+    )
+
+
 meta_p = Int("meta_profile")
 data_p = Int("data_profile")
 members = Int("members")
 policy_ok = Bool("policy_ok")
 
 domain = Implies(policy_ok, And(profile_valid(meta_p, members), profile_valid(data_p, members)))
+mutant_domain = Implies(policy_ok, And(profile_valid_relaxed(meta_p, members), profile_valid_relaxed(data_p, members)))
 claim = Implies(
     policy_ok,
     And(
@@ -47,18 +60,19 @@ claim = Implies(
     ),
 )
 witness = And(policy_ok, meta_p == RAID1, data_p == RAIDZ2, members == 6)
-mutant = And(policy_ok, data_p == RAIDZ3, members < 4)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

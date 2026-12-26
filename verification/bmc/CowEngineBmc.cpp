@@ -1,4 +1,4 @@
-// @esbmc-extra-flags: --unwind 64
+// @esbmc-extra-flags: --unwind 70
 #include "ironduke/cow/ArcBlockCache.hpp"
 #include "ironduke/cow/BTreeNodeWire.hpp"
 #include "ironduke/cow/ShadowBTree.hpp"
@@ -95,6 +95,23 @@ int main()
     assert(upsertRoot(subTree, snap) == SubvolumeStatus::Ok);
     snap.readOnly = false;
     assert(upsertRoot(subTree, snap) == SubvolumeStatus::ReadOnlyViolation);
+
+    // 4. ShadowBTree lookup/slot selection and BTreeNodeWire fail-closed decode.
+    BTreeNode populated { };
+    populated.header.entryCount = 2U;
+    populated.entries[0].key    = BTreeKey { 1ULL, 10ULL };
+    populated.entries[1].key    = BTreeKey { 1ULL, 20ULL };
+    bool exact                  = false;
+    const size_t chosenSlot     = ironduke::cow::findChildSlot(populated, a, &exact);
+    assert(chosenSlot < 2U);
+    const ironduke::cow::ShadowBlockStore emptyStore { };
+    const ironduke::cow::ShadowTreeRoot emptyRoot { };
+    ironduke::cow::BTreeChildPtr outPtr { };
+    assert(ironduke::cow::lookup(emptyStore, emptyRoot, a, outPtr) == ironduke::cow::TreeStatus::NotFound);
+    BlockBuffer badWire { };
+    badWire.bytes[0] = 0xFFU;
+    BTreeNode decodedWire { };
+    assert(!ironduke::cow::decodeNode(badWire, decodedWire));
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");

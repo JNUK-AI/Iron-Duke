@@ -12,24 +12,30 @@ domain = And(
     Implies(Not(executable_ready), image_scrubbed),
 )
 
+mutant_domain = And(
+    executable_ready == image_digest_ok,
+    Implies(Not(executable_ready), image_scrubbed),
+)
+
 claim = And(
     Implies(Not(all_blocks_merkle_ok), And(Not(executable_ready), image_scrubbed)),
     Implies(Not(image_digest_ok), And(Not(executable_ready), image_scrubbed)),
 )
 
 witness = And(Not(all_blocks_merkle_ok), image_digest_ok, Not(executable_ready), image_scrubbed)
-mutant = And(Not(all_blocks_merkle_ok), executable_ready)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

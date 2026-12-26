@@ -29,6 +29,23 @@ domain = Implies(
     ),
 )
 
+mutant_domain = Implies(
+    routed_ok,
+    And(
+        members >= 4,
+        members <= 16,
+        members % 2 == 0,
+        member_blocks >= 256,
+        member_blocks <= 68719476736,
+        logical_block >= 0,
+        logical_block < pairs * member_blocks,
+        pair_idx == logical_block % pairs,
+        physical_block == logical_block / pairs,
+        m0 == pair_idx * 2,
+        m1 == pair_idx * 2,
+    ),
+)
+
 claim = Implies(
     routed_ok,
     And(
@@ -42,18 +59,19 @@ claim = Implies(
     ),
 )
 witness = And(routed_ok, members == 8, member_blocks == 1024, logical_block == 17)
-mutant = And(routed_ok, m0 == m1)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

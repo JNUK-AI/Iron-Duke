@@ -8,6 +8,7 @@ staging_ok = Bool("staging_ok")
 published = Bool("published")
 
 domain = Implies(published, And(tag_ok, parent_ok, staging_ok))
+mutant_domain = Implies(published, And(parent_ok, staging_ok))
 
 claim = And(
     Implies(Not(tag_ok), Not(published)),
@@ -16,18 +17,19 @@ claim = And(
 )
 
 witness = And(tag_ok, parent_ok, staging_ok, published)
-mutant = And(Not(tag_ok), published)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

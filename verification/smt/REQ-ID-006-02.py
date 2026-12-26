@@ -32,6 +32,28 @@ domain = And(
     ),
 )
 
+mutant_domain = And(
+    Implies(
+        Not(opt_in),
+        And(Not(deduplicated), UGE(alloc_blocks, BitVecVal(1, 64))),
+    ),
+    Implies(
+        And(opt_in, hit),
+        And(
+            index_consulted,
+            deduplicated,
+            UGE(ref_before, BitVecVal(1, 64)),
+            ULT(ref_before, BitVecVal(0xFFFFFFFFFFFFFFFF, 64)),
+            ref_after == ref_before + BitVecVal(1, 64),
+            alloc_blocks == BitVecVal(0, 64),
+        ),
+    ),
+    Implies(
+        And(opt_in, Not(hit)),
+        And(index_consulted, Not(deduplicated), UGE(alloc_blocks, BitVecVal(1, 64))),
+    ),
+)
+
 claim = And(
     Implies(Not(opt_in), Not(index_consulted)),
     Implies(deduplicated, And(opt_in, ref_after == ref_before + BitVecVal(1, 64))),
@@ -39,18 +61,19 @@ claim = And(
 )
 
 witness = And(opt_in, hit, ref_before == BitVecVal(1, 64))
-mutant = And(Not(opt_in), index_consulted)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

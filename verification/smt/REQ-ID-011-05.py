@@ -21,6 +21,14 @@ domain = Implies(
     ),
 )
 
+mutant_domain = Implies(
+    valid_handoff,
+    And(
+        subvol_id >= 1,
+        generation >= 1,
+    ),
+)
+
 claim = Implies(
     valid_handoff,
     And(
@@ -32,18 +40,19 @@ claim = Implies(
 )
 
 witness = And(valid_handoff, guid_nonzero, subvol_id == 2, generation == 9)
-mutant = And(valid_handoff, Not(guid_nonzero))
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

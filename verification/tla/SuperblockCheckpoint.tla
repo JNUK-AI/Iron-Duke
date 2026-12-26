@@ -1,31 +1,33 @@
 ---------------------------- MODULE SuperblockCheckpoint ----------------------------
 \* Abstract state machine modelling the dual-zone four-slot superblock ring,
-\* two-barrier checkpoint commits, power-loss torn writes, and highest-generation recovery.
+\* two-barrier checkpoint commits, torn slot writes, and highest-generation recovery.
 
 EXTENDS FiniteSets, Naturals
 
 CONSTANTS MaxGen
 
 VARIABLES
-    phase,          \* "idle", "shadow_written", "barrier1_done", "slot_written", "crashed"
-    nextGen,        \* Next generation targeted by the active commit
-    committedGen,   \* Highest durably committed generation across barriers
-    bootPadDirty,   \* True if any write ever touched reserved blocks 0..15
-    slotValid,      \* Validity flag for each ring slot 0..3
-    slotGen,        \* Generation stored in each ring slot 0..3
-    slotShadowOk,   \* True if shadow blocks for that slot passed barrier 1
-    recoveredGen    \* Generation selected by MountRecovery after crash or idle mount
+    phase,            \* "idle", "shadow_written", "barrier1_done", "slot_written", "crashed"
+    nextGen,          \* Next generation targeted by the active commit
+    committedGen,     \* Highest durably committed generation across barriers
+    bootPadDirty,     \* True when a write ever touched reserved blocks 0..15
+    lastWrittenBlock, \* Last block address written during checkpoint staging
+    slotValid,        \* Validity flag for each ring slot 0..3
+    slotGen,          \* Generation stored in each ring slot 0..3
+    slotShadowOk,     \* True when shadow blocks for that slot passed barrier 1
+    recoveredGen      \* Generation selected by MountRecovery after crash or idle mount
 
 Slots == 0..3
 Phases == {"idle", "shadow_written", "barrier1_done", "slot_written", "crashed"}
 
-vars == <<phase, nextGen, committedGen, bootPadDirty, slotValid, slotGen, slotShadowOk, recoveredGen>>
+vars == <<phase, nextGen, committedGen, bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk, recoveredGen>>
 
 Init ==
     /\ phase = "idle"
     /\ nextGen = 2
     /\ committedGen = 1
     /\ bootPadDirty = FALSE
+    /\ lastWrittenBlock = 16
     /\ slotValid = [s \in Slots |-> s = 1]
     /\ slotGen = [s \in Slots |-> IF s = 1 THEN 1 ELSE 0]
     /\ slotShadowOk = [s \in Slots |-> s = 1]
@@ -34,34 +36,49 @@ Init ==
 WriteShadow ==
     /\ phase = "idle"
     /\ nextGen <= MaxGen
+    /\ LET blk == 18 + (nextGen % 4)
+       IN /\ lastWrittenBlock' = blk
+          /\ bootPadDirty' = (blk < 16)
     /\ phase' = "shadow_written"
-    /\ UNCHANGED <<nextGen, committedGen, bootPadDirty, slotValid, slotGen, slotShadowOk, recoveredGen>>
+    /\ UNCHANGED <<nextGen, committedGen, slotValid, slotGen, slotShadowOk, recoveredGen>>
 
 FlushBarrier1 ==
     /\ phase = "shadow_written"
     /\ phase' = "barrier1_done"
-    /\ UNCHANGED <<nextGen, committedGen, bootPadDirty, slotValid, slotGen, slotShadowOk, recoveredGen>>
+    /\ UNCHANGED <<nextGen, committedGen, bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk, recoveredGen>>
 
 WriteSuperblockSlot ==
     /\ phase = "barrier1_done"
     /\ LET target == nextGen % 4
+           blk == 16 + target
        IN /\ slotValid' = [slotValid EXCEPT ![target] = TRUE]
           /\ slotGen' = [slotGen EXCEPT ![target] = nextGen]
           /\ slotShadowOk' = [slotShadowOk EXCEPT ![target] = TRUE]
+          /\ lastWrittenBlock' = blk
+          /\ bootPadDirty' = (blk < 16)
     /\ phase' = "slot_written"
-    /\ UNCHANGED <<nextGen, committedGen, bootPadDirty, recoveredGen>>
+    /\ UNCHANGED <<nextGen, committedGen, recoveredGen>>
 
 FlushBarrier2 ==
     /\ phase = "slot_written"
     /\ committedGen' = nextGen
     /\ nextGen' = nextGen + 1
     /\ phase' = "idle"
-    /\ UNCHANGED <<bootPadDirty, slotValid, slotGen, slotShadowOk, recoveredGen>>
+    /\ UNCHANGED <<bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk, recoveredGen>>
 
-PowerLossCrash ==
-    /\ phase \in {"shadow_written", "barrier1_done", "slot_written"}
+PowerLossBeforeSlot ==
+    /\ phase \in {"shadow_written", "barrier1_done"}
     /\ phase' = "crashed"
-    /\ UNCHANGED <<nextGen, committedGen, bootPadDirty, slotValid, slotGen, slotShadowOk, recoveredGen>>
+    /\ UNCHANGED <<nextGen, committedGen, bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk, recoveredGen>>
+
+PowerLossTornSlot ==
+    /\ phase = "slot_written"
+    /\ LET target == nextGen % 4
+       IN /\ slotValid' = [slotValid EXCEPT ![target] = FALSE]
+          /\ slotGen' = [slotGen EXCEPT ![target] = 0]
+          /\ slotShadowOk' = [slotShadowOk EXCEPT ![target] = FALSE]
+    /\ phase' = "crashed"
+    /\ UNCHANGED <<nextGen, committedGen, bootPadDirty, lastWrittenBlock, recoveredGen>>
 
 RecoverMount ==
     /\ phase \in {"idle", "crashed"}
@@ -72,14 +89,15 @@ RecoverMount ==
           /\ committedGen' = maxG
           /\ nextGen' = maxG + 1
           /\ phase' = "idle"
-    /\ UNCHANGED <<bootPadDirty, slotValid, slotGen, slotShadowOk>>
+    /\ UNCHANGED <<bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk>>
 
 Next ==
     \/ WriteShadow
     \/ FlushBarrier1
     \/ WriteSuperblockSlot
     \/ FlushBarrier2
-    \/ PowerLossCrash
+    \/ PowerLossBeforeSlot
+    \/ PowerLossTornSlot
     \/ RecoverMount
 
 Spec == Init /\ [][Next]_vars
@@ -89,6 +107,7 @@ TypeOK ==
     /\ nextGen \in 1..(MaxGen + 1)
     /\ committedGen \in 1..MaxGen
     /\ bootPadDirty \in BOOLEAN
+    /\ lastWrittenBlock \in 16..31
     /\ slotValid \in [Slots -> BOOLEAN]
     /\ slotGen \in [Slots -> 0..MaxGen]
     /\ slotShadowOk \in [Slots -> BOOLEAN]

@@ -76,6 +76,12 @@ int main()
     locks.locks[0] = { 1ULL, InodeId { 5ULL }, 10ULL, 0ULL, 100ULL, LockKind::Exclusive, true };
     ByteRangeLock peer { 1ULL, InodeId { 5ULL }, 20ULL, 50ULL, 80ULL, LockKind::Shared, true };
     assert(hasConflictingPeerLock(locks, peer));
+    AdvisoryLockTable applied { };
+    applied.locks[0] = { 1ULL, InodeId { 5ULL }, 10ULL, 10ULL, 50ULL, LockKind::Exclusive, true };
+    const ByteRangeLock badReq { 0ULL, InodeId { 5ULL }, 10ULL, 20ULL, 10ULL, LockKind::Exclusive, true };
+    const ByteRangeLock peerReq { 1ULL, InodeId { 5ULL }, 20ULL, 20ULL, 40ULL, LockKind::Shared, true };
+    assert(ironduke::access::applyLock(applied, badReq) == ironduke::access::LockStatus::InvalidRange);
+    assert(ironduke::access::applyLock(applied, peerReq) == ironduke::access::LockStatus::LockConflict);
 
     // 4. Dual quota tracker refuses exceeding limits cleanly.
     SubvolumeQuotaTracker qt { };

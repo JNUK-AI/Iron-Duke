@@ -236,7 +236,10 @@ struct LeafCollectBuffer {
 [[nodiscard]] constexpr DiffStatus diffSubvolumeTrees(const cow::ShadowBlockStore& store,
     const cow::ShadowTreeRoot& baseRoot, const cow::ShadowTreeRoot& targetRoot, TreeDiffResult& outResult) noexcept
 {
-    outResult = TreeDiffResult { };
+    outResult.deltaCount      = 0U;
+    outResult.skippedSubtrees = 0U;
+    outResult.nodesVisited    = 0U;
+    outResult.status          = DiffStatus::InvalidTree;
     if ((baseRoot.level >= static_cast<uint32_t>(cow::kMaxBTreeDepth))
         || (targetRoot.level >= static_cast<uint32_t>(cow::kMaxBTreeDepth))) {
         outResult.status = DiffStatus::InvalidTree;

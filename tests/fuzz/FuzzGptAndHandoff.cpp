@@ -1,6 +1,7 @@
 #include "ironduke/boot/GptPartitionLocator.hpp"
 #include "ironduke/boot/RootfsHandoffWire.hpp"
 
+#include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -13,7 +14,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             = (size > ironduke::boot::kGptSectorBytes) ? (size - ironduke::boot::kGptSectorBytes) : 0U;
         const size_t headerLen = (size < ironduke::boot::kGptSectorBytes) ? size : ironduke::boot::kGptSectorBytes;
         ironduke::boot::GptPartitionSpan span { };
-        (void)ironduke::boot::locateIronDukePartition(data, entries, entryLen, nullptr, span, headerLen);
+        if (ironduke::boot::locateIronDukePartition(data, entries, entryLen, nullptr, span, headerLen)
+            == ironduke::boot::GptLocatorStatus::Ok) {
+            assert(span.firstLba <= span.lastLba);
+        }
     }
 
     ironduke::boot::BootModuleWire wire { };
@@ -22,6 +26,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         wire.bytes[i] = data[i];
     }
     ironduke::boot::RootfsHandoffDescriptor desc { };
-    (void)ironduke::boot::decodeHandoff(wire, desc);
+    if (ironduke::boot::decodeHandoff(wire, desc) == ironduke::boot::HandoffStatus::Ok) {
+        assert(ironduke::boot::isValidHandoffDescriptor(desc));
+    }
     return 0;
 }

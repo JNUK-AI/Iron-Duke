@@ -22,6 +22,12 @@ IsAncestor(anc, cand) ==
     \/ parent[cand] = anc
     \/ (parent[cand] \in Dirs /\ parent[parent[cand]] = anc)
 
+\* Multi-hop reachability proving every directory terminates at 0 without cycles.
+ReachesRoot(d) ==
+    \/ parent[d] = 0
+    \/ (parent[d] \in Dirs /\ parent[parent[d]] = 0)
+    \/ (parent[d] \in Dirs /\ parent[parent[d]] \in Dirs /\ parent[parent[parent[d]]] = 0)
+
 Init ==
     /\ parent = [d \in Dirs |-> IF d = Root THEN 0 ELSE IF d = 2 THEN Root ELSE 2]
     /\ linkCount = 1
@@ -89,7 +95,7 @@ TypeOK ==
     /\ reclaimed \in BOOLEAN
 
 DirectoryTreeAcyclic ==
-    \A d \in Dirs : parent[d] /= d
+    \A d \in Dirs : parent[d] /= d /\ ReachesRoot(d)
 
 OpenUnlinkedNeverReclaimed ==
     (linkCount = 0 /\ openFds > 0) => (~reclaimed /\ orphanPending)

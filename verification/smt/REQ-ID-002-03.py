@@ -24,23 +24,25 @@ distinct_id = Or(sub1 != sub2, blk1 != blk2, gen1 != gen2)
 nonce_distinct = pack_nonce(sub1, blk1, gen1) != pack_nonce(sub2, blk2, gen2)
 
 domain = Implies(open_ok, And(valid1, expected_tag == actual_tag))
+mutant_domain = Implies(open_ok, valid1)
 claim = And(
     Implies(And(valid1, valid2, distinct_id), nonce_distinct),
     Implies(open_ok, expected_tag == actual_tag),
 )
 witness = And(open_ok, valid1, valid2, sub1 == 1, blk1 == 16, gen1 == 2, sub2 == 1, blk2 == 16, gen2 == 3)
-mutant = And(open_ok, expected_tag != actual_tag)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

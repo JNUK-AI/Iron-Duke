@@ -11,24 +11,27 @@ domain = Implies(
     And(dep_clones == BitVecVal(0, 32), Not(boot_pinned)),
 )
 
+mutant_domain = Implies(deleted, Not(boot_pinned))
+
 claim = And(
     Implies(UGT(dep_clones, BitVecVal(0, 32)), Not(deleted)),
     Implies(boot_pinned, Not(deleted)),
 )
 
 witness = And(dep_clones == BitVecVal(0, 32), Not(boot_pinned), deleted)
-mutant = And(UGT(dep_clones, BitVecVal(0, 32)), deleted)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

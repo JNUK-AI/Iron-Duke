@@ -34,14 +34,36 @@ domain = And(
     ),
 )
 
+mutant_domain = And(
+    g0 >= 1,
+    g1 >= 1,
+    g2 >= 1,
+    g3 >= 1,
+    has_valid == Or(v0, v1, v2, v3),
+    Implies(
+        has_valid,
+        Or(
+            And(v0, best_gen == g0),
+            And(v1, best_gen == g1),
+            And(v2, best_gen == g2),
+            And(v3, best_gen == g3),
+        ),
+    ),
+)
+
 claim = Implies(
     has_valid,
     And(
-        best_gen >= 1,
         Implies(v0, best_gen >= g0),
         Implies(v1, best_gen >= g1),
         Implies(v2, best_gen >= g2),
         Implies(v3, best_gen >= g3),
+        Or(
+            And(v0, best_gen == g0),
+            And(v1, best_gen == g1),
+            And(v2, best_gen == g2),
+            And(v3, best_gen == g3),
+        ),
     ),
 )
 
@@ -56,18 +78,19 @@ witness = And(
     g3 == 5,
     best_gen == 6,
 )
-mutant = And(has_valid, v0, v2, g2 > g0, best_gen == g0)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

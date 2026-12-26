@@ -38,6 +38,26 @@ domain = And(
     ),
 )
 
+mutant_domain = And(
+    format_version >= 0,
+    generation >= 0,
+    total_blocks >= 0,
+    subvol_root >= 0,
+    extent_root >= 0,
+    cas_root >= 0,
+    Implies(
+        valid,
+        And(
+            format_version == 1,
+            total_blocks >= MIN_BLOCKS,
+            total_blocks <= MAX_BLOCKS,
+            Or(subvol_root == 0, subvol_root < total_blocks),
+            Or(extent_root == 0, extent_root < total_blocks),
+            Or(cas_root == 0, cas_root < total_blocks),
+        ),
+    ),
+)
+
 claim = And(
     HEADER_BYTES + RESERVED_BYTES + DIGEST_BYTES == BLOCK_BYTES,
     Implies(
@@ -61,18 +81,19 @@ witness = And(
     extent_root == 21,
     cas_root == 0,
 )
-mutant = And(valid, generation == 0)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

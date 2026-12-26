@@ -1,32 +1,54 @@
 """Verify zero-link inodes reclaim only after all open descriptors close."""
 
-from z3 import And, Bool, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, If, Implies, Int, Not, Solver, sat, unsat
 
-link_count = Int("link_count")
-open_fds = Int("open_fds")
+link_before = Int("link_before")
+open_before = Int("open_before")
+unlinked = Bool("unlinked")
+closed = Bool("closed")
+link_after = Int("link_after")
+open_after = Int("open_after")
+orphan_pending = Bool("orphan_pending")
 reclaimed = Bool("reclaimed")
 
 domain = And(
-    link_count >= 0,
-    open_fds >= 0,
-    reclaimed == And(link_count == 0, open_fds == 0),
+    link_before >= 0,
+    open_before >= 0,
+    link_after == If(And(unlinked, link_before > 0), link_before - 1, link_before),
+    open_after == If(And(closed, open_before > 0), open_before - 1, open_before),
+    orphan_pending == And(link_after == 0, open_after > 0),
+    reclaimed == And(link_after == 0, open_after == 0),
 )
 
-claim = reclaimed == And(link_count == 0, open_fds == 0)
+mutant_domain = And(
+    link_before >= 0,
+    open_before >= 0,
+    link_after == If(And(unlinked, link_before > 0), link_before - 1, link_before),
+    open_after == If(And(closed, open_before > 0), open_before - 1, open_before),
+    orphan_pending == And(link_after == 0, open_after > 0),
+    reclaimed == (link_after == 0),
+)
 
-witness = And(link_count == 0, open_fds == 1, Not(reclaimed))
-mutant = And(link_count == 0, open_fds == 1, reclaimed)
+claim = And(
+    Implies(open_after > 0, Not(reclaimed)),
+    Implies(reclaimed, link_after + open_after == 0),
+    Not(And(orphan_pending, reclaimed)),
+)
+
+witness = And(link_before == 1, open_before == 1, unlinked, Not(closed), orphan_pending, Not(reclaimed))
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

@@ -85,6 +85,40 @@ int main()
     assert(tag[13] == '\0');
     assert(kBootModuleBytes == 4096U);
 
+    // 5. Direct linkage checks for GPT locator, handoff decode, and verified loader fail-closed paths.
+    uint8_t shortGpt[ironduke::boot::kGptHeaderBytes] { };
+    shortGpt[0] = __VERIFIER_nondet_uchar();
+    ironduke::boot::GptPartitionSpan foundSpan { };
+    if (shortGpt[0] != 'E') {
+        assert(ironduke::boot::locateIronDukePartition(shortGpt, nullptr, 0U, nullptr, foundSpan, sizeof(shortGpt))
+            != ironduke::boot::GptLocatorStatus::Ok);
+    }
+    ironduke::boot::BootModuleWire badWire { };
+    badWire.bytes[ironduke::boot::kBootHandoffPayloadBytes] = 0xFFU;
+    RootfsHandoffDescriptor badDesc { };
+    assert(ironduke::boot::decodeHandoff(badWire, badDesc) != ironduke::boot::HandoffStatus::Ok);
+    struct NullReader {
+        bool isPresent() const noexcept
+        {
+            return false;
+        }
+        uint32_t blockBytes() const noexcept
+        {
+            return kUefiSector512Bytes;
+        }
+        bool readFirmwareBlocks(uint64_t, size_t, uint8_t*) const noexcept
+        {
+            return false;
+        }
+    } nullReader { };
+    BootArtefactSpec invalidSpec { };
+    uint8_t imgOut[4] { 0xAAU, 0xAAU, 0xAAU, 0xAAU };
+    const ironduke::boot::LoadedArtefactSummary sum
+        = ironduke::boot::loadVerifiedArtefact(nullReader, med, invalidSpec, imgOut, sizeof(imgOut));
+    assert(sum.status == ironduke::boot::BootLoadStatus::InvalidSpec);
+    assert(!sum.executableReady);
+    assert(sum.bytesLoaded == 0U);
+
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
 #endif

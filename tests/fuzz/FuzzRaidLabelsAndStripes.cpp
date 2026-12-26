@@ -5,6 +5,7 @@
 #include "ironduke/raid/RaidZParityEngine.hpp"
 #include "ironduke/raid/VdevPoolTopology.hpp"
 
+#include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -15,18 +16,22 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     using ironduke::raid::decodeVdevLabel;
     using ironduke::raid::evaluatePoolMode;
     using ironduke::raid::ExtentRoute;
+    using ironduke::raid::isMirrorStripeProfile;
     using ironduke::raid::MemberHealth;
     using ironduke::raid::PoolHealthState;
     using ironduke::raid::PoolRedundancyPolicy;
     using ironduke::raid::PoolTopology;
     using ironduke::raid::RaidProfile;
+    using ironduke::raid::RaidZStatus;
     using ironduke::raid::RaidZStripe;
     using ironduke::raid::readReconstructed;
     using ironduke::raid::routeExtent;
+    using ironduke::raid::RouteStatus;
     using ironduke::raid::validatePolicy;
     using ironduke::raid::VdevUuidLabel;
+    using ironduke::raid::writeFullStripe;
 
-    if (size < 16U) {
+    if (size < 32U) {
         return 0;
     }
 
@@ -47,7 +52,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     static_cast<void>(validatePolicy(PoolRedundancyPolicy { metaP, dataP }, members));
 
     ExtentRoute route { };
-    static_cast<void>(routeExtent(metaP, members, 512ULL, static_cast<uint64_t>(data[3]) * 17ULL, route));
+    if (routeExtent(metaP, members, 512ULL, static_cast<uint64_t>(data[3]) * 17ULL, route) == RouteStatus::Ok) {
+        assert(route.physicalBlock < 512ULL);
+        if (isMirrorStripeProfile(metaP) && (route.replicaCount >= 2U)) {
+            assert(route.members[0] != route.members[1]);
+        }
+    }
 
     PoolHealthState health { };
     health.memberCount = (members > 16U) ? 16U : members;
@@ -57,10 +67,32 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     }
     static_cast<void>(evaluatePoolMode(health));
 
+    BlockBuffer memberBufs[3] { };
+    BlockBuffer plainData[2] { };
+    for (size_t i = 0U; i < 16U; ++i) {
+        plainData[0].bytes[i] = data[i];
+        plainData[1].bytes[i] = data[16U + i];
+    }
+    const BlockBuffer* plainPtrs[2] = { &plainData[0], &plainData[1] };
     RaidZStripe z { };
-    z.profile     = static_cast<RaidProfile>(5U + (data[4] % 3U));
-    z.memberCount = static_cast<uint8_t>(4U + (data[5] % 4U));
-    uint8_t rec   = 0U;
-    static_cast<void>(readReconstructed(z, rec));
+    z.profile             = RaidProfile::RaidZ1;
+    z.memberCount         = 3U;
+    z.stripeIndex         = static_cast<uint64_t>(data[4]);
+    z.committedGeneration = 1ULL;
+    for (uint8_t m = 0U; m < 3U; ++m) {
+        z.memberBuffers[m] = &memberBufs[m];
+        z.memberOnline[m]  = true;
+    }
+    const RaidZStatus wRc = writeFullStripe(z, 1ULL, 2ULL, plainPtrs, 2U);
+    assert(wRc == RaidZStatus::Ok);
+    const uint8_t d0Member   = ironduke::raid::memberIndexForShard(z.stripeIndex, z.memberCount, 0U);
+    memberBufs[d0Member]     = BlockBuffer { };
+    z.memberOnline[d0Member] = false;
+    uint8_t rec              = 0U;
+    assert(readReconstructed(z, rec) == RaidZStatus::Reconstructed);
+    assert(rec >= 1U);
+    for (size_t i = 0U; i < 16U; ++i) {
+        assert(memberBufs[d0Member].bytes[i] == plainData[0].bytes[i]);
+    }
     return 0;
 }

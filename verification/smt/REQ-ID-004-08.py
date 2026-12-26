@@ -12,21 +12,27 @@ domain = And(
     Implies(cloned_ok, And(ref_after == ref_before + 1, blocks_copied == 0)),
 )
 
+mutant_domain = And(
+    ref_before >= 1,
+    Implies(cloned_ok, And(ref_after == ref_before + 1, blocks_copied >= 0)),
+)
+
 claim = Implies(cloned_ok, And(ref_after > ref_before, blocks_copied == 0))
 
 witness = And(cloned_ok, ref_before == 1, ref_after == 2, blocks_copied == 0)
-mutant = And(cloned_ok, blocks_copied > 0)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

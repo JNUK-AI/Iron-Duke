@@ -325,6 +325,16 @@ bmc_max_mem_mb = 6144
 bmc_timeout_s = 180
 forbid_no_unwinding_assertions = true
 unwinding_waivers = []
+forbid_orphan_smt = true
+forbid_orphan_bmc = true
+forbid_smt_tautology = true
+forbid_vacuous_smt_mutant = true
+require_smt_solver_checks = true
+forbid_tla_tautology_invariants = true
+min_tla_distinct_states = 4
+require_bmc_component_linkage = true
+require_bmc_symbolic_inputs = true
+forbid_bmc_silent_assume_return = true
 
 [dag]
 sysml_file = "models/sysml/ironduke_architecture.sysml"
@@ -423,6 +433,8 @@ binary_name = "ironduke_host_cov"
 compiler = "/usr/bin/clang++"
 timeout_s = 120.0
 require_all_glob = "tests/host/*.cpp"
+require_all_fuzz_glob = "tests/fuzz/*.cpp"
+require_fuzz_assertions = true
 include_dirs = ["include"]
 
 [[sanitisers.test_suites]]

@@ -13,24 +13,30 @@ domain = And(
     Implies(conflict_reported, And(Not(committed), Not(root_changed))),
 )
 
+mutant_domain = And(
+    conflict_reported == (base_digest != live_digest),
+    Implies(conflict_reported, Not(root_changed)),
+)
+
 claim = Implies(base_digest != live_digest, And(conflict_reported, Not(committed), Not(root_changed)))
 
 witness = And(
     base_digest == BitVecVal(0xAA, 256),
     live_digest == BitVecVal(0xBB, 256),
 )
-mutant = And(base_digest != live_digest, committed)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

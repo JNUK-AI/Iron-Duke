@@ -21,32 +21,42 @@ domain = Implies(
     And(
         entry_count >= 0,
         entry_count <= MAX_ENTRIES,
-        k0 < k1,
+        Implies(entry_count >= 2, k0 < k1),
+    ),
+)
+
+mutant_domain = Implies(
+    valid_node,
+    And(
+        entry_count >= 0,
+        entry_count <= MAX_ENTRIES + 4,
+        Implies(entry_count >= 2, k0 < k1),
     ),
 )
 
 claim = Implies(
     valid_node,
     And(
+        HEADER_BYTES + MAX_ENTRIES * ENTRY_BYTES + 48 + DIGEST_BYTES == BLOCK_BYTES,
         entries_end <= DIGEST_OFFSET,
-        DIGEST_OFFSET + DIGEST_BYTES == BLOCK_BYTES,
-        k0 < k1,
+        Implies(entry_count >= 2, k0 < k1),
     ),
 )
 
 witness = And(valid_node, entry_count == 62, k0 == 10, k1 == 20)
-mutant = And(valid_node, entries_end > DIGEST_OFFSET)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

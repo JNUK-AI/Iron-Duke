@@ -23,6 +23,15 @@ domain = And(
     trial_after == False,
 )
 
+mutant_domain = And(
+    chosen == If(
+        trial_armed,
+        ROLE_TRIAL,
+        If(active_ok, ROLE_ACTIVE, If(fallback_ok, ROLE_FALLBACK, ROLE_NONE)),
+    ),
+    trial_after == False,
+)
+
 claim = And(
     Or(chosen == ROLE_NONE, chosen == ROLE_TRIAL, chosen == ROLE_ACTIVE, chosen == ROLE_FALLBACK),
     Not(trial_after),
@@ -30,18 +39,19 @@ claim = And(
 )
 
 witness = And(trial_armed, Not(trial_ok), Not(active_ok), fallback_ok, chosen == ROLE_FALLBACK)
-mutant = And(trial_armed, Not(trial_ok), Not(active_ok), fallback_ok, chosen == ROLE_TRIAL)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

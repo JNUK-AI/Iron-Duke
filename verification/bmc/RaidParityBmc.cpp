@@ -1,4 +1,4 @@
-// @esbmc-extra-flags: --unwind 20
+// @esbmc-extra-flags: --unwind 20 --unwindset 104:4097
 #include "ironduke/raid/MirrorStripeRouter.hpp"
 #include "ironduke/raid/RaidProfilePolicy.hpp"
 #include "ironduke/raid/RaidZParityEngine.hpp"
@@ -75,6 +75,25 @@ int main()
     zStripe.committedGeneration = 5ULL;
     const uint64_t badGen       = 5ULL;
     assert(writeFullStripe(zStripe, 1ULL, badGen, nullptr, 0U) == RaidZStatus::WriteHoleRejected);
+
+    // 4. Mirror readWithHeal and RAID-Z readReconstructed fail closed without valid quorum.
+    ironduke::raid::ExtentRoute mRoute { };
+    mRoute.profile      = RaidProfile::Raid1;
+    mRoute.replicaCount = 2U;
+    mRoute.members[0]   = 0U;
+    mRoute.members[1]   = 1U;
+    ironduke::raid::MemberFrameView mView { };
+    ironduke::disk::BlockBuffer mOut { };
+    uint8_t healed = 99U;
+    assert(ironduke::raid::readWithHeal(mRoute, { }, mView, mOut, healed) != RouteStatus::Ok);
+    assert(healed == 0U);
+
+    uint8_t rebuilt = 99U;
+    RaidZStripe badZ { };
+    badZ.profile     = RaidProfile::RaidZ1;
+    badZ.memberCount = 0U;
+    assert(ironduke::raid::readReconstructed(badZ, rebuilt) == RaidZStatus::InvalidProfile);
+    assert(rebuilt == 0U);
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");

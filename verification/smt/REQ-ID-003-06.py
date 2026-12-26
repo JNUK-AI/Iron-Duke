@@ -4,6 +4,7 @@ from z3 import And, BitVec, BitVecVal, Bool, If, Not, Solver, sat, unsat
 
 READ_ONLY_BIT = BitVecVal(0x8000000000000000, 64)
 GEN_MASK = BitVecVal(0x7FFFFFFFFFFFFFFF, 64)
+BAD_GEN_MASK = BitVecVal(0x00000000FFFFFFFF, 64)
 
 gen = BitVec("gen", 64)
 ro = Bool("ro")
@@ -19,20 +20,29 @@ domain = And(
     unpacked_ro == ((packed & READ_ONLY_BIT) != BitVecVal(0, 64)),
 )
 
+mutant_domain = And(
+    gen != BitVecVal(0, 64),
+    (gen & READ_ONLY_BIT) == BitVecVal(0, 64),
+    packed == If(ro, gen | READ_ONLY_BIT, gen),
+    unpacked_gen == (packed & BAD_GEN_MASK),
+    unpacked_ro == ((packed & READ_ONLY_BIT) != BitVecVal(0, 64)),
+)
+
 claim = And(unpacked_gen == gen, unpacked_ro == ro)
 witness = And(gen == BitVecVal(42, 64), ro)
-mutant = And(unpacked_gen != gen)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

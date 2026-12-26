@@ -14,9 +14,14 @@ domain = And(
     Implies(skipped, emitted_deltas == BitVecVal(0, 64)),
 )
 
-claim = Implies(
-    And(lhs_blk == rhs_blk, lhs_digest == rhs_digest),
-    And(skipped, emitted_deltas == BitVecVal(0, 64)),
+mutant_domain = And(
+    skipped == (lhs_blk == rhs_blk),
+    Implies(skipped, emitted_deltas == BitVecVal(0, 64)),
+)
+
+claim = And(
+    Implies(And(lhs_blk == rhs_blk, lhs_digest == rhs_digest), And(skipped, emitted_deltas == BitVecVal(0, 64))),
+    Implies(lhs_digest != rhs_digest, Not(skipped)),
 )
 
 witness = And(
@@ -25,18 +30,19 @@ witness = And(
     lhs_digest == BitVecVal(0x1234, 256),
     rhs_digest == BitVecVal(0x1234, 256),
 )
-mutant = And(lhs_digest != rhs_digest, skipped)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

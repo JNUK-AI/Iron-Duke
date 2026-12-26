@@ -13,14 +13,15 @@ VARIABLES
     cursor,            \* Next stripe index processed by resilvering
     rebuiltAllocated,  \* Set of allocated stripes rebuilt cleanly
     writtenFree,       \* Set of free stripes touched (must stay empty)
-    targetSlot         \* Replacement slot currently rebuilding (0 if none)
+    targetSlot,        \* Replacement slot currently rebuilding (0 when none)
+    promotedSlot       \* Most recently promoted online slot (0 when none)
 
 Members == 1..MemberCount
 Stripes == 1..TotalStripes
 AllocatedStripes == {1, 3}
 FreeStripes == Stripes \ AllocatedStripes
 
-vars == <<assembled, memberHealth, poolMode, cursor, rebuiltAllocated, writtenFree, targetSlot>>
+vars == <<assembled, memberHealth, poolMode, cursor, rebuiltAllocated, writtenFree, targetSlot, promotedSlot>>
 
 OnlineCount(mh) == Cardinality({m \in Members : mh[m] = "online"})
 
@@ -37,11 +38,12 @@ Init ==
     /\ rebuiltAllocated = {}
     /\ writtenFree = {}
     /\ targetSlot = 0
+    /\ promotedSlot = 0
 
 AssembleShuffled ==
     /\ ~assembled
     /\ assembled' = TRUE
-    /\ UNCHANGED <<memberHealth, poolMode, cursor, rebuiltAllocated, writtenFree, targetSlot>>
+    /\ UNCHANGED <<memberHealth, poolMode, cursor, rebuiltAllocated, writtenFree, targetSlot, promotedSlot>>
 
 FailMember(m) ==
     /\ assembled
@@ -49,6 +51,7 @@ FailMember(m) ==
     /\ LET nextMh == [memberHealth EXCEPT ![m] = "faulted"]
        IN /\ memberHealth' = nextMh
           /\ poolMode' = ModeOf(nextMh)
+    /\ promotedSlot' = IF promotedSlot = m THEN 0 ELSE promotedSlot
     /\ UNCHANGED <<assembled, cursor, rebuiltAllocated, writtenFree, targetSlot>>
 
 StartResilver(m) ==
@@ -62,22 +65,18 @@ StartResilver(m) ==
           /\ targetSlot' = m
           /\ cursor' = 1
           /\ rebuiltAllocated' = {}
+          /\ promotedSlot' = 0
     /\ UNCHANGED <<assembled, writtenFree>>
 
-SkipFreeStripe ==
+ProcessResilverStripe ==
     /\ targetSlot \in Members
     /\ poolMode /= "offline"
-    /\ cursor \in FreeStripes
+    /\ cursor \in Stripes
+    /\ LET isAlloc == cursor \in AllocatedStripes
+       IN /\ rebuiltAllocated' = IF isAlloc THEN rebuiltAllocated \cup {cursor} ELSE rebuiltAllocated
+          /\ writtenFree' = IF isAlloc /\ (cursor \in FreeStripes) THEN writtenFree \cup {cursor} ELSE writtenFree
     /\ cursor' = cursor + 1
-    /\ UNCHANGED <<assembled, memberHealth, poolMode, rebuiltAllocated, writtenFree, targetSlot>>
-
-RebuildAllocatedStripe ==
-    /\ targetSlot \in Members
-    /\ poolMode /= "offline"
-    /\ cursor \in AllocatedStripes
-    /\ rebuiltAllocated' = rebuiltAllocated \cup {cursor}
-    /\ cursor' = cursor + 1
-    /\ UNCHANGED <<assembled, memberHealth, poolMode, writtenFree, targetSlot>>
+    /\ UNCHANGED <<assembled, memberHealth, poolMode, targetSlot, promotedSlot>>
 
 CompleteResilver ==
     /\ targetSlot \in Members
@@ -86,6 +85,7 @@ CompleteResilver ==
     /\ LET nextMh == [memberHealth EXCEPT ![targetSlot] = "online"]
        IN /\ memberHealth' = nextMh
           /\ poolMode' = ModeOf(nextMh)
+    /\ promotedSlot' = targetSlot
     /\ targetSlot' = 0
     /\ cursor' = 1
     /\ UNCHANGED <<assembled, rebuiltAllocated, writtenFree>>
@@ -98,8 +98,7 @@ Next ==
     \/ AssembleShuffled
     \/ \E m \in Members : FailMember(m)
     \/ \E m \in Members : StartResilver(m)
-    \/ SkipFreeStripe
-    \/ RebuildAllocatedStripe
+    \/ ProcessResilverStripe
     \/ CompleteResilver
     \/ OfflineStutter
 
@@ -113,6 +112,7 @@ TypeOK ==
     /\ rebuiltAllocated \subseteq AllocatedStripes
     /\ writtenFree \subseteq FreeStripes
     /\ targetSlot \in 0..MemberCount
+    /\ promotedSlot \in 0..MemberCount
 
 DegradedQuorumWithinParity ==
     poolMode = "degraded" => (MemberCount - OnlineCount(memberHealth)) <= MaxFaults
@@ -124,6 +124,6 @@ FreeStripesNeverWritten ==
     writtenFree = {}
 
 OnlinePromotionRequiresAllocatedRebuilt ==
-    (targetSlot = 0 /\ cursor = TotalStripes + 1) => rebuiltAllocated = AllocatedStripes
+    (promotedSlot \in Members) => (rebuiltAllocated = AllocatedStripes /\ memberHealth[promotedSlot] = "online")
 
 =============================================================================

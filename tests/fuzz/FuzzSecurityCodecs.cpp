@@ -7,6 +7,7 @@
 #include "ironduke/security/SubvolumeKeyStore.hpp"
 #include "ironduke/security/VolatileZeroiser.hpp"
 
+#include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -59,12 +60,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     AeadTag tag { };
     if (sealBlock(key, id, plain, cipher, tag)) {
         const bool ok = openBlock(key, id, cipher, tag, decoded);
-        static_cast<void>(ok);
-        if ((data[35] & 1U) != 0U) {
-            AeadTag badTag = tag;
-            badTag.bytes[data[36] % sizeof(badTag.bytes)] ^= 0xFFU;
-            static_cast<void>(openBlock(key, id, cipher, badTag, decoded));
+        assert(ok);
+        for (size_t i = 0U; i < 64U; ++i) {
+            assert(decoded.bytes[i] == plain.bytes[i]);
         }
+        AeadTag badTag = tag;
+        badTag.bytes[data[36] % sizeof(badTag.bytes)] ^= 0xFFU;
+        assert(!openBlock(key, id, cipher, badTag, decoded));
     }
 
     const ParentPointer ptr { id, computeBlockMerkleDigest(plain, id) };
@@ -85,13 +87,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     view.parityPresent[0] = false;
     view.parityPresent[1] = false;
     if (encodeParity(cfg, view, 64U) == ironduke::security::ParityStatus::Ok) {
-        if ((data[37] & 1U) != 0U) {
-            view.dataPresent[0] = false;
-        }
+        const BlockBuffer orig0 = d0;
+        d0                      = BlockBuffer { };
+        view.dataPresent[0]     = false;
         if ((data[37] & 2U) != 0U) {
             view.parityPresent[1] = false;
         }
-        static_cast<void>(reconstructShards(cfg, view, 64U));
+        assert(reconstructShards(cfg, view, 64U) == ironduke::security::ParityStatus::Ok);
+        for (size_t i = 0U; i < 64U; ++i) {
+            assert(d0.bytes[i] == orig0.bytes[i]);
+        }
     }
 
     SubvolumeKeyStore store { };

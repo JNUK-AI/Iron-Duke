@@ -28,6 +28,21 @@ domain = And(
     Implies(read_ok, And(failed_shards >= 0, failed_shards <= parity)),
 )
 
+mutant_domain = And(
+    members >= 2,
+    members <= 16,
+    parity >= 1,
+    parity <= 3,
+    stripe_idx >= 0,
+    s1 >= 0,
+    s1 < members,
+    s2 >= 0,
+    s2 < members,
+    s1 != s2,
+    Implies(write_ok, And(committed_gen >= 0, new_gen >= committed_gen)),
+    Implies(read_ok, And(failed_shards >= 0, failed_shards <= parity)),
+)
+
 rot1 = (stripe_idx + s1) % members
 rot2 = (stripe_idx + s2) % members
 
@@ -36,19 +51,31 @@ claim = And(
     Implies(write_ok, new_gen >= committed_gen + 1),
     Implies(read_ok, failed_shards <= 3),
 )
-witness = And(write_ok, read_ok, members == 10, parity == 3, stripe_idx == 7, s1 == 0, s2 == 9, committed_gen == 4, new_gen == 5, failed_shards == 3)
-mutant = And(write_ok, new_gen <= committed_gen)
+witness = And(
+    write_ok,
+    read_ok,
+    members == 10,
+    parity == 3,
+    stripe_idx == 7,
+    s1 == 0,
+    s2 == 9,
+    committed_gen == 4,
+    new_gen == 5,
+    failed_shards == 3,
+)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

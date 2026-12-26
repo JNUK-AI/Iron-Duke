@@ -55,8 +55,8 @@ int main()
 
     LeafCollectBuffer base { };
     LeafCollectBuffer target { };
-    base.count        = 1U;
-    target.count      = 1U;
+    base.count                     = 1U;
+    target.count                   = 1U;
     base.entries[0].key.objectId   = 1ULL;
     base.entries[0].key.offset     = 10ULL;
     base.entries[0].child          = ptr0;
@@ -107,6 +107,26 @@ int main()
     writeLe64(badDelta.header.bytes + 32U, 2ULL);
     badDelta.deltas[0].bytes[0] = 7U;
     assert(validateStreamPacket(key, badDelta, outCount) == StreamStatus::CorruptStream);
+
+    // 3. Direct linkage checks for diffSubvolumeTrees and receiveSnapshotStream fail-closed paths.
+    const ironduke::cow::ShadowBlockStore emptyStore { };
+    const ironduke::cow::ShadowTreeRoot emptyRoot { };
+    TreeDiffResult emptyDiff { };
+    assert(ironduke::workspace::diffSubvolumeTrees(emptyStore, emptyRoot, emptyRoot, emptyDiff) == DiffStatus::Ok);
+    assert(emptyDiff.skippedSubtrees == 1U);
+    assert(emptyDiff.deltaCount == 0U);
+    ironduke::cow::ShadowTreeRoot badLevelRoot { };
+    badLevelRoot.level = 8U;
+    assert(ironduke::workspace::diffSubvolumeTrees(emptyStore, badLevelRoot, emptyRoot, emptyDiff)
+        == DiffStatus::InvalidTree);
+
+    ironduke::workspace::SnapshotEngine dstSnaps { };
+    ironduke::workspace::SubvolumeManager dstMgr { };
+    ironduke::cow::ShadowMutationContext nullCtx { };
+    assert(ironduke::workspace::receiveSnapshotStream(
+               dstSnaps, dstMgr, nullCtx, { key, ironduke::cow::SubvolumeId { 99ULL }, 0U }, badDelta)
+        == StreamStatus::InvalidArgs);
+    assert(dstSnaps.snapshotCount == 0U);
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");

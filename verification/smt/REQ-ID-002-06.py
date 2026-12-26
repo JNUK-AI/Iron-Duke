@@ -9,7 +9,6 @@ erased_parity = Int("erased_parity")
 config_valid = Int("config_valid")
 reconstruct_ok = Int("reconstruct_ok")
 
-# Cauchy rows 0..2 and columns 16..30 must never collide or share zero XOR denominator.
 cauchy_checks = [
     BitVecVal(p, 8) ^ BitVecVal(16 + d, 8) != BitVecVal(0, 8)
     for p in range(3)
@@ -23,21 +22,24 @@ domain = And(
     erased_parity >= 0,
     Implies(
         config_valid == 1,
-        And(
-            data_shards >= 1,
-            data_shards <= 15,
-            parity_shards >= 1,
-            parity_shards <= 3,
-            data_shards + parity_shards <= 16,
-        ),
+        And(data_shards >= 1, data_shards <= 15, parity_shards >= 1, parity_shards <= 3, data_shards + parity_shards <= 16),
     ),
     Implies(
         reconstruct_ok == 1,
-        And(
-            config_valid == 1,
-            erased_data + erased_parity <= parity_shards,
-            erased_parity <= parity_shards,
-        ),
+        And(config_valid == 1, erased_data <= data_shards, erased_parity <= parity_shards, erased_data + erased_parity <= parity_shards),
+    ),
+)
+
+mutant_domain = And(
+    erased_data >= 0,
+    erased_parity >= 0,
+    Implies(
+        config_valid == 1,
+        And(data_shards >= 1, data_shards <= 15, parity_shards >= 1, parity_shards <= 3, data_shards + parity_shards <= 16),
+    ),
+    Implies(
+        reconstruct_ok == 1,
+        And(config_valid == 1, erased_data <= data_shards, erased_parity <= parity_shards),
     ),
 )
 
@@ -45,28 +47,22 @@ claim = And(
     *cauchy_checks,
     *row_distinct,
     *col_distinct,
-    Implies(
-        reconstruct_ok == 1,
-        And(
-            data_shards + parity_shards <= 16,
-            erased_data + erased_parity <= parity_shards,
-            (parity_shards - erased_parity) >= erased_data,
-        ),
-    ),
+    Implies(reconstruct_ok == 1, And(erased_data + erased_parity <= parity_shards, data_shards + parity_shards <= 16)),
 )
 witness = And(reconstruct_ok == 1, data_shards == 13, parity_shards == 3, erased_data == 2, erased_parity == 1)
-mutant = And(reconstruct_ok == 1, erased_data + erased_parity > parity_shards)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

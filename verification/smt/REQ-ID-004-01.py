@@ -26,6 +26,17 @@ domain = Implies(
     ),
 )
 
+mutant_domain = Implies(
+    valid_inode,
+    And(
+        mode >= 0,
+        mode <= MODE_MASK,
+        ns >= 0,
+        inline_len >= 0,
+        inline_len <= INLINE_BYTES,
+    ),
+)
+
 claim = Implies(
     valid_inode,
     And(
@@ -37,18 +48,19 @@ claim = Implies(
 )
 
 witness = And(valid_inode, mode == 0o0644, ns == 999999999, inline_len == 256)
-mutant = And(valid_inode, ns > MAX_NS)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

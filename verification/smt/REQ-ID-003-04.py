@@ -26,6 +26,22 @@ domain = And(
     ),
 )
 
+mutant_domain = And(
+    free_before >= 0,
+    staged_blocks >= 0,
+    staged_blocks <= free_before,
+    free_during == free_before - staged_blocks,
+    Implies(
+        aborted,
+        And(
+            reclaimed_blocks >= 0,
+            reclaimed_blocks <= staged_blocks,
+            free_after_abort == free_during + reclaimed_blocks,
+            root_after_abort == prior_root,
+        ),
+    ),
+)
+
 claim = Implies(
     aborted,
     And(
@@ -44,18 +60,19 @@ witness = And(
     root_after_abort == 20,
     aborted,
 )
-mutant = And(aborted, reclaimed_blocks < staged_blocks)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")

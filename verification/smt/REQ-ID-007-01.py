@@ -21,6 +21,17 @@ domain = And(
     Implies(quarantined, extent_refs == BitVecVal(1, 64)),
 )
 
+mutant_domain = And(
+    Implies(
+        promoted,
+        And(
+            is_clone,
+            UGT(origin_deps_before, BitVecVal(0, 32)),
+            origin_deps_after == origin_deps_before - BitVecVal(1, 32),
+        ),
+    ),
+)
+
 claim = And(
     Implies(promoted, origin_deps_after == origin_deps_before - BitVecVal(1, 32)),
     Implies(UGT(extent_refs, BitVecVal(1, 64)), Not(quarantined)),
@@ -32,18 +43,19 @@ witness = And(
     origin_deps_before == BitVecVal(1, 32),
     extent_refs == BitVecVal(2, 64),
 )
-mutant = And(UGT(extent_refs, BitVecVal(1, 64)), quarantined)
 
 
 def main() -> None:
-    """Execute soundness, witness, and mutant checks under Z3."""
-    for name, expr, expected in (
-        ("counterexample", Not(claim), unsat),
-        ("witness", And(claim, witness), sat),
-        ("mutant", And(claim, Not(mutant)), sat),
-    ):
+    """Execute soundness, witness, and relaxed mutant checks under Z3."""
+    checks = (
+        ("counterexample", domain, Not(claim), unsat),
+        ("witness", domain, And(claim, witness), sat),
+        ("mutant_breaks_claim", mutant_domain, Not(claim), sat),
+        ("mutant_feasible", mutant_domain, claim, sat),
+    )
+    for name, active_domain, expr, expected in checks:
         solver = Solver()
-        solver.add(domain, expr)
+        solver.add(active_domain, expr)
         actual = solver.check()
         if actual != expected:
             raise RuntimeError(f"{name}: expected {expected}, got {actual}")
