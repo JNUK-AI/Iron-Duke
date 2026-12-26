@@ -1,5 +1,5 @@
 package IronDukeAbiProtocol {
-    doc /* Normative ABI opcodes, disk, security, RAID, CoW, POSIX, and Phase 006 boot constants. */
+    doc /* Normative ABI opcodes, disk, security, RAID, CoW, POSIX, boot, and Phase 007 access constants. */
     private import ScalarValues::*;
 
     part def IronDukeOps {
@@ -148,8 +148,29 @@ package IronDukeAbiProtocol {
         attribute kBootHandoffDigestOffset : Integer = 4064;
     }
 
+    part def AccessBadgeConstants {
+        doc /* Fixed capability badge wire and payload widths matching CapabilityBadge.hpp. */
+        attribute kCapabilityBadgeWireBytes : Integer = 64;
+        attribute kBadgePayloadBytes : Integer = 32;
+    }
+
+    part def AccessDacConstants {
+        doc /* Fixed supplementary group ceiling matching PosixDacEvaluator.hpp. */
+        attribute kMaxSupplementaryGroups : Integer = 16;
+    }
+
+    part def AccessLockConstants {
+        doc /* Fixed advisory byte-range lock capacity matching AdvisoryLockTable.hpp. */
+        attribute kMaxAdvisoryLocks : Integer = 64;
+    }
+
+    part def AccessQuotaConstants {
+        doc /* Fixed subvolume quota table capacity matching SubvolumeQuotaTracker.hpp. */
+        attribute kMaxQuotaSubvolumes : Integer = 32;
+    }
+
     part def IronDukeAbiBundle {
-        doc /* Wired ABI container uniting opcodes, disk, security, RAID, CoW, POSIX, and boot constants. */
+        doc /* Wired ABI container uniting opcodes, disk, security, RAID, CoW, POSIX, boot, and access constants. */
         part ops : IronDukeOps;
         part geometry : DiskGeometryConstants;
         part transport : SectorTransportConstants;
@@ -170,6 +191,10 @@ package IronDukeAbiProtocol {
         part bootGpt : BootGptConstants;
         part bootUefi : BootUefiConstants;
         part bootHandoff : BootHandoffConstants;
+        part accessBadge : AccessBadgeConstants;
+        part accessDac : AccessDacConstants;
+        part accessLock : AccessLockConstants;
+        part accessQuota : AccessQuotaConstants;
     }
 
     part ironDukeAbi : IronDukeAbiBundle;

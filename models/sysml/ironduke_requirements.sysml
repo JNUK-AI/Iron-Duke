@@ -1,5 +1,5 @@
 package IronDukeRequirements {
-    doc /* Normative Phase 001 through Phase 006 requirements for Iron Duke storage, security, RAID, CoW, POSIX, and boot. */
+    doc /* Normative Phase 001 through Phase 007 requirements for Iron Duke storage, security, RAID, CoW, POSIX, boot, and access. */
     private import VanguardNormative::*;
 
     requirement def <'REQ-ID-001'> AtomicDiskSubstrate {
@@ -492,6 +492,83 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 11: Rootfs BootModule Handoff";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-005'> AccessControlLocksAndQuotas {
+        doc /* The access module shall enforce attenuated capability badges, POSIX discretionary permissions, byte-range advisory locks, and dual subvolume quotas. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 5: Access Control, Locks, and Quotas";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-005-01'> KeyedCapabilityBadgeVerifier :> AccessControlLocksAndQuotas {
+        doc /* The capability verifier shall authenticate keyed BLAKE3 badges scoped to subvolume, subtree inode, and rights mask while rejecting rights escalation on delegation. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 5: Capability Badges";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-005-02'> PosixDiscretionaryAccessEvaluator :> AccessControlLocksAndQuotas {
+        doc /* The discretionary evaluator shall enforce POSIX user, group, supplementary-group, and sticky-bit rules while clearing setuid and setgid bits on unprivileged writes. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 5: POSIX Discretionary Access";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-005-03'> DualIntersectionAuthorityGate :> AccessControlLocksAndQuotas {
+        doc /* The authority gate shall authorise an operation only when both the capability badge check and the POSIX discretionary check pass. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 5: Dual Authority Gate";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-005-04'> SubvolumeByteRangeLockTable :> AccessControlLocksAndQuotas {
+        doc /* The advisory lock table shall split and coalesce byte-range locks per subvolume inode and release process locks upon descriptor closure. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 5: Byte-Range Advisory Locks";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-005-05'> DualSubvolumeQuotaTracker :> AccessControlLocksAndQuotas {
+        doc /* The quota tracker shall enforce per-subvolume referenced logical byte, inode, and exclusive physical block limits while rejecting excess allocations with EDQUOT. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 5: Dual Subvolume Quotas";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-005-06'> GuaranteedSpaceReservationGuard :> AccessControlLocksAndQuotas {
+        doc /* The reservation guard shall protect guaranteed per-subvolume minimum block reservations and deny unreserved peer writes that encroach upon reserved blocks. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 5: Space Reservations";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }

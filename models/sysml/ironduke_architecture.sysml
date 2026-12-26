@@ -1,5 +1,5 @@
 package IronDukeArchitecture {
-    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 006. */
+    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 007. */
     private import ScalarValues::*;
 
     part def ModuleDagSpec {
@@ -92,8 +92,22 @@ package IronDukeArchitecture {
         port handoffPort : BootHandoffPort;
     }
 
+    port def DualAuthorityPort {
+        doc /* Port enforcing intersection of attenuated capability badges and POSIX discretionary checks. */
+    }
+
+    port def LockAndQuotaPort {
+        doc /* Port coordinating byte-range advisory locks, dual quotas, and guaranteed reservations. */
+    }
+
+    part def AccessControlModule {
+        doc /* Capability badges, POSIX DAC, dual authority gate, advisory locks, quotas, and reservations. */
+        port authPort : DualAuthorityPort;
+        port quotaPort : LockAndQuotaPort;
+    }
+
     part def IronDukePhase001System {
-        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, CoW, POSIX, and boot modules. */
+        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, CoW, POSIX, boot, and access modules. */
         part dag : ModuleDagSpec;
         part disk : DiskModule;
         part security : SecurityModule;
@@ -101,6 +115,7 @@ package IronDukeArchitecture {
         part cow : CowModule;
         part posix : PosixModule;
         part boot : BootLoaderModule;
+        part access : AccessControlModule;
     }
 
     part ironDukePhase001 : IronDukePhase001System;

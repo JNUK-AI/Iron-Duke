@@ -1,5 +1,5 @@
 package IronDukeVerification {
-    doc /* Formal verification traces linking disk, security, RAID, CoW, POSIX, and boot requirements to headers, proofs, and tests. */
+    doc /* Formal verification traces linking disk, security, RAID, CoW, POSIX, boot, and access requirements. */
     private import VanguardNormative::*;
 
     verification def VerifyAtomicDiskSubstrate {
@@ -742,6 +742,123 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase006Boot.cpp";
             testCategories = "unit, fuzz, security, system, coverage";
             testTargets = "unit_boot, fuzz_sanitisers, security_static, security_boot_tamper, system_boot_fallback, coverage_gcov";
+        }
+    }
+
+    verification def VerifyAccessControlLocksAndQuotas {
+        doc /* Parent trace covering capability badges, POSIX DAC, dual authority gate, locks, quotas, and reservations. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-005";
+            subsystem = "Access";
+            status = "verified";
+            targetPhase = "Phase 7";
+            component = "include/ironduke/access/CapabilityBadge.hpp, include/ironduke/access/PosixDacEvaluator.hpp, include/ironduke/access/AuthorityGate.hpp, include/ironduke/access/AdvisoryLockTable.hpp, include/ironduke/access/SubvolumeQuotaTracker.hpp, include/ironduke/access/SpaceReservationGuard.hpp";
+            tlaModel = "verification/tla/AuthorityAndReservation.tla";
+            runtimeTest = "tests/host/TestPhase007Access.cpp";
+            testCategories = "unit, integration, fuzz, security, resilience, coverage";
+            testTargets = "unit_access, integration_access_locks, fuzz_sanitisers, security_static, security_access_no_escalation, resilience_access_reservation, coverage_gcov";
+        }
+    }
+
+    verification def VerifyKeyedCapabilityBadgeVerifier {
+        doc /* Verifies keyed BLAKE3 badge authentication and monotonic rights attenuation on delegation. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-005-01";
+            parentRequirementId = "REQ-ID-005";
+            subsystem = "Access";
+            status = "verified";
+            targetPhase = "Phase 7";
+            component = "include/ironduke/access/CapabilityBadge.hpp";
+            smtProof = "verification/smt/REQ-ID-005-01.py";
+            bmcProof = "verification/bmc/AccessControlBmc.cpp";
+            runtimeTest = "tests/host/TestPhase007Access.cpp";
+            testCategories = "unit, security, fuzz, coverage";
+            testTargets = "unit_access, security_static, security_access_no_escalation, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifyPosixDiscretionaryAccessEvaluator {
+        doc /* Verifies POSIX user, group, supplementary-group, sticky-bit, and special-bit clearing rules. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-005-02";
+            parentRequirementId = "REQ-ID-005";
+            subsystem = "Access";
+            status = "verified";
+            targetPhase = "Phase 7";
+            component = "include/ironduke/access/PosixDacEvaluator.hpp";
+            smtProof = "verification/smt/REQ-ID-005-02.py";
+            bmcProof = "verification/bmc/AccessControlBmc.cpp";
+            runtimeTest = "tests/host/TestPhase007Access.cpp";
+            testCategories = "unit, security, integration, coverage";
+            testTargets = "unit_access, security_static, security_access_no_escalation, integration_access_locks, coverage_gcov";
+        }
+    }
+
+    verification def VerifyDualIntersectionAuthorityGate {
+        doc /* Verifies authorisation requires both capability badge and POSIX DAC checks to pass. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-005-03";
+            parentRequirementId = "REQ-ID-005";
+            subsystem = "Access";
+            status = "verified";
+            targetPhase = "Phase 7";
+            component = "include/ironduke/access/AuthorityGate.hpp";
+            smtProof = "verification/smt/REQ-ID-005-03.py";
+            tlaModel = "verification/tla/AuthorityAndReservation.tla";
+            runtimeTest = "tests/host/TestPhase007Access.cpp";
+            testCategories = "unit, security, resilience, coverage";
+            testTargets = "unit_access, security_static, security_access_no_escalation, resilience_access_reservation, coverage_gcov";
+        }
+    }
+
+    verification def VerifySubvolumeByteRangeLockTable {
+        doc /* Verifies advisory byte-range lock splitting, coalescing, conflict rejection, and close cleanup. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-005-04";
+            parentRequirementId = "REQ-ID-005";
+            subsystem = "Access";
+            status = "verified";
+            targetPhase = "Phase 7";
+            component = "include/ironduke/access/AdvisoryLockTable.hpp";
+            smtProof = "verification/smt/REQ-ID-005-04.py";
+            bmcProof = "verification/bmc/AccessControlBmc.cpp";
+            runtimeTest = "tests/host/TestPhase007Access.cpp";
+            testCategories = "unit, integration, resilience, coverage";
+            testTargets = "unit_access, integration_access_locks, resilience_access_reservation, coverage_gcov";
+        }
+    }
+
+    verification def VerifyDualSubvolumeQuotaTracker {
+        doc /* Verifies referenced byte, inode, and exclusive block quota caps returning EDQUOT. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-005-05";
+            parentRequirementId = "REQ-ID-005";
+            subsystem = "Access";
+            status = "verified";
+            targetPhase = "Phase 7";
+            component = "include/ironduke/access/SubvolumeQuotaTracker.hpp";
+            smtProof = "verification/smt/REQ-ID-005-05.py";
+            bmcProof = "verification/bmc/AccessControlBmc.cpp";
+            runtimeTest = "tests/host/TestPhase007Access.cpp";
+            testCategories = "unit, security, resilience, coverage";
+            testTargets = "unit_access, security_static, security_access_no_escalation, resilience_access_reservation, coverage_gcov";
+        }
+    }
+
+    verification def VerifyGuaranteedSpaceReservationGuard {
+        doc /* Verifies minimum block reservations shield subvolumes from encroaching sibling writes. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-005-06";
+            parentRequirementId = "REQ-ID-005";
+            subsystem = "Access";
+            status = "verified";
+            targetPhase = "Phase 7";
+            component = "include/ironduke/access/SpaceReservationGuard.hpp";
+            smtProof = "verification/smt/REQ-ID-005-06.py";
+            tlaModel = "verification/tla/AuthorityAndReservation.tla";
+            runtimeTest = "tests/host/TestPhase007Access.cpp";
+            testCategories = "unit, resilience, security, coverage";
+            testTargets = "unit_access, resilience_access_reservation, security_static, security_access_no_escalation, coverage_gcov";
         }
     }
 }
