@@ -35,6 +35,13 @@ See [PLAN.md](PLAN.md) for the complete `11`-region, `12`-parent, `73`-leaf requ
 | [`011`](phases/phase-011.MD) | `Ring-3` server `ironduke.elf`, `IronDukeOp` bindings, and `SMP` `IPC` | `PLANNED` |
 | [`012`](phases/phase-012.MD) | Operator tool `irondukectl`, accessibility, conformance, and zero-waiver release | `PLANNED` |
 
+### Implementation Scope and Bounded Capacities
+
+- On-disk wire formats and `64`-bit geometry define volumes from `1 MB` to `256 TB`, `128`-entry `GPT` tables, and depth-`8` `B+tree`s.
+- Phases `001` through `009` keep `<= 4 MB` `ARC` and shared-window budgets with `0 B` heap allocation.
+- Fixed-capacity in-memory working sets (`128`-block pools plus optional `BlockDevice` callbacks) keep `ESBMC` bounded checking tractable before Phase `011`.
+- All `49` `Z3` `SMT` scripts, `9` `TLA+` models, `9` `ESBMC` harnesses, and `9` `libFuzzer` targets pass strict `Vanguard` hygiene.
+
 ## Licence
 
 `Iron Duke` is released under the `MIT` licence. See [LICENSE](LICENSE) for full terms.

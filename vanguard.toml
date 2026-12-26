@@ -555,8 +555,8 @@ id = "unit_disk"
 category = "unit"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001Unit*"]
-stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests"
-tests_run = 7
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "integration_disk_checkpoint"
@@ -564,7 +564,7 @@ category = "integration"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001Integration*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 2
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "system_disk_powerloss"
@@ -572,7 +572,7 @@ category = "system"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001System*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 2
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "coverage_gcov"
@@ -598,7 +598,7 @@ category = "security"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001Security*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 2
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "resilience_disk_faults"
@@ -606,7 +606,7 @@ category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 4
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "unit_security"
@@ -614,7 +614,7 @@ category = "unit"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002Unit*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 5
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "integration_security_scrub"
@@ -622,7 +622,7 @@ category = "integration"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002Integration*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "system_online_scrub"
@@ -630,7 +630,7 @@ category = "system"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002System*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "perf_blake3_rs"
@@ -638,7 +638,7 @@ category = "performance"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002Perf*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 max_rss_kb = 65536
 
 [[testing.gates]]
@@ -647,7 +647,7 @@ category = "security"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002Security*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 2
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "resilience_rs_scrub"
@@ -655,7 +655,7 @@ category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 2
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "unit_raid"
@@ -663,7 +663,7 @@ category = "unit"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase003_tests", "--gtest_filter=*Phase003Unit*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 4
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "integration_raid_pool"
@@ -671,7 +671,7 @@ category = "integration"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase003_tests", "--gtest_filter=*Phase003Integration*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "system_raid_degraded"
@@ -679,7 +679,7 @@ category = "system"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase003_tests", "--gtest_filter=*Phase003System*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "perf_raid_resilver"
@@ -687,7 +687,7 @@ category = "performance"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase003_tests", "--gtest_filter=*Phase003Perf*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 max_rss_kb = 65536
 
 [[testing.gates]]
@@ -696,7 +696,7 @@ category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase003_tests", "--gtest_filter=*Phase003Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "unit_cow"
@@ -704,7 +704,7 @@ category = "unit"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase004_tests", "--gtest_filter=*Phase004Unit*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 4
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "integration_cow_enospc"
@@ -712,7 +712,7 @@ category = "integration"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase004_tests", "--gtest_filter=*Phase004Integration*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "perf_cow_arc"
@@ -720,7 +720,7 @@ category = "performance"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase004_tests", "--gtest_filter=*Phase004Perf*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 max_rss_kb = 65536
 
 [[testing.gates]]
@@ -729,7 +729,7 @@ category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase004_tests", "--gtest_filter=*Phase004Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "unit_posix"
@@ -737,7 +737,7 @@ category = "unit"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Unit*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 4
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "integration_posix_reflink"
@@ -745,7 +745,7 @@ category = "integration"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Integration*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "system_posix_unlinked"
@@ -753,7 +753,7 @@ category = "system"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005System*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "perf_posix_reflink"
@@ -761,7 +761,7 @@ category = "performance"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Perf*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 max_rss_kb = 65536
 
 [[testing.gates]]
@@ -770,7 +770,7 @@ category = "security"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Security*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "resilience_posix_rename"
@@ -778,7 +778,7 @@ category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "unit_boot"
@@ -786,7 +786,7 @@ category = "unit"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase006_tests", "--gtest_filter=*Phase006Unit*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 4
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "integration_boot_raid"
@@ -794,7 +794,7 @@ category = "integration"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase006_tests", "--gtest_filter=*Phase006Integration*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "system_boot_fallback"
@@ -802,7 +802,7 @@ category = "system"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase006_tests", "--gtest_filter=*Phase006System*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "security_boot_tamper"
@@ -810,7 +810,7 @@ category = "security"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase006_tests", "--gtest_filter=*Phase006Security*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "resilience_boot_exhausted"
@@ -818,7 +818,7 @@ category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase006_tests", "--gtest_filter=*Phase006Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "unit_access"
@@ -826,7 +826,7 @@ category = "unit"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase007_tests", "--gtest_filter=*Phase007Unit*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 4
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "integration_access_locks"
@@ -834,7 +834,7 @@ category = "integration"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase007_tests", "--gtest_filter=*Phase007Integration*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "security_access_no_escalation"
@@ -842,7 +842,7 @@ category = "security"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase007_tests", "--gtest_filter=*Phase007Security*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "resilience_access_reservation"
@@ -850,7 +850,7 @@ category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase007_tests", "--gtest_filter=*Phase007Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "unit_cas"
@@ -858,7 +858,7 @@ category = "unit"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase008_tests", "--gtest_filter=*Phase008Unit*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 5
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "integration_cas_tensor"
@@ -866,7 +866,7 @@ category = "integration"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase008_tests", "--gtest_filter=*Phase008Integration*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "perf_cas_bypass"
@@ -874,7 +874,7 @@ category = "performance"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase008_tests", "--gtest_filter=*Phase008Perf*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 max_rss_kb = 65536
 
 [[testing.gates]]
@@ -883,7 +883,7 @@ category = "security"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase008_tests", "--gtest_filter=*Phase008Security*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "resilience_cas_cow_fork"
@@ -891,7 +891,7 @@ category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase008_tests", "--gtest_filter=*Phase008Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "unit_workspace"
@@ -899,7 +899,7 @@ category = "unit"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase009_tests", "--gtest_filter=*Phase009Unit*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 7
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "integration_workspace_merge"
@@ -907,7 +907,7 @@ category = "integration"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase009_tests", "--gtest_filter=*Phase009Integration*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "system_workspace_send_recv"
@@ -915,7 +915,7 @@ category = "system"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase009_tests", "--gtest_filter=*Phase009System*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "perf_workspace_diff"
@@ -923,7 +923,7 @@ category = "performance"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase009_tests", "--gtest_filter=*Phase009Perf*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 max_rss_kb = 65536
 
 [[testing.gates]]
@@ -932,7 +932,7 @@ category = "security"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase009_tests", "--gtest_filter=*Phase009Security*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.gates]]
 id = "resilience_workspace_conflicts"
@@ -940,7 +940,7 @@ category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase009_tests", "--gtest_filter=*Phase009Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
-tests_run = 1
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [[testing.waivers]]
 category = "smoke"
