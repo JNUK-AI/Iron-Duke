@@ -1,5 +1,5 @@
 package IronDukeRequirements {
-    doc /* Normative Phase 001 and Phase 002 requirements for Iron Duke storage and security. */
+    doc /* Normative Phase 001, Phase 002, and Phase 003 requirements for Iron Duke storage, security, and RAID pools. */
     private import VanguardNormative::*;
 
     requirement def <'REQ-ID-001'> AtomicDiskSubstrate {
@@ -173,6 +173,83 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 2: Online Scrubbing";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-012'> MultiDevicePoolsAndSelfHealingRaid {
+        doc /* The RAID module shall assemble 16-device pools, enforce independent metadata and data profiles through RAID-Z3, serve degraded I/O, and resilver live extents. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 12: Multi-Device Pools and Self-Healing RAID";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-012-01'> OrderIndependentVdevPoolTopology :> MultiDevicePoolsAndSelfHealingRaid {
+        doc /* The pool topology assembler shall discover and bind up to 16 member devices in any connection order using per-device VDEV UUID labels. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 12: VDEV Pool Topology Assembly";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-012-02'> SplitMetadataDataProfilePolicy :> MultiDevicePoolsAndSelfHealingRaid {
+        doc /* The profile policy shall assign independent metadata and data redundancy profiles across Single, JBOD, RAID-0, RAID-1, RAID-10, RAID-Z1, RAID-Z2, and RAID-Z3. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 12: Redundancy Profile Policy";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-012-03'> SelfHealingMirrorStripeRouter :> MultiDevicePoolsAndSelfHealingRaid {
+        doc /* The mirror-stripe router shall distribute extents across Single, JBOD, RAID-0, RAID-1, and RAID-10 members while healing corrupt replicas from BLAKE3-verified peers. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 12: Mirror and Stripe Routing";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-012-04'> FullStripeRaidZParityEngine :> MultiDevicePoolsAndSelfHealingRaid {
+        doc /* The RAID-Z engine shall write full-stripe copy-on-write RAID-Z1, RAID-Z2, and RAID-Z3 parity groups without write holes and reconstruct up to three failed shards. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 12: Full-Stripe RAID-Z Parity";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-012-05'> DegradedQuorumPoolController :> MultiDevicePoolsAndSelfHealingRaid {
+        doc /* The degraded pool controller shall sustain online I/O and UEFI boot across surviving members within parity limits and fail closed beyond tolerance. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 12: Degraded Pool Quorum and UEFI Boot";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-012-06'> MerkleGuidedLiveResilverEngine :> MultiDevicePoolsAndSelfHealingRaid {
+        doc /* The resilver engine shall rebuild replacement or hot-spare devices online by reconstructing only allocated Merkle-verified extents while skipping free pool blocks. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 12: Live Resilvering";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }

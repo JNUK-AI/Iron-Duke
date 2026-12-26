@@ -12,7 +12,7 @@
 | Module | `raid` (`include/ironduke/raid/`) |
 | Prerequisite Phases | `001`, `002` |
 | Assigned Leaf Requirements | `REQ-ID-012-01`, `REQ-ID-012-02`, `REQ-ID-012-03`, `REQ-ID-012-04`, `REQ-ID-012-05`, `REQ-ID-012-06` |
-| Status | `PLANNED` |
+| Status | `COMPLETED` |
 
 ## Objective
 
@@ -73,7 +73,7 @@ Keep every header inside namespace `ironduke::raid` (`MISRA-M23-022`) and respec
 | Formal Proof (`TLA+`) | `verification/tla/RaidPoolResilver.tla` | `REQ-ID-012-01`, `05`, `06` | `TLC` verifies degraded quorum and crash-safe resilver progress. |
 | Formal Proof (`ESBMC`) | `verification/bmc/RaidParityBmc.cpp` | `REQ-ID-012-02`, `03`, `04` | Zero assertion failures and failing `VANGUARD_VACUITY_PROBE`. |
 | `sysml-verify` | `python3 tools/vanguard/vanguard.py sysml-verify . build` | All phase leaves | `syster` valid and zero orphan code. |
-| Commit Report | `docs/reports/commits/YYYY-MM-DD-phase-003-raid.md` | Phase commit | Executive Summary, Mermaid and `SVG` visuals, and LaTeX maths. |
+| Commit Report | `docs/reports/commits/2026-12-26-phase-003-raid.md` | Phase commit | Executive Summary, Mermaid and `SVG` visuals, and LaTeX maths. |
 
 Record temporary phase-progression notes for `smoke`, `security`, `usability`, and `accessibility` until Phase `012` closes all `11` disciplines with zero waivers.
 
@@ -87,9 +87,9 @@ Record temporary phase-progression notes for `smoke`, `security`, `usability`, a
 
 ## Exit Criteria Checklist
 
-- [ ] `SysML` v2 models updated and valid for `REQ-ID-012-01`..`06`.
-- [ ] All six headers under `include/ironduke/raid/` carry `@satisfies` tags.
-- [ ] Unit, integration, system, fuzz, performance, resilience, and coverage gates pass.
-- [ ] `Z3`, `TLA+`, and `ESBMC` vacuity-checked proofs pass.
-- [ ] `dag`, `ste100`, `code-standards`, and `sysml-verify` pass with exit code `0`.
-- [ ] Phase commit report saved at `docs/reports/commits/YYYY-MM-DD-phase-003-raid.md`.
+- [x] `SysML` v2 models updated and valid for `REQ-ID-012-01`..`06`.
+- [x] All six headers under `include/ironduke/raid/` carry `@satisfies` tags.
+- [x] Unit, integration, system, fuzz, performance, resilience, and coverage gates pass.
+- [x] `Z3`, `TLA+`, and `ESBMC` vacuity-checked proofs pass.
+- [x] `dag`, `ste100`, `code-standards`, and `sysml-verify` pass with exit code `0`.
+- [x] Phase commit report saved at `docs/reports/commits/2026-12-26-phase-003-raid.md`.

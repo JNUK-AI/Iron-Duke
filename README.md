@@ -24,7 +24,7 @@ See [PLAN.md](PLAN.md) for the complete `11`-region, `12`-parent, `73`-leaf requ
 | :--- | :--- | :--- |
 | [`001`](phases/phase-001.MD) | Foundation, `MIT` licence, `SysML` models, geometry, and checkpoint superblocks | `COMPLETED` |
 | [`002`](phases/phase-002.MD) | `BLAKE3` Merkle integrity, `ChaCha20-Poly1305` `AEAD`, key zeroing, and `GF(256)` parity | `COMPLETED` |
-| [`003`](phases/phase-003.MD) | Multi-device `VDEV` pools, split profiles, `RAID-Z3`, and live resilvering | `PLANNED` |
+| [`003`](phases/phase-003.MD) | Multi-device `VDEV` pools, split profiles, `RAID-Z3`, and live resilvering | `COMPLETED` |
 | [`004`](phases/phase-004.MD) | Shadow-paged `CoW` `B+tree` engine, refcounted extents, and `4 MB` `ARC` cache | `PLANNED` |
 | [`005`](phases/phase-005.MD) | `POSIX.1-2024` inodes, `B+tree` directories, subvolume portals, and reflinks | `PLANNED` |
 | [`006`](phases/phase-006.MD) | Bootable `GPT` partition, `UEFI` reader, Boot Environments, and rootfs handoff | `PLANNED` |

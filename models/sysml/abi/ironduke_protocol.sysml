@@ -1,5 +1,5 @@
 package IronDukeAbiProtocol {
-    doc /* Normative ABI opcodes, Phase 001 disk constants, and Phase 002 security constants. */
+    doc /* Normative ABI opcodes, disk constants, security constants, and Phase 003 RAID constants. */
     private import ScalarValues::*;
 
     part def IronDukeOps {
@@ -75,8 +75,20 @@ package IronDukeAbiProtocol {
         attribute kMaxParityShards : Integer = 3;
     }
 
+    part def VdevTopologyConstants {
+        doc /* Fixed pool device limits, UUID width, and label wire size matching VdevPoolTopology.hpp. */
+        attribute kMaxPoolDevices : Integer = 16;
+        attribute kUuidBytes : Integer = 16;
+        attribute kVdevUuidLabelBytes : Integer = 96;
+    }
+
+    part def ResilverConstants {
+        doc /* Fixed live resilver batch cap matching LiveResilverEngine.hpp. */
+        attribute kMaxResilverBatchStripes : Integer = 64;
+    }
+
     part def IronDukeAbiBundle {
-        doc /* Wired ABI container uniting reserved opcodes, disk constants, and security constants. */
+        doc /* Wired ABI container uniting opcodes, disk, security, and RAID constants. */
         part ops : IronDukeOps;
         part geometry : DiskGeometryConstants;
         part transport : SectorTransportConstants;
@@ -86,6 +98,8 @@ package IronDukeAbiProtocol {
         part aead : AeadConstants;
         part keyStore : KeyStoreConstants;
         part parity : ParityConstants;
+        part vdev : VdevTopologyConstants;
+        part resilver : ResilverConstants;
     }
 
     part ironDukeAbi : IronDukeAbiBundle;

@@ -1,0 +1,256 @@
+#pragma once
+
+#include "ironduke/disk/SectorTransport.hpp"
+#include "ironduke/raid/RaidProfilePolicy.hpp"
+#include "ironduke/raid/VdevPoolTopology.hpp"
+#include "ironduke/security/Blake3Hasher.hpp"
+#include "ironduke/security/MerkleVerifier.hpp"
+#include "ironduke/security/ReedSolomonParity.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/// @brief Multi-device pool topology, redundancy policy, mirror routing, `RAID-Z`, quorum, and resilvering.
+namespace ironduke::raid {
+
+/// @brief Outcome codes emitted by full-stripe copy-on-write `RAID-Z` operations.
+/// @satisfies REQ-ID-012-04
+enum class RaidZStatus : uint8_t {
+    /// @brief Full-stripe write or verified read completed with zero faults.
+    Ok = 0U,
+    /// @brief Missing or corrupt shards were reconstructed and re-verified cleanly.
+    Reconstructed = 1U,
+    /// @brief Profile or member count did not form a valid `RAID-Z` group.
+    InvalidProfile = 2U,
+    /// @brief One or more member buffers were missing or offline on write.
+    NullShard = 3U,
+    /// @brief Partial write or stale generation rejected to prevent write holes.
+    WriteHoleRejected = 4U,
+    /// @brief Failed shard count exceeded the configured parity limit.
+    TooManyFailures = 5U,
+};
+
+/// @brief State and buffers describing one full-stripe `RAID-Z1`/`Z2`/`Z3` group.
+/// @satisfies REQ-ID-012-04
+struct RaidZStripe {
+    /// @brief Active parity profile (`RaidZ1`, `RaidZ2`, or `RaidZ3`).
+    RaidProfile profile { RaidProfile::RaidZ1 };
+    /// @brief Total member drives spanning this stripe (`2..16`).
+    uint8_t memberCount { 0U };
+    /// @brief Logical stripe index driving parity rotation.
+    uint64_t stripeIndex { 0ULL };
+    /// @brief Highest durably committed generation for this stripe.
+    uint64_t committedGeneration { 0ULL };
+    /// @brief Expected Merkle pointers for each logical data shard.
+    security::ParentPointer dataPointers[security::kMaxDataShards] { };
+    /// @brief Expected `BLAKE3` digests for each logical parity shard.
+    security::Digest256 parityDigests[security::kMaxParityShards] { };
+    /// @brief Non-owning `4096 B` buffers indexed by member slot.
+    disk::BlockBuffer* memberBuffers[kMaxPoolDevices] { };
+    /// @brief Flags marking which member slots are online.
+    bool memberOnline[kMaxPoolDevices] { };
+};
+
+/// @brief Derive Reed-Solomon data and parity shard counts for a `RAID-Z` group.
+/// @satisfies REQ-ID-012-04
+/// @param profile `RAID-Z` profile (`RaidZ1`, `RaidZ2`, or `RaidZ3`).
+/// @param memberCount Total drives spanning the stripe.
+/// @param outConfig Destination `ParityConfig` record.
+/// @return True when profile and member count form a valid parity group.
+[[nodiscard]] constexpr bool parityConfigForRaidZ(
+    RaidProfile profile, uint8_t memberCount, security::ParityConfig& outConfig) noexcept
+{
+    if (!isRaidZProfile(profile) || !isProfileCompatible(profile, memberCount)) {
+        return false;
+    }
+    const uint8_t parity   = parityShardsForProfile(profile);
+    outConfig.parityShards = parity;
+    outConfig.dataShards   = static_cast<uint8_t>(memberCount - parity);
+    return security::validateParityConfig(outConfig);
+}
+
+/// @brief Map a logical stripe shard onto its rotated physical member slot.
+/// @satisfies REQ-ID-012-04
+/// @param stripeIndex Logical stripe number driving left-symmetric rotation.
+/// @param memberCount Total drives in the `RAID-Z` group.
+/// @param logicalShard Zero-based data or parity shard index.
+/// @return Physical member slot index within `0..memberCount-1`.
+[[nodiscard]] constexpr uint8_t memberIndexForShard(
+    uint64_t stripeIndex, uint8_t memberCount, uint8_t logicalShard) noexcept
+{
+    if (memberCount == 0U) {
+        return 0U;
+    }
+    const uint64_t m64    = static_cast<uint64_t>(memberCount);
+    const uint64_t base   = stripeIndex % m64;
+    const uint64_t shard  = static_cast<uint64_t>(logicalShard) % m64;
+    const uint64_t sum    = base + shard;
+    const uint64_t result = (sum >= m64) ? (sum - m64) : sum;
+    return static_cast<uint8_t>(result);
+}
+
+/// @brief Bind rotated physical member buffers into a `StripeView`.
+/// @satisfies REQ-ID-012-04
+/// @param stripe Source `RAID-Z` stripe state.
+/// @param cfg Derived Reed-Solomon shard configuration.
+/// @param outView Destination `StripeView` bound to rotated member pointers.
+/// @return True when every member buffer pointer is non-null.
+[[nodiscard]] constexpr bool bindRaidZView(
+    const RaidZStripe& stripe, const security::ParityConfig& cfg, security::StripeView& outView) noexcept
+{
+    outView = security::StripeView { };
+    for (uint8_t d = 0U; d < cfg.dataShards; ++d) {
+        const uint8_t m = memberIndexForShard(stripe.stripeIndex, stripe.memberCount, d);
+        if (stripe.memberBuffers[m] == nullptr) {
+            return false;
+        }
+        outView.dataBlocks[d]  = stripe.memberBuffers[m];
+        outView.dataPresent[d] = stripe.memberOnline[m];
+    }
+    for (uint8_t p = 0U; p < cfg.parityShards; ++p) {
+        const uint8_t m
+            = memberIndexForShard(stripe.stripeIndex, stripe.memberCount, static_cast<uint8_t>(cfg.dataShards + p));
+        if (stripe.memberBuffers[m] == nullptr) {
+            return false;
+        }
+        outView.parityBlocks[p]  = stripe.memberBuffers[m];
+        outView.parityPresent[p] = stripe.memberOnline[m];
+    }
+    return true;
+}
+
+/// @brief Validate full-stripe input buffers and online flags before committing parity.
+/// @satisfies REQ-ID-012-04
+/// @param cfg Derived Reed-Solomon configuration.
+/// @param plainData Input block pointer array.
+/// @param view Bound rotated `StripeView`.
+/// @return True when all data and parity buffers are non-null and online.
+[[nodiscard]] constexpr bool stageFullStripeData(
+    const security::ParityConfig& cfg, const disk::BlockBuffer* const* plainData, security::StripeView& view) noexcept
+{
+    for (uint8_t d = 0U; d < cfg.dataShards; ++d) {
+        if ((plainData[d] == nullptr) || !view.dataPresent[d]) {
+            return false;
+        }
+        *view.dataBlocks[d] = *plainData[d];
+    }
+    for (uint8_t p = 0U; p < cfg.parityShards; ++p) {
+        if (!view.parityPresent[p]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// @brief Commit a full-stripe copy-on-write `RAID-Z` generation without write holes.
+/// @satisfies REQ-ID-012-04
+/// @param stripe Target `RAID-Z` stripe state updated atomically on success.
+/// @param subvolumeId Owning subvolume identifier for Merkle binding.
+/// @param newGeneration Strictly increasing commit generation.
+/// @param plainData Array of `dataCount` input `4096 B` block pointers.
+/// @param dataCount Must equal `dataShards` for full-stripe commit.
+/// @return `RaidZStatus::Ok` when all data and parity shards commit cleanly.
+[[nodiscard]] constexpr RaidZStatus writeFullStripe(RaidZStripe& stripe, uint64_t subvolumeId, uint64_t newGeneration,
+    const disk::BlockBuffer* const* plainData, size_t dataCount) noexcept
+{
+    security::ParityConfig cfg { };
+    if (!parityConfigForRaidZ(stripe.profile, stripe.memberCount, cfg)) {
+        return RaidZStatus::InvalidProfile;
+    }
+    if ((plainData == nullptr) || (dataCount != cfg.dataShards) || (newGeneration == 0ULL)
+        || (newGeneration <= stripe.committedGeneration)) {
+        return RaidZStatus::WriteHoleRejected;
+    }
+    security::StripeView view { };
+    if (!bindRaidZView(stripe, cfg, view) || !stageFullStripeData(cfg, plainData, view)) {
+        return RaidZStatus::NullShard;
+    }
+    if (security::encodeParity(cfg, view) != security::ParityStatus::Ok) {
+        return RaidZStatus::NullShard;
+    }
+    for (uint8_t d = 0U; d < cfg.dataShards; ++d) {
+        const security::BlockIdentity id { subvolumeId, (stripe.stripeIndex * cfg.dataShards) + d, newGeneration };
+        stripe.dataPointers[d]
+            = security::ParentPointer { id, security::computeBlockMerkleDigest(*view.dataBlocks[d], id) };
+    }
+    for (uint8_t p = 0U; p < cfg.parityShards; ++p) {
+        stripe.parityDigests[p] = security::hashBlock(*view.parityBlocks[p]);
+    }
+    stripe.committedGeneration = newGeneration;
+    return RaidZStatus::Ok;
+}
+
+/// @brief Verify all online data and parity shards inside `ioView` and flag failures.
+/// @satisfies REQ-ID-012-04
+/// @param stripe Source `RAID-Z` stripe holding expected Merkle digests.
+/// @param cfg Derived Reed-Solomon shard configuration.
+/// @param ioView Bound `StripeView` whose presence flags are cleared on mismatch.
+/// @param outFailedShards Output total count of offline or corrupt shards.
+inline void verifyRaidZShards(const RaidZStripe& stripe, const security::ParityConfig& cfg,
+    security::StripeView& ioView, uint8_t& outFailedShards) noexcept
+{
+    outFailedShards = 0U;
+    for (uint8_t d = 0U; d < cfg.dataShards; ++d) {
+        if (!ioView.dataPresent[d]) {
+            ++outFailedShards;
+            continue;
+        }
+        disk::BlockBuffer scratch { };
+        const security::VerifyStatus st = security::verifyBlock(
+            *ioView.dataBlocks[d], stripe.dataPointers[d], stripe.dataPointers[d].identity, scratch);
+        security::volatileZero(scratch.bytes, sizeof(scratch.bytes));
+        if (st != security::VerifyStatus::Ok) {
+            ioView.dataPresent[d] = false;
+            ++outFailedShards;
+        }
+    }
+    for (uint8_t p = 0U; p < cfg.parityShards; ++p) {
+        if (!ioView.parityPresent[p]) {
+            ++outFailedShards;
+            continue;
+        }
+        const security::Digest256 actual = security::hashBlock(*ioView.parityBlocks[p]);
+        if (!security::constantTimeDigestEqual(actual, stripe.parityDigests[p])) {
+            ioView.parityPresent[p] = false;
+            ++outFailedShards;
+        }
+    }
+}
+
+/// @brief Read a `RAID-Z` stripe, reconstructing up to three failed or corrupt shards.
+/// @satisfies REQ-ID-012-04
+/// @param stripe Target `RAID-Z` stripe buffers and digests.
+/// @param outReconstructedShards Output count of restored shards.
+/// @return `Ok`, `Reconstructed`, or fail-closed error status.
+[[nodiscard]] inline RaidZStatus readReconstructed(RaidZStripe& stripe, uint8_t& outReconstructedShards) noexcept
+{
+    outReconstructedShards = 0U;
+    security::ParityConfig cfg { };
+    if (!parityConfigForRaidZ(stripe.profile, stripe.memberCount, cfg)) {
+        return RaidZStatus::InvalidProfile;
+    }
+    security::StripeView view { };
+    if (!bindRaidZView(stripe, cfg, view)) {
+        return RaidZStatus::NullShard;
+    }
+    uint8_t failed = 0U;
+    verifyRaidZShards(stripe, cfg, view, failed);
+    if (failed == 0U) {
+        return RaidZStatus::Ok;
+    }
+    if (failed > cfg.parityShards) {
+        return RaidZStatus::TooManyFailures;
+    }
+    if (security::reconstructShards(cfg, view) != security::ParityStatus::Ok) {
+        return RaidZStatus::TooManyFailures;
+    }
+    uint8_t remaining = 0U;
+    verifyRaidZShards(stripe, cfg, view, remaining);
+    if (remaining != 0U) {
+        return RaidZStatus::TooManyFailures;
+    }
+    outReconstructedShards = failed;
+    return RaidZStatus::Reconstructed;
+}
+
+} // namespace ironduke::raid

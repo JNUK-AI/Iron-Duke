@@ -1,5 +1,5 @@
 package IronDukeArchitecture {
-    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 and Phase 002. */
+    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 003. */
     private import ScalarValues::*;
 
     part def ModuleDagSpec {
@@ -36,11 +36,26 @@ package IronDukeArchitecture {
         port keyPort : KeySlotPort;
     }
 
+    port def VdevMemberPort {
+        doc /* Port binding per-device VDEV UUID labels and member health signals up to 16 drives. */
+    }
+
+    port def StripeIoPort {
+        doc /* Port routing mirrored and RAID-Z full-stripe copy-on-write transfers. */
+    }
+
+    part def RaidModule {
+        doc /* Multi-device VDEV topology, split redundancy policy, mirror router, RAID-Z3 parity, degraded quorum, and live resilvering. */
+        port vdevPort : VdevMemberPort;
+        port stripePort : StripeIoPort;
+    }
+
     part def IronDukePhase001System {
-        doc /* Top-level composition wiring the architecture DAG, disk module, and security module. */
+        doc /* Top-level composition wiring the architecture DAG, disk, security, and RAID modules. */
         part dag : ModuleDagSpec;
         part disk : DiskModule;
         part security : SecurityModule;
+        part raid : RaidModule;
     }
 
     part ironDukePhase001 : IronDukePhase001System;

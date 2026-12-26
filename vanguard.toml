@@ -19,13 +19,13 @@ inline_req_roots = ["include"]
 inline_req_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 satisfies_id_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 module_path_regex = "(?:^|/)include/ironduke/([a-z0-9_]+)/"
-ratcheted_modules = ["disk", "security"]
+ratcheted_modules = ["disk", "security", "raid"]
 strict_symbol_component_match = true
 strict_tcb_paths = true
 tcb_files = ["verification/TCB.md"]
 tcb_path_regex = "TCB_FILE:\\s*`([^`]+)`"
 normative_ref_fields = ["standard", "volume", "clause", "normType", "uri"]
-valid_planned_phases = ["Phase 3", "Phase 4", "Phase 5", "Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10", "Phase 11", "Phase 12"]
+valid_planned_phases = ["Phase 4", "Phase 5", "Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10", "Phase 11", "Phase 12"]
 require_planned_evidence = true
 
 [granularity]
@@ -110,6 +110,23 @@ sysml_part = "ParityConstants"
 cpp_file = "include/ironduke/security/ReedSolomonParity.hpp"
 constexpr = ["kMaxDataShards", "kMaxParityShards"]
 
+[[abi.constants]]
+label = "VdevTopologyConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "VdevTopologyConstants"
+cpp_file = "include/ironduke/raid/VdevPoolTopology.hpp"
+constexpr = ["kMaxPoolDevices", "kUuidBytes", "kVdevUuidLabelBytes"]
+
+[abi.constants.sizeof]
+kVdevUuidLabelBytes = "VdevUuidLabel"
+
+[[abi.constants]]
+label = "ResilverConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "ResilverConstants"
+cpp_file = "include/ironduke/raid/LiveResilverEngine.hpp"
+constexpr = ["kMaxResilverBatchStripes"]
+
 [proofs]
 smt_dirs = ["verification/smt"]
 tla_dirs = ["verification/tla"]
@@ -154,7 +171,7 @@ project_roots = ["include"]
 
 [[doxygen.ast_profiles]]
 name = "phase001"
-umbrella_header_dirs = ["include/ironduke/disk", "include/ironduke/security"]
+umbrella_header_dirs = ["include/ironduke/disk", "include/ironduke/security", "include/ironduke/raid"]
 flags = ["-std=c++23", "-I{source_root}/include"]
 
 [ste100]
@@ -237,6 +254,12 @@ sources = ["tests/host/TestPhase002Security.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 
+[[sanitisers.test_suites]]
+name = "ironduke_phase003_asan"
+sources = ["tests/host/TestPhase003Raid.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+
 [[sanitisers.fuzz_targets]]
 name = "fuzz_superblock_wire"
 source = "tests/fuzz/FuzzSuperblockWire.cpp"
@@ -248,6 +271,12 @@ name = "fuzz_security_codecs"
 source = "tests/fuzz/FuzzSecurityCodecs.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=4160", "-seed=29", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_raid_labels_and_stripes"
+source = "tests/fuzz/FuzzRaidLabelsAndStripes.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=4160", "-seed=37", "-timeout=5"]
 
 [testing]
 profile = "full"
@@ -360,6 +389,47 @@ driver = "command"
 cmd = ["{build_dir}/ironduke_phase002_tests", "--gtest_filter=*Phase002Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run = 2
+
+[[testing.gates]]
+id = "unit_raid"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase003_tests", "--gtest_filter=*Phase003Unit*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 4
+
+[[testing.gates]]
+id = "integration_raid_pool"
+category = "integration"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase003_tests", "--gtest_filter=*Phase003Integration*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "system_raid_degraded"
+category = "system"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase003_tests", "--gtest_filter=*Phase003System*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "perf_raid_resilver"
+category = "performance"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase003_tests", "--gtest_filter=*Phase003Perf*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+max_rss_kb = 65536
+
+[[testing.gates]]
+id = "resilience_raid_faults"
+category = "resilience"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase003_tests", "--gtest_filter=*Phase003Fault*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
 
 [[testing.waivers]]
 category = "smoke"

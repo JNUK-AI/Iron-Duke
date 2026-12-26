@@ -1,5 +1,5 @@
 package IronDukeVerification {
-    doc /* Formal verification traces linking disk and security requirements to headers, proofs, and tests. */
+    doc /* Formal verification traces linking disk, security, and RAID requirements to headers, proofs, and tests. */
     private import VanguardNormative::*;
 
     verification def VerifyAtomicDiskSubstrate {
@@ -261,6 +261,122 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase002Security.cpp";
             testCategories = "unit, resilience, integration, system, coverage";
             testTargets = "unit_security, resilience_rs_scrub, integration_security_scrub, system_online_scrub, coverage_gcov";
+        }
+    }
+
+    verification def VerifyMultiDevicePoolsAndSelfHealingRaid {
+        doc /* Parent trace covering VDEV pools, split profiles, mirror routing, RAID-Z3 parity, degraded quorum, and live resilvering. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-012";
+            subsystem = "Raid";
+            status = "verified";
+            targetPhase = "Phase 3";
+            component = "include/ironduke/raid/VdevPoolTopology.hpp, include/ironduke/raid/RaidProfilePolicy.hpp, include/ironduke/raid/MirrorStripeRouter.hpp, include/ironduke/raid/RaidZParityEngine.hpp, include/ironduke/raid/DegradedPoolController.hpp, include/ironduke/raid/LiveResilverEngine.hpp";
+            tlaModel = "verification/tla/RaidPoolResilver.tla";
+            runtimeTest = "tests/host/TestPhase003Raid.cpp";
+            testCategories = "unit, integration, system, fuzz, performance, resilience, coverage";
+            testTargets = "unit_raid, integration_raid_pool, system_raid_degraded, fuzz_sanitisers, perf_raid_resilver, resilience_raid_faults, coverage_gcov";
+        }
+    }
+
+    verification def VerifyOrderIndependentVdevPoolTopology {
+        doc /* Verifies order-independent assembly of up to 16 drives using verified VDEV UUID labels. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-012-01";
+            parentRequirementId = "REQ-ID-012";
+            subsystem = "Raid";
+            status = "verified";
+            targetPhase = "Phase 3";
+            component = "include/ironduke/raid/VdevPoolTopology.hpp";
+            smtProof = "verification/smt/REQ-ID-012-01.py";
+            tlaModel = "verification/tla/RaidPoolResilver.tla";
+            runtimeTest = "tests/host/TestPhase003Raid.cpp";
+            testCategories = "unit, integration, resilience, fuzz, coverage";
+            testTargets = "unit_raid, integration_raid_pool, resilience_raid_faults, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifySplitMetadataDataProfilePolicy {
+        doc /* Verifies decoupled metadata and data redundancy policy across all eight RAID profiles. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-012-02";
+            parentRequirementId = "REQ-ID-012";
+            subsystem = "Raid";
+            status = "verified";
+            targetPhase = "Phase 3";
+            component = "include/ironduke/raid/RaidProfilePolicy.hpp";
+            smtProof = "verification/smt/REQ-ID-012-02.py";
+            bmcProof = "verification/bmc/RaidParityBmc.cpp";
+            runtimeTest = "tests/host/TestPhase003Raid.cpp";
+            testCategories = "unit, integration, coverage";
+            testTargets = "unit_raid, integration_raid_pool, coverage_gcov";
+        }
+    }
+
+    verification def VerifySelfHealingMirrorStripeRouter {
+        doc /* Verifies extent routing and BLAKE3 peer healing across Single, JBOD, RAID-0, RAID-1, and RAID-10. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-012-03";
+            parentRequirementId = "REQ-ID-012";
+            subsystem = "Raid";
+            status = "verified";
+            targetPhase = "Phase 3";
+            component = "include/ironduke/raid/MirrorStripeRouter.hpp";
+            smtProof = "verification/smt/REQ-ID-012-03.py";
+            bmcProof = "verification/bmc/RaidParityBmc.cpp";
+            runtimeTest = "tests/host/TestPhase003Raid.cpp";
+            testCategories = "unit, resilience, performance, coverage";
+            testTargets = "unit_raid, resilience_raid_faults, perf_raid_resilver, coverage_gcov";
+        }
+    }
+
+    verification def VerifyFullStripeRaidZParityEngine {
+        doc /* Verifies full-stripe copy-on-write RAID-Z1, RAID-Z2, and RAID-Z3 writes and shard recovery. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-012-04";
+            parentRequirementId = "REQ-ID-012";
+            subsystem = "Raid";
+            status = "verified";
+            targetPhase = "Phase 3";
+            component = "include/ironduke/raid/RaidZParityEngine.hpp";
+            smtProof = "verification/smt/REQ-ID-012-04.py";
+            bmcProof = "verification/bmc/RaidParityBmc.cpp";
+            runtimeTest = "tests/host/TestPhase003Raid.cpp";
+            testCategories = "unit, resilience, fuzz, performance, coverage";
+            testTargets = "unit_raid, resilience_raid_faults, fuzz_sanitisers, perf_raid_resilver, coverage_gcov";
+        }
+    }
+
+    verification def VerifyDegradedQuorumPoolController {
+        doc /* Verifies degraded pool quorum for online I/O and UEFI boot with fail-closed limits. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-012-05";
+            parentRequirementId = "REQ-ID-012";
+            subsystem = "Raid";
+            status = "verified";
+            targetPhase = "Phase 3";
+            component = "include/ironduke/raid/DegradedPoolController.hpp";
+            smtProof = "verification/smt/REQ-ID-012-05.py";
+            tlaModel = "verification/tla/RaidPoolResilver.tla";
+            runtimeTest = "tests/host/TestPhase003Raid.cpp";
+            testCategories = "unit, resilience, system, coverage";
+            testTargets = "unit_raid, resilience_raid_faults, system_raid_degraded, coverage_gcov";
+        }
+    }
+
+    verification def VerifyMerkleGuidedLiveResilverEngine {
+        doc /* Verifies bounded live resilvering that rebuilds allocated extents while skipping free stripes. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-012-06";
+            parentRequirementId = "REQ-ID-012";
+            subsystem = "Raid";
+            status = "verified";
+            targetPhase = "Phase 3";
+            component = "include/ironduke/raid/LiveResilverEngine.hpp";
+            tlaModel = "verification/tla/RaidPoolResilver.tla";
+            runtimeTest = "tests/host/TestPhase003Raid.cpp";
+            testCategories = "unit, resilience, integration, system, performance, coverage";
+            testTargets = "unit_raid, resilience_raid_faults, integration_raid_pool, system_raid_degraded, perf_raid_resilver, coverage_gcov";
         }
     }
 }

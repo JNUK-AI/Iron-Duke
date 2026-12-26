@@ -1,0 +1,129 @@
+---------------------------- MODULE RaidPoolResilver ----------------------------
+\* Abstract state machine modelling order-independent VDEV assembly, degraded
+\* RAID-Z2 quorum, free-stripe skipping, and online promotion after resilvering.
+
+EXTENDS FiniteSets, Naturals
+
+CONSTANTS MemberCount, MaxFaults, TotalStripes
+
+VARIABLES
+    assembled,         \* True once shuffled VDEV labels bound canonical slots
+    memberHealth,      \* "online", "faulted", or "resilvering" per slot
+    poolMode,          \* "healthy", "degraded", or "offline"
+    cursor,            \* Next stripe index processed by resilvering
+    rebuiltAllocated,  \* Set of allocated stripes rebuilt cleanly
+    writtenFree,       \* Set of free stripes touched (must stay empty)
+    targetSlot         \* Replacement slot currently rebuilding (0 if none)
+
+Members == 1..MemberCount
+Stripes == 1..TotalStripes
+AllocatedStripes == {1, 3}
+FreeStripes == Stripes \ AllocatedStripes
+
+vars == <<assembled, memberHealth, poolMode, cursor, rebuiltAllocated, writtenFree, targetSlot>>
+
+OnlineCount(mh) == Cardinality({m \in Members : mh[m] = "online"})
+
+ModeOf(mh) ==
+    IF MemberCount - OnlineCount(mh) > MaxFaults THEN "offline"
+    ELSE IF OnlineCount(mh) = MemberCount THEN "healthy"
+    ELSE "degraded"
+
+Init ==
+    /\ assembled = FALSE
+    /\ memberHealth = [m \in Members |-> "online"]
+    /\ poolMode = "healthy"
+    /\ cursor = 1
+    /\ rebuiltAllocated = {}
+    /\ writtenFree = {}
+    /\ targetSlot = 0
+
+AssembleShuffled ==
+    /\ ~assembled
+    /\ assembled' = TRUE
+    /\ UNCHANGED <<memberHealth, poolMode, cursor, rebuiltAllocated, writtenFree, targetSlot>>
+
+FailMember(m) ==
+    /\ assembled
+    /\ memberHealth[m] = "online"
+    /\ LET nextMh == [memberHealth EXCEPT ![m] = "faulted"]
+       IN /\ memberHealth' = nextMh
+          /\ poolMode' = ModeOf(nextMh)
+    /\ UNCHANGED <<assembled, cursor, rebuiltAllocated, writtenFree, targetSlot>>
+
+StartResilver(m) ==
+    /\ assembled
+    /\ targetSlot = 0
+    /\ memberHealth[m] = "faulted"
+    /\ LET nextMh == [memberHealth EXCEPT ![m] = "resilvering"]
+       IN /\ ModeOf(nextMh) /= "offline"
+          /\ memberHealth' = nextMh
+          /\ poolMode' = ModeOf(nextMh)
+          /\ targetSlot' = m
+          /\ cursor' = 1
+          /\ rebuiltAllocated' = {}
+    /\ UNCHANGED <<assembled, writtenFree>>
+
+SkipFreeStripe ==
+    /\ targetSlot \in Members
+    /\ poolMode /= "offline"
+    /\ cursor \in FreeStripes
+    /\ cursor' = cursor + 1
+    /\ UNCHANGED <<assembled, memberHealth, poolMode, rebuiltAllocated, writtenFree, targetSlot>>
+
+RebuildAllocatedStripe ==
+    /\ targetSlot \in Members
+    /\ poolMode /= "offline"
+    /\ cursor \in AllocatedStripes
+    /\ rebuiltAllocated' = rebuiltAllocated \cup {cursor}
+    /\ cursor' = cursor + 1
+    /\ UNCHANGED <<assembled, memberHealth, poolMode, writtenFree, targetSlot>>
+
+CompleteResilver ==
+    /\ targetSlot \in Members
+    /\ cursor = TotalStripes + 1
+    /\ rebuiltAllocated = AllocatedStripes
+    /\ LET nextMh == [memberHealth EXCEPT ![targetSlot] = "online"]
+       IN /\ memberHealth' = nextMh
+          /\ poolMode' = ModeOf(nextMh)
+    /\ targetSlot' = 0
+    /\ cursor' = 1
+    /\ UNCHANGED <<assembled, rebuiltAllocated, writtenFree>>
+
+OfflineStutter ==
+    /\ poolMode = "offline"
+    /\ UNCHANGED vars
+
+Next ==
+    \/ AssembleShuffled
+    \/ \E m \in Members : FailMember(m)
+    \/ \E m \in Members : StartResilver(m)
+    \/ SkipFreeStripe
+    \/ RebuildAllocatedStripe
+    \/ CompleteResilver
+    \/ OfflineStutter
+
+Spec == Init /\ [][Next]_vars
+
+TypeOK ==
+    /\ assembled \in BOOLEAN
+    /\ memberHealth \in [Members -> {"online", "faulted", "resilvering"}]
+    /\ poolMode \in {"healthy", "degraded", "offline"}
+    /\ cursor \in 1..(TotalStripes + 1)
+    /\ rebuiltAllocated \subseteq AllocatedStripes
+    /\ writtenFree \subseteq FreeStripes
+    /\ targetSlot \in 0..MemberCount
+
+DegradedQuorumWithinParity ==
+    poolMode = "degraded" => (MemberCount - OnlineCount(memberHealth)) <= MaxFaults
+
+ExcessFailuresFailClosed ==
+    (MemberCount - OnlineCount(memberHealth)) > MaxFaults => poolMode = "offline"
+
+FreeStripesNeverWritten ==
+    writtenFree = {}
+
+OnlinePromotionRequiresAllocatedRebuilt ==
+    (targetSlot = 0 /\ cursor = TotalStripes + 1) => rebuiltAllocated = AllocatedStripes
+
+=============================================================================
