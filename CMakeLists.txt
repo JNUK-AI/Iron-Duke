@@ -1,0 +1,35 @@
+cmake_minimum_required(VERSION 3.24)
+project(ironduke LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+enable_testing()
+find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+find_package(GTest REQUIRED)
+
+add_library(ironduke INTERFACE)
+target_include_directories(ironduke INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+add_executable(ironduke_phase001_tests tests/host/TestPhase001Disk.cpp)
+target_link_libraries(ironduke_phase001_tests PRIVATE ironduke GTest::gtest GTest::gtest_main)
+target_compile_options(ironduke_phase001_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME unit_phase001_disk COMMAND ironduke_phase001_tests)
+
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/Doxyfile.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/Doxyfile"
+    @ONLY
+)
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
+vanguard_register_gates(
+    VANGUARD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/vanguard"
+    CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/vanguard.toml"
+    ENABLE_DAG
+    ENABLE_TEST_MATRIX
+    ENABLE_COMMIT_REPORT
+    ENABLE_CODE_STANDARDS
+)

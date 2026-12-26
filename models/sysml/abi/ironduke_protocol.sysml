@@ -1,0 +1,63 @@
+package IronDukeAbiProtocol {
+    doc /* Normative ABI opcodes and Phase 001 disk layout constants for Iron Duke. */
+    private import ScalarValues::*;
+
+    part def IronDukeOps {
+        doc /* Reserved IronDukeOp wire opcodes inside 0x701 to 0x7FF above VictoriOS DisplayOp. */
+        attribute MountVolume : Integer = 1793; // 0x701
+        attribute OpenNode : Integer = 1794; // 0x702
+        attribute ReadBytes : Integer = 1795; // 0x703
+        attribute WriteBytes : Integer = 1796; // 0x704
+        attribute CloseNode : Integer = 1797; // 0x705
+        attribute StatNode : Integer = 1798; // 0x706
+        attribute MutateNamespace : Integer = 1799; // 0x707
+        attribute CreateSubvolume : Integer = 1800; // 0x708
+        attribute CaptureSnapshot : Integer = 1801; // 0x709
+        attribute RollbackSubvolume : Integer = 1802; // 0x70a
+        attribute ReflinkClone : Integer = 1803; // 0x70b
+        attribute MapTensorWindow : Integer = 1804; // 0x70c
+        attribute AppendProvenance : Integer = 1805; // 0x70d
+        attribute QueryVectorTopK : Integer = 1806; // 0x70e
+        attribute ScrubBatch : Integer = 1807; // 0x70f
+        attribute Shutdown : Integer = 2047; // 0x7ff
+    }
+
+    part def DiskGeometryConstants {
+        doc /* Fixed logical block size and volume block bounds matching DiskGeometry.hpp. */
+        attribute kBlockBytes : Integer = 4096;
+        attribute kMinVolumeBlocks : Integer = 256;
+        attribute kMaxVolumeBlocks : Integer = 68719476736;
+    }
+
+    part def SectorTransportConstants {
+        doc /* Fixed sector framing limits matching SectorTransport.hpp. */
+        attribute kSectorsPerBlock : Integer = 8;
+        attribute kMaxIpcTransferBytes : Integer = 7680;
+        attribute kBlockBufferBytes : Integer = 4096;
+    }
+
+    part def SuperblockRingConstants {
+        doc /* Fixed leading boot pad and ring slot layout matching SuperblockRing.hpp. */
+        attribute kBootPadBlocks : Integer = 16;
+        attribute kPrimarySlotBase : Integer = 16;
+        attribute kRingSlotCount : Integer = 4;
+    }
+
+    part def SuperblockWireConstants {
+        doc /* Fixed superblock version, digest size, and block byte size matching SuperblockWire.hpp. */
+        attribute kFormatVersion : Integer = 1;
+        attribute kSuperblockDigestBytes : Integer = 32;
+        attribute kSuperblockBytes : Integer = 4096;
+    }
+
+    part def IronDukeAbiBundle {
+        doc /* Wired ABI container uniting reserved opcodes and Phase 001 disk constants. */
+        part ops : IronDukeOps;
+        part geometry : DiskGeometryConstants;
+        part transport : SectorTransportConstants;
+        part ring : SuperblockRingConstants;
+        part superblock : SuperblockWireConstants;
+    }
+
+    part ironDukeAbi : IronDukeAbiBundle;
+}

@@ -1,0 +1,30 @@
+# Agent Engineering Guide
+
+This guide defines mandatory rules for contributors and automated agents working on **Iron Duke**. The project delivers an `MIT`-licensed, formally verified `C++23` Copy-on-Write (`CoW`) filesystem driven by `SysML` v2 and `Vanguard`.
+
+## Mandatory Engineering Rules
+
+- **Model-First `SysML` v2:** Update `models/sysml/` before adding or changing headers. Add direct `doc /* ... */` text to every `package` and `def`, and wire every definition to a usage.
+- **Normative Citations:** Tag every `requirement def` with `@NormativeRef` (`standard`, `volume`, `clause`, `normType`, `uri`) pointing to `docs/ironduke-standard.md`.
+- **Zero Host `STL` in Core Headers:** Include only `<stddef.h>`, `<stdint.h>`, and sibling `ironduke/` headers inside `include/ironduke/`.
+- **Zero `Ring-0` Growth:** Keep all storage logic, `RAID` pools, cryptography, boot readers, and `ironduke.elf` outside `VictoriOS` `Ring-0`.
+- **Formal Proofs:** Pair requirements with `Z3` `SMT` (`unsat`, `sat`, mutant `sat`), `TLA+`/`TLC`, or `ESBMC` (`VANGUARD_VACUITY_PROBE`) proofs.
+- **Clean Code and `MISRA C++:2023`:** Follow `tools/vanguard/rules/CODING_STANDARDS.md`. Keep functions `<= 50` lines, `<= 5` parameters, `<= 4` nesting levels, and `<= 12` complexity. Match namespaces to directory paths.
+- **Acyclic `DAG`:** Keep all `include/ironduke/<module>/` headers strictly inside the `ModuleDagSpec` topological order.
+- **Doxygen and Style:** Add `///` Doxygen comments to every declaration. Write active British English `ASD-STE100` prose of `<= 25` words (`<= 20` procedural) with metric `SI` units (`B`, `kB`, `MB`, `TB`, `ms`, `s`, `Hz`).
+- **Coverage and Sanitisers:** Maintain `gcov` at `>= 90%` lines, `>= 95%` functions, and `>= 70%` branches (`>= 80%` lines and `>= 60%` branches per file). Keep `ASan`/`UBSan` and `libFuzzer` suites green.
+- **Commit Reports:** Include a `docs/reports/commits/YYYY-MM-DD-<slug>.md` report with an Executive Summary, Mermaid and `SVG` visuals, and LaTeX maths for substantive commits.
+
+## Mandatory Verification Commands
+
+```bash
+python3 tools/vanguard/vanguard.py format .
+python3 tools/vanguard/vanguard.py dag .
+python3 tools/vanguard/vanguard.py doxygen . build
+python3 tools/vanguard/vanguard.py ste100 . build
+python3 tools/vanguard/vanguard.py code-standards . build
+python3 tools/vanguard/vanguard.py coverage . build
+python3 tools/vanguard/vanguard.py sanitisers . build
+python3 tools/vanguard/vanguard.py test-matrix . build
+python3 tools/vanguard/vanguard.py sysml-verify . build
+```

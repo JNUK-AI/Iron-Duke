@@ -1,0 +1,296 @@
+[project]
+name = "ironduke"
+
+[toolchain]
+lock_file = "verification/toolchain.lock"
+
+[sysml]
+roots = ["models/sysml"]
+include_vanguard_normative = true
+stdlib_mode = "none"
+require_direct_doc = true
+require_wired_defs = true
+strict_hygiene = true
+
+[traceability]
+impl_roots = ["include"]
+extensions = [".hpp"]
+inline_req_roots = ["include"]
+inline_req_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
+satisfies_id_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
+module_path_regex = "(?:^|/)include/ironduke/([a-z0-9_]+)/"
+ratcheted_modules = ["disk"]
+strict_symbol_component_match = true
+strict_tcb_paths = true
+tcb_files = ["verification/TCB.md"]
+tcb_path_regex = "TCB_FILE:\\s*`([^`]+)`"
+normative_ref_fields = ["standard", "volume", "clause", "normType", "uri"]
+valid_planned_phases = ["Phase 2", "Phase 3", "Phase 4", "Phase 5", "Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10", "Phase 11", "Phase 12"]
+require_planned_evidence = true
+
+[granularity]
+enabled = true
+max_sentences = 1
+max_words = 25
+require_single_shall = true
+max_conjunctions = 2
+forbid_and_or = true
+enforce_ste100_on_requirements = true
+min_children_per_parent = 2
+require_leaf_symbol_binding = true
+forbid_directory_components = true
+max_components_per_leaf = 1
+max_symbols_per_leaf = 10
+
+[[abi.constants]]
+label = "DiskGeometryConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "DiskGeometryConstants"
+cpp_file = "include/ironduke/disk/DiskGeometry.hpp"
+constexpr = ["kBlockBytes", "kMinVolumeBlocks", "kMaxVolumeBlocks"]
+
+[[abi.constants]]
+label = "SectorTransportConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "SectorTransportConstants"
+cpp_file = "include/ironduke/disk/SectorTransport.hpp"
+constexpr = ["kSectorsPerBlock", "kMaxIpcTransferBytes"]
+
+[abi.constants.sizeof]
+kBlockBufferBytes = "BlockBuffer"
+
+[[abi.constants]]
+label = "SuperblockRingConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "SuperblockRingConstants"
+cpp_file = "include/ironduke/disk/SuperblockRing.hpp"
+constexpr = ["kBootPadBlocks", "kPrimarySlotBase", "kRingSlotCount"]
+
+[[abi.constants]]
+label = "SuperblockWireConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "SuperblockWireConstants"
+cpp_file = "include/ironduke/disk/SuperblockWire.hpp"
+constexpr = ["kFormatVersion", "kSuperblockDigestBytes"]
+
+[abi.constants.sizeof]
+kSuperblockBytes = "Superblock"
+
+[proofs]
+smt_dirs = ["verification/smt"]
+tla_dirs = ["verification/tla"]
+bmc_dirs = ["verification/bmc"]
+bmc_include_dirs = ["include"]
+vacuity_macro = "IRONDUKE_BMC_VACUITY_PROBE"
+vacuity_probe_id = "VANGUARD_VACUITY_PROBE"
+smt_max_mem_mb = 4096
+smt_timeout_s = 120
+tla_max_heap = "2g"
+tla_timeout_s = 180
+bmc_max_mem_mb = 6144
+bmc_timeout_s = 180
+forbid_no_unwinding_assertions = true
+unwinding_waivers = []
+
+[dag]
+sysml_file = "models/sysml/ironduke_architecture.sysml"
+spec_name = "ModuleDagSpec"
+scan_roots = ["include/ironduke"]
+include_regex = '^\\s*#\\s*include\\s+"ironduke/([^/]+)/[^"]+"'
+module_path_regex = '(?:^|/)include/ironduke/([a-z0-9_]+)/'
+extensions = [".hpp"]
+
+[format]
+style = "file"
+forbid_using_namespace = true
+
+[[format.targets]]
+dir = "include"
+extensions = [".hpp"]
+
+[[format.targets]]
+dir = "tests"
+extensions = [".cpp"]
+
+[doxygen]
+doxyfile = "Doxyfile"
+doxygen_bin = "/usr/bin/doxygen"
+compiler = "/usr/bin/clang++"
+project_roots = ["include"]
+
+[[doxygen.ast_profiles]]
+name = "phase001"
+umbrella_header_dirs = ["include/ironduke/disk"]
+flags = ["-std=c++23", "-I{source_root}/include"]
+
+[ste100]
+acronym_allowlist = "docs/acronym-allowlist.json"
+project_identifiers = ["Iron", "Duke", "IronDuke", "VictoriOS", "Vanguard", "SysML", "Doxygen", "IronDukeOp", "Btrfs", "ZFS", "BootInfo", "BootModule", "BlockDevice", "BlockBuffer", "Superblock"]
+enforce_british_english = true
+enforce_metric_si_units = true
+markdown_files = ["README.md", "AGENTS.md", "PLAN.md", "docs/ironduke-standard.md", "verification/TCB.md"]
+markdown_dirs = ["phases", "docs/reports"]
+sysml_doc_roots = ["models/sysml"]
+python_roots = ["verification/smt"]
+
+[[ste100.comment_targets]]
+dir = "include"
+extensions = [".hpp"]
+
+[code_standards]
+cpp_roots = ["include"]
+python_roots = ["verification/smt"]
+include_dirs = ["include"]
+exclude_globs = ["**/build/**", "**/__pycache__/**", "**/.cache/**", "tools/vanguard/**", "**/verification/bmc/**", "**/tests/**"]
+cpp_standard = "c++23"
+clang_bin = "/usr/bin/clang++"
+clang_ast_backend = "libclang"
+require_clang_ast = true
+use_clang_ast = true
+enforce_namespace_matches_directory = true
+namespace_strip_prefix = "ironduke"
+architecture_sysml = "models/sysml/ironduke_architecture.sysml"
+py_max_file_lines = 800
+cpp_max_file_lines = 800
+py_max_function_lines = 50
+cpp_max_function_lines = 50
+cpp_max_parameters = 5
+cpp_max_nesting_depth = 4
+cpp_max_cyclomatic_complexity = 12
+enforce_in_sysml_verify = true
+
+[commit_report]
+report_dir = "docs/reports/commits"
+require_iso_date_prefix = true
+require_commit_date_match = true
+require_executive_summary_first = true
+min_visual_aides = 2
+require_math_expressions = true
+enforce_british_english = true
+enforce_metric_si_units = true
+enforce_in_sysml_verify = true
+
+[coverage]
+compiler = "/usr/bin/g++"
+test_glob = "tests/host/*.cpp"
+include_dirs = ["include"]
+flags = ["-std=c++23", "--coverage", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-Wpedantic"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+scope_dir = "include/ironduke"
+min_line_pct = 90.0
+min_function_pct = 95.0
+min_branch_pct = 70.0
+min_file_line_pct = 80.0
+min_file_branch_pct = 60.0
+timeout_s = 120.0
+binary_name = "ironduke_host_cov"
+
+[sanitisers]
+compiler = "/usr/bin/clang++"
+timeout_s = 120.0
+require_all_glob = "tests/host/*.cpp"
+include_dirs = ["include"]
+
+[[sanitisers.test_suites]]
+name = "ironduke_phase001_asan"
+sources = ["tests/host/TestPhase001Disk.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_superblock_wire"
+source = "tests/fuzz/FuzzSuperblockWire.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=4160", "-seed=23", "-timeout=5"]
+
+[testing]
+profile = "full"
+default_timeout_s = 120
+require_explicit_waivers = true
+
+[[testing.gates]]
+id = "unit_disk"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001Unit*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests"
+tests_run = 7
+
+[[testing.gates]]
+id = "integration_disk_checkpoint"
+category = "integration"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001Integration*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 2
+
+[[testing.gates]]
+id = "system_disk_powerloss"
+category = "system"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001System*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 2
+
+[[testing.gates]]
+id = "coverage_gcov"
+category = "coverage"
+driver = "cpp_coverage"
+timeout_s = 120
+
+[[testing.gates]]
+id = "fuzz_sanitisers"
+category = "fuzz"
+driver = "cpp_sanitisers"
+timeout_s = 120
+
+[[testing.gates]]
+id = "security_static"
+category = "security"
+driver = "static_security"
+scan_roots = ["include", "verification/smt"]
+
+[[testing.gates]]
+id = "security_disk_bounds"
+category = "security"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001Security*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 2
+
+[[testing.gates]]
+id = "resilience_disk_faults"
+category = "resilience"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase001_tests", "--gtest_filter=*Phase001Fault*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 4
+
+[[testing.waivers]]
+category = "smoke"
+rationale = "Deferred to Phase 012 when irondukectl CLI binary and boot image formatter land."
+
+[[testing.waivers]]
+category = "performance"
+rationale = "Deferred to Phase 002 and Phase 012 when cryptographic and conformance benchmarks land."
+
+[[testing.waivers]]
+category = "usability"
+rationale = "Deferred to Phase 012 when irondukectl operator diagnostics and exit codes land."
+
+[[testing.waivers]]
+category = "accessibility"
+rationale = "Deferred to Phase 012 when plain-text monochrome CLI diagnostics land."
+
+[hooks]
+build_dir = "build"
+
+[hooks.pre_commit]
+gates = ["format", "ste100", "code-standards", "dag"]
+
+[hooks.commit_msg]
+gates = ["commit-report"]
+
+[hooks.pre_push]
+gates = ["doxygen", "coverage", "sanitisers", "sysml-verify"]
+build_dir = "build"
