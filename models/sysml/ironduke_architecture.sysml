@@ -1,5 +1,5 @@
 package IronDukeArchitecture {
-    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 008. */
+    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 009. */
     private import ScalarValues::*;
 
     part def ModuleDagSpec {
@@ -120,8 +120,22 @@ package IronDukeArchitecture {
         port windowPort : TensorSharedWindowPort;
     }
 
+    port def SubvolumeSnapshotPort {
+        doc /* Port coordinating subvolume lifecycles, clone promotion, snapshots, and atomic ancestor rollback. */
+    }
+
+    port def AgentStreamReplicationPort {
+        doc /* Port carrying Merkle-pruned diffs, isolated agent branches, conflict-checked commits, and authenticated streams. */
+    }
+
+    part def WorkspaceModule {
+        doc /* Subvolume manager, snapshot engine, rollback, Merkle diff, agent sandbox, committer, and send/receive streams. */
+        port snapshotPort : SubvolumeSnapshotPort;
+        port streamPort : AgentStreamReplicationPort;
+    }
+
     part def IronDukePhase001System {
-        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, CoW, POSIX, boot, access, and CAS modules. */
+        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, CoW, POSIX, boot, access, CAS, and workspace modules. */
         part dag : ModuleDagSpec;
         part disk : DiskModule;
         part security : SecurityModule;
@@ -131,6 +145,7 @@ package IronDukeArchitecture {
         part boot : BootLoaderModule;
         part access : AccessControlModule;
         part cas : CasTensorModule;
+        part workspace : WorkspaceModule;
     }
 
     part ironDukePhase001 : IronDukePhase001System;

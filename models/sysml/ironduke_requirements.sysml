@@ -1,5 +1,5 @@
 package IronDukeRequirements {
-    doc /* Normative Phase 001 through Phase 008 requirements for Iron Duke storage, security, RAID, CoW, POSIX, boot, access, and CAS. */
+    doc /* Normative Phase 001 through Phase 009 requirements for Iron Duke storage, security, RAID, CoW, POSIX, boot, access, CAS, and workspace. */
     private import VanguardNormative::*;
 
     requirement def <'REQ-ID-001'> AtomicDiskSubstrate {
@@ -635,6 +635,94 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 6: Shared-Memory Tensor Windows";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-007'> SubvolumesSnapshotsAndAgentWorkspaces {
+        doc /* The workspace module shall manage subvolumes, read-only snapshots, Merkle-pruned diffs, isolated agent branches, and authenticated replication streams. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 7: Subvolumes, Snapshots, and Agent Workspaces";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-007-01'> SubvolumeLifecycleAndClonePromoter :> SubvolumesSnapshotsAndAgentWorkspaces {
+        doc /* The subvolume manager shall create independent subvolumes, support clone promotion, and reclaim unshared extents in bounded reference-counted batches on deletion. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 7: Subvolume Lifecycle and Clone Promotion";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-007-02'> AtomicSnapshotAndCloneGuard :> SubvolumesSnapshotsAndAgentWorkspaces {
+        doc /* The snapshot engine shall capture atomic read-only snapshots and writable clones while rejecting deletion of snapshots referenced by dependent clones. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 7: Snapshots and Dependent Clones";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-007-03'> AtomicAncestorSubvolumeRollback :> SubvolumesSnapshotsAndAgentWorkspaces {
+        doc /* The rollback controller shall restore a target subvolume atomically to a chosen ancestor snapshot root and release unshared newer extents. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 7: Atomic Subvolume Rollback";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-007-04'> MerklePrunedSubvolumeTreeDiff :> SubvolumesSnapshotsAndAgentWorkspaces {
+        doc /* The tree differencer shall compute deterministic path deltas between two subvolume roots while skipping subtrees sharing identical 256-bit BLAKE3 digests. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 7: Merkle-Pruned Tree Diffs";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-007-05'> CapabilityScopedAgentWorkspaceSandbox :> SubvolumesSnapshotsAndAgentWorkspaces {
+        doc /* The workspace sandbox shall provision capability-scoped writable agent branches over frozen snapshots and discard aborted branches without modifying base subvolumes. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 7: Agent Workspace Sandboxes";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-007-06'> ConflictCheckedWorkspaceCommitter :> SubvolumesSnapshotsAndAgentWorkspaces {
+        doc /* The workspace committer shall commit agent deltas atomically when target paths remain unchanged since base generation or fail closed reporting conflicts. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 7: Conflict-Checked Workspace Commits";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-007-07'> AuthenticatedSnapshotSendReceive :> SubvolumesSnapshotsAndAgentWorkspaces {
+        doc /* The replication engine shall emit BLAKE3-authenticated full or incremental snapshot streams and publish received temporary subvolumes atomically after digest verification. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 7: Authenticated Send and Receive Streams";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }

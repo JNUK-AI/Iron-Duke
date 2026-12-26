@@ -1,5 +1,5 @@
 package IronDukeVerification {
-    doc /* Formal verification traces linking disk, security, RAID, CoW, POSIX, boot, access, and CAS requirements. */
+    doc /* Formal verification traces linking disk, security, RAID, CoW, POSIX, boot, access, CAS, and workspace requirements. */
     private import VanguardNormative::*;
 
     verification def VerifyAtomicDiskSubstrate {
@@ -959,6 +959,140 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase008Cas.cpp";
             testCategories = "unit, security, performance, integration, coverage";
             testTargets = "unit_cas, security_static, security_cas_wx_pin, perf_cas_bypass, integration_cas_tensor, coverage_gcov";
+        }
+    }
+
+    verification def VerifySubvolumesSnapshotsAndAgentWorkspaces {
+        doc /* Parent trace covering subvolumes, snapshots, rollback, Merkle diffs, agent branches, commits, and replication streams. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-007";
+            subsystem = "Workspace";
+            status = "verified";
+            targetPhase = "Phase 9";
+            component = "include/ironduke/workspace/SubvolumeManager.hpp, include/ironduke/workspace/SnapshotEngine.hpp, include/ironduke/workspace/SubvolumeRollback.hpp, include/ironduke/workspace/MerkleTreeDiff.hpp, include/ironduke/workspace/AgentWorkspaceSandbox.hpp, include/ironduke/workspace/WorkspaceCommitter.hpp, include/ironduke/workspace/SnapshotSendReceive.hpp";
+            tlaModel = "verification/tla/SnapshotAndWorkspaceCommit.tla";
+            runtimeTest = "tests/host/TestPhase009Workspace.cpp";
+            testCategories = "unit, integration, system, fuzz, performance, security, resilience, coverage";
+            testTargets = "unit_workspace, integration_workspace_merge, system_workspace_send_recv, fuzz_sanitisers, perf_workspace_diff, security_static, security_workspace_sandbox, resilience_workspace_conflicts, coverage_gcov";
+        }
+    }
+
+    verification def VerifySubvolumeLifecycleAndClonePromoter {
+        doc /* Verifies subvolume creation, clone promotion, and bounded batch extent reclamation on deletion. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-007-01";
+            parentRequirementId = "REQ-ID-007";
+            subsystem = "Workspace";
+            status = "verified";
+            targetPhase = "Phase 9";
+            component = "include/ironduke/workspace/SubvolumeManager.hpp";
+            smtProof = "verification/smt/REQ-ID-007-01.py";
+            tlaModel = "verification/tla/SnapshotAndWorkspaceCommit.tla";
+            runtimeTest = "tests/host/TestPhase009Workspace.cpp";
+            testCategories = "unit, integration, resilience, coverage";
+            testTargets = "unit_workspace, integration_workspace_merge, resilience_workspace_conflicts, coverage_gcov";
+        }
+    }
+
+    verification def VerifyAtomicSnapshotAndCloneGuard {
+        doc /* Verifies read-only snapshot capture, writable clones, and dependent-clone deletion blocking. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-007-02";
+            parentRequirementId = "REQ-ID-007";
+            subsystem = "Workspace";
+            status = "verified";
+            targetPhase = "Phase 9";
+            component = "include/ironduke/workspace/SnapshotEngine.hpp";
+            smtProof = "verification/smt/REQ-ID-007-02.py";
+            tlaModel = "verification/tla/SnapshotAndWorkspaceCommit.tla";
+            runtimeTest = "tests/host/TestPhase009Workspace.cpp";
+            testCategories = "unit, integration, security, resilience, coverage";
+            testTargets = "unit_workspace, integration_workspace_merge, security_static, security_workspace_sandbox, resilience_workspace_conflicts, coverage_gcov";
+        }
+    }
+
+    verification def VerifyAtomicAncestorSubvolumeRollback {
+        doc /* Verifies atomic rollback to an ancestor snapshot root and release of unshared newer extents. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-007-03";
+            parentRequirementId = "REQ-ID-007";
+            subsystem = "Workspace";
+            status = "verified";
+            targetPhase = "Phase 9";
+            component = "include/ironduke/workspace/SubvolumeRollback.hpp";
+            smtProof = "verification/smt/REQ-ID-007-03.py";
+            tlaModel = "verification/tla/SnapshotAndWorkspaceCommit.tla";
+            runtimeTest = "tests/host/TestPhase009Workspace.cpp";
+            testCategories = "unit, resilience, system, coverage";
+            testTargets = "unit_workspace, resilience_workspace_conflicts, system_workspace_send_recv, coverage_gcov";
+        }
+    }
+
+    verification def VerifyMerklePrunedSubvolumeTreeDiff {
+        doc /* Verifies deterministic path deltas while skipping subtrees sharing identical 256-bit BLAKE3 digests. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-007-04";
+            parentRequirementId = "REQ-ID-007";
+            subsystem = "Workspace";
+            status = "verified";
+            targetPhase = "Phase 9";
+            component = "include/ironduke/workspace/MerkleTreeDiff.hpp";
+            smtProof = "verification/smt/REQ-ID-007-04.py";
+            bmcProof = "verification/bmc/WorkspaceStreamBmc.cpp";
+            runtimeTest = "tests/host/TestPhase009Workspace.cpp";
+            testCategories = "unit, performance, integration, coverage";
+            testTargets = "unit_workspace, perf_workspace_diff, integration_workspace_merge, coverage_gcov";
+        }
+    }
+
+    verification def VerifyCapabilityScopedAgentWorkspaceSandbox {
+        doc /* Verifies capability-scoped writable agent branches and clean discard preserving base subvolumes. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-007-05";
+            parentRequirementId = "REQ-ID-007";
+            subsystem = "Workspace";
+            status = "verified";
+            targetPhase = "Phase 9";
+            component = "include/ironduke/workspace/AgentWorkspaceSandbox.hpp";
+            smtProof = "verification/smt/REQ-ID-007-05.py";
+            tlaModel = "verification/tla/SnapshotAndWorkspaceCommit.tla";
+            runtimeTest = "tests/host/TestPhase009Workspace.cpp";
+            testCategories = "unit, security, integration, resilience, coverage";
+            testTargets = "unit_workspace, security_static, security_workspace_sandbox, integration_workspace_merge, resilience_workspace_conflicts, coverage_gcov";
+        }
+    }
+
+    verification def VerifyConflictCheckedWorkspaceCommitter {
+        doc /* Verifies atomic commit when target paths match base digests and fail-closed conflict reporting. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-007-06";
+            parentRequirementId = "REQ-ID-007";
+            subsystem = "Workspace";
+            status = "verified";
+            targetPhase = "Phase 9";
+            component = "include/ironduke/workspace/WorkspaceCommitter.hpp";
+            smtProof = "verification/smt/REQ-ID-007-06.py";
+            tlaModel = "verification/tla/SnapshotAndWorkspaceCommit.tla";
+            runtimeTest = "tests/host/TestPhase009Workspace.cpp";
+            testCategories = "unit, integration, resilience, system, coverage";
+            testTargets = "unit_workspace, integration_workspace_merge, resilience_workspace_conflicts, system_workspace_send_recv, coverage_gcov";
+        }
+    }
+
+    verification def VerifyAuthenticatedSnapshotSendReceive {
+        doc /* Verifies BLAKE3-authenticated full or incremental streams and atomic staged receive publication. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-007-07";
+            parentRequirementId = "REQ-ID-007";
+            subsystem = "Workspace";
+            status = "verified";
+            targetPhase = "Phase 9";
+            component = "include/ironduke/workspace/SnapshotSendReceive.hpp";
+            smtProof = "verification/smt/REQ-ID-007-07.py";
+            bmcProof = "verification/bmc/WorkspaceStreamBmc.cpp";
+            runtimeTest = "tests/host/TestPhase009Workspace.cpp";
+            testCategories = "unit, fuzz, resilience, system, coverage";
+            testTargets = "unit_workspace, fuzz_sanitisers, resilience_workspace_conflicts, system_workspace_send_recv, coverage_gcov";
         }
     }
 }

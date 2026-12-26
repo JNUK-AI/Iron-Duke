@@ -1,5 +1,5 @@
 package IronDukeAbiProtocol {
-    doc /* Normative ABI opcodes, disk, security, RAID, CoW, POSIX, boot, access, and Phase 008 CAS constants. */
+    doc /* Normative ABI opcodes, disk, security, RAID, CoW, POSIX, boot, access, CAS, and Phase 009 workspace constants. */
     private import ScalarValues::*;
 
     part def IronDukeOps {
@@ -196,8 +196,43 @@ package IronDukeAbiProtocol {
         attribute kMaxActiveWindows : Integer = 32;
     }
 
+    part def WorkspaceSubvolConstants {
+        doc /* Fixed subvolume lifecycle, owned extent, and batch reclaim caps matching SubvolumeManager.hpp. */
+        attribute kMaxManagedSubvolumes : Integer = 32;
+        attribute kMaxSubvolOwnedExtents : Integer = 16;
+        attribute kMaxDeleteReclaimBatch : Integer = 8;
+    }
+
+    part def WorkspaceSnapshotConstants {
+        doc /* Fixed snapshot table capacity matching SnapshotEngine.hpp. */
+        attribute kMaxSnapshots : Integer = 32;
+    }
+
+    part def WorkspaceDiffConstants {
+        doc /* Fixed tree delta output capacity matching MerkleTreeDiff.hpp. */
+        attribute kMaxTreeDeltas : Integer = 64;
+    }
+
+    part def WorkspaceSandboxConstants {
+        doc /* Fixed agent branch and staged edit limits matching AgentWorkspaceSandbox.hpp. */
+        attribute kMaxAgentBranches : Integer = 16;
+        attribute kMaxBranchEdits : Integer = 32;
+    }
+
+    part def WorkspaceCommitConstants {
+        doc /* Fixed merge conflict report capacity matching WorkspaceCommitter.hpp. */
+        attribute kMaxMergeConflicts : Integer = 16;
+    }
+
+    part def WorkspaceStreamConstants {
+        doc /* Fixed authenticated snapshot stream wire widths matching SnapshotSendReceive.hpp. */
+        attribute kStreamHeaderWireBytes : Integer = 112;
+        attribute kStreamDeltaWireBytes : Integer = 64;
+        attribute kMaxStreamDeltas : Integer = 32;
+    }
+
     part def IronDukeAbiBundle {
-        doc /* Wired ABI container uniting opcodes, disk, security, RAID, CoW, POSIX, boot, access, and CAS constants. */
+        doc /* Wired ABI container uniting opcodes, disk, security, RAID, CoW, POSIX, boot, access, CAS, and workspace constants. */
         part ops : IronDukeOps;
         part geometry : DiskGeometryConstants;
         part transport : SectorTransportConstants;
@@ -226,6 +261,12 @@ package IronDukeAbiProtocol {
         part tensorAlign : TensorAlignConstants;
         part tensorPin : TensorPinConstants;
         part tensorWindow : TensorWindowConstants;
+        part workspaceSubvol : WorkspaceSubvolConstants;
+        part workspaceSnapshot : WorkspaceSnapshotConstants;
+        part workspaceDiff : WorkspaceDiffConstants;
+        part workspaceSandbox : WorkspaceSandboxConstants;
+        part workspaceCommit : WorkspaceCommitConstants;
+        part workspaceStream : WorkspaceStreamConstants;
     }
 
     part ironDukeAbi : IronDukeAbiBundle;
