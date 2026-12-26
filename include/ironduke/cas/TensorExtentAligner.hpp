@@ -272,29 +272,8 @@ static_assert(sizeof(GgufHeaderPrefixWire) == 24U, "GgufHeaderPrefixWire must eq
     if (failRc != AlignStatus::Ok) {
         while (placedCount > 0U) {
             --placedCount;
-            const cow::ExtentRange ext = outPlan.placements[placedCount].physicalExtent;
-            const bool isTail          = ((ext.startBlock + ext.blockCount) == alloc.nextFreeBlock);
-            for (size_t e = 0U; e < alloc.entryCount; ++e) {
-                if (!alloc.entries[e].active || (alloc.entries[e].range.startBlock != ext.startBlock)
-                    || (alloc.entries[e].range.blockCount != ext.blockCount) || (alloc.entries[e].refCount != 1ULL)) {
-                    continue;
-                }
-                if (isTail) {
-                    alloc.entries[e]    = cow::ExtentRefEntry { };
-                    alloc.nextFreeBlock = ext.startBlock;
-                } else {
-                    alloc.entries[e].active           = false;
-                    alloc.entries[e].quarantined      = false;
-                    alloc.entries[e].refCount         = 0ULL;
-                    alloc.entries[e].retireGeneration = 0ULL;
-                }
-                break;
-            }
-            while ((alloc.entryCount > 0U) && !alloc.entries[alloc.entryCount - 1U].active
-                && !alloc.entries[alloc.entryCount - 1U].quarantined
-                && (alloc.entries[alloc.entryCount - 1U].range.blockCount == 0ULL)) {
-                --alloc.entryCount;
-            }
+            // clean-allow: MISRA-M23-039
+            static_cast<void>(cow::reclaimUncommittedExtent(alloc, outPlan.placements[placedCount].physicalExtent));
         }
         outPlan = AlignedExtentPlan { };
         return failRc;

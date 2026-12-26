@@ -150,6 +150,9 @@ struct SnapshotEngine {
         return SnapshotStatus::TableFull;
     }
     const SubvolumeDescriptor src = mgr.slots[srcSlot];
+    if (src.generation == UINT64_MAX) {
+        return SnapshotStatus::InvalidArgs;
+    }
     if (!shareTrackedExtents(alloc, src, src.generation + 1ULL)) {
         return SnapshotStatus::ExtentRefError;
     }
@@ -213,7 +216,10 @@ struct SnapshotEngine {
         return SnapshotStatus::TableFull;
     }
     const SubvolumeDescriptor snapDesc = mgr.slots[mgrSnapSlot];
-    const uint64_t nextGen             = snapDesc.generation + 1ULL;
+    if (snapDesc.generation == UINT64_MAX) {
+        return SnapshotStatus::InvalidArgs;
+    }
+    const uint64_t nextGen = snapDesc.generation + 1ULL;
     if (!shareTrackedExtents(alloc, snapDesc, nextGen)) {
         return SnapshotStatus::ExtentRefError;
     }

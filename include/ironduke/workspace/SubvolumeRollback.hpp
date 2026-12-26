@@ -152,7 +152,11 @@ struct RollbackResult {
     }
     const SubvolumeDescriptor oldTarget = mgr.slots[targetSlot];
     const SubvolumeDescriptor snapDesc  = mgr.slots[mgrSnapSlot];
-    const uint64_t newGen               = oldTarget.generation + 1ULL;
+    if (oldTarget.generation == UINT64_MAX) {
+        result.status = RollbackStatus::ExtentError;
+        return result;
+    }
+    const uint64_t newGen = oldTarget.generation + 1ULL;
     if (!shareTrackedExtents(alloc, snapDesc, newGen)) {
         result.status = RollbackStatus::ExtentError;
         return result;

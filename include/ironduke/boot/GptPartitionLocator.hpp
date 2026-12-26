@@ -215,7 +215,8 @@ struct GptPartitionSpan {
 constexpr void buildGptTableWire(const GptPartitionSpan* entries, size_t entryCount, uint64_t usableLast,
     uint8_t (&outHeader)[kGptSectorBytes], uint8_t* outEntries) noexcept
 {
-    if ((entries == nullptr) || (outEntries == nullptr) || (entryCount == 0U) || (entryCount > kMaxGptEntries)) {
+    if ((entries == nullptr) || (outEntries == nullptr) || (entryCount == 0U) || (entryCount > kMaxGptEntries)
+        || (usableLast == UINT64_MAX)) {
         return;
     }
     auto writeLe32 = [](uint8_t* dst, size_t off, uint32_t val) constexpr noexcept {

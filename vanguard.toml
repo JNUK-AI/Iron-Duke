@@ -411,6 +411,74 @@ forbid_tla_tautology_invariants = true
 min_tla_distinct_states = 4
 require_bmc_component_linkage = true
 require_bmc_mutator_coverage = true
+bmc_mutator_coverage_mode = "all"
+# Legacy non-stream mutators remain explicitly waived until Stages R6-R7 expand legacy harnesses.
+bmc_mutator_symbol_waivers = [
+    "include/ironduke/disk/SectorTransport.hpp:readBlock",
+    "include/ironduke/disk/SectorTransport.hpp:writeBlock",
+    "include/ironduke/security/ChaChaPolyAead.hpp:openBlock",
+    "include/ironduke/security/ChaChaPolyAead.hpp:sealBlock",
+    "include/ironduke/security/VolatileZeroiser.hpp:volatileZero",
+    "include/ironduke/raid/MirrorStripeRouter.hpp:routePolicyExtent",
+    "include/ironduke/raid/MirrorStripeRouter.hpp:writeMirrored",
+    "include/ironduke/raid/RaidZParityEngine.hpp:bindRaidZView",
+    "include/ironduke/raid/RaidZParityEngine.hpp:hashBlock",
+    "include/ironduke/raid/RaidZParityEngine.hpp:verifyBlock",
+    "include/ironduke/raid/RaidZParityEngine.hpp:verifyRaidZShards",
+    "include/ironduke/cow/BTreeNodeWire.hpp:encodeEntryWire",
+    "include/ironduke/cow/BTreeNodeWire.hpp:encodeNode",
+    "include/ironduke/cow/ShadowBTree.hpp:insertShadow",
+    "include/ironduke/cow/ShadowBTree.hpp:readVerifiedTreeNode",
+    "include/ironduke/cow/ShadowBTree.hpp:removeShadow",
+    "include/ironduke/cow/ShadowBTree.hpp:writeShadowTreeNode",
+    "include/ironduke/cow/ArcBlockCache.hpp:getCachedBlock",
+    "include/ironduke/cow/SubvolumeRootTree.hpp:findRoot",
+    "include/ironduke/cow/SubvolumeRootTree.hpp:removeRoot",
+    "include/ironduke/posix/InodeRecord.hpp:decodeInode",
+    "include/ironduke/posix/DirectoryBTree.hpp:insertShadow",
+    "include/ironduke/posix/DirectoryBTree.hpp:lookupDirEntry",
+    "include/ironduke/posix/DirectoryBTree.hpp:removeDirEntry",
+    "include/ironduke/posix/DirectoryBTree.hpp:removeShadow",
+    "include/ironduke/posix/FileExtentMap.hpp:bindBlockExtent",
+    "include/ironduke/posix/FileExtentMap.hpp:promoteInlineToBlock",
+    "include/ironduke/posix/FileExtentMap.hpp:readInlineOrExtent",
+    "include/ironduke/posix/FileExtentMap.hpp:truncateExtentMap",
+    "include/ironduke/posix/FileStreamIo.hpp:stageInlinePromotion",
+    "include/ironduke/posix/FileStreamIo.hpp:stageOneWriteBlock",
+    "include/ironduke/posix/PathResolver.hpp:resolvePath",
+    "include/ironduke/posix/ReflinkCloner.hpp:rollbackClonedRefs",
+    "include/ironduke/boot/UefiBlockAdapter.hpp:readPartitionBlock",
+    "include/ironduke/boot/VerifiedBootLoader.hpp:resolveBootSuperblockAndRoot",
+    "include/ironduke/boot/VerifiedBootLoader.hpp:verifyBootBlockMerkle",
+    "include/ironduke/boot/RootfsHandoffWire.hpp:encodeHandoff",
+    "include/ironduke/access/CapabilityBadge.hpp:decodeBadgeWire",
+    "include/ironduke/access/CapabilityBadge.hpp:encodeBadgeWire",
+    "include/ironduke/access/AdvisoryLockTable.hpp:coalesceScratchLocks",
+    "include/ironduke/access/AdvisoryLockTable.hpp:releaseProcessLocks",
+    "include/ironduke/access/SubvolumeQuotaTracker.hpp:releaseQuota",
+    "include/ironduke/cas/CasDigestIndex.hpp:findDigest",
+    "include/ironduke/cas/CasDigestIndex.hpp:insertDigest",
+    "include/ironduke/cas/CasDigestIndex.hpp:lookup",
+    "include/ironduke/cas/CasDigestIndex.hpp:removeDigest",
+    "include/ironduke/cas/TensorExtentAligner.hpp:alignUpToBlockBoundary",
+    "include/ironduke/cas/TensorExtentAligner.hpp:planGgufTensorLayout",
+    "include/ironduke/cas/TensorExtentAligner.hpp:prevalidateTensorPlan",
+    "include/ironduke/cas/TensorExtentAligner.hpp:validateGgufPrefix",
+    "include/ironduke/cas/TensorSharedWindow.hpp:authoriseOperation",
+    "include/ironduke/cas/TensorSharedWindow.hpp:clientMappedBytes",
+    "include/ironduke/workspace/MerkleTreeDiff.hpp:collectSubtreeLeaves",
+    "include/ironduke/workspace/MerkleTreeDiff.hpp:insertSortedLeaf",
+    "include/ironduke/workspace/SnapshotSendReceive.hpp:deleteSubvolumeBatch",
+    "include/ironduke/workspace/SnapshotSendReceive.hpp:emitSnapshotStream",
+    "include/ironduke/workspace/SnapshotSendReceive.hpp:putCleanBlock",
+    "include/ironduke/workspace/SnapshotSendReceive.hpp:takeSnapshot",
+    "include/ironduke/meta/TypedAttributeCodec.hpp:decodeAttribute",
+    "include/ironduke/meta/VectorSimilarityIndex.hpp:insertVector",
+    "include/ironduke/ipc/SharedBufferCodec.hpp:decodeFrame",
+    "include/ironduke/ipc/BlkIpcAdapter.hpp:readSectors",
+    "include/ironduke/cli/VolumeFormatter.hpp:populateFromDirectory",
+    "include/ironduke/cli/VolumeFormatter.hpp:populateFromTar",
+]
 # `verifyBlock` unconditionally loops across 4096 B; constituent checks run directly in `SecurityCryptoBmc.cpp`.
 bmc_mutator_waivers = ["include/ironduke/security/MerkleVerifier.hpp"]
 max_bmc_mutator_waivers = 1
@@ -473,6 +541,12 @@ clang_ast_backend = "libclang"
 require_clang_ast = true
 forbid_void_cast_calls = true
 forbid_overflow_prone_ceil_div = true
+forbid_lossy_status_collapse = true
+status_collapse_enums = ["AllocStatus"]
+forbid_inclusive_span_overflow = true
+forbid_cross_module_field_mutation = true
+encapsulated_types = ["ExtentAllocator"]
+max_clean_allow_per_rule = { "MISRA-M23-039" = 45 }
 use_clang_ast = true
 enforce_namespace_matches_directory = true
 namespace_strip_prefix = "ironduke"
@@ -519,7 +593,11 @@ require_all_glob = "tests/host/*.cpp"
 require_all_fuzz_glob = "tests/fuzz/*.cpp"
 require_fuzz_assertions = true
 forbid_ndebug_in_sanitisers = true
+require_unsigned_overflow_sanitiser = true
+unsigned_overflow_ignorelist = ["*/include/c++/*", "*Blake3Hasher.hpp", "*ChaChaPolyAead.hpp", "*SuperblockWire.hpp", "*GptPartitionLocator.hpp", "*ReedSolomonParity.hpp"]
 require_stateful_differential_fuzz = true
+require_stateful_observer_readback = true
+forbid_unconditional_fuzz_error_accept = true
 min_stateful_fuzz_runs = 5000
 include_dirs = ["include"]
 
@@ -527,158 +605,184 @@ include_dirs = ["include"]
 name = "ironduke_phase001_asan"
 sources = ["tests/host/TestPhase001Disk.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.test_suites]]
 name = "ironduke_phase002_asan"
 sources = ["tests/host/TestPhase002Security.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.test_suites]]
 name = "ironduke_phase003_asan"
 sources = ["tests/host/TestPhase003Raid.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.test_suites]]
 name = "ironduke_phase004_asan"
 sources = ["tests/host/TestPhase004Cow.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.test_suites]]
 name = "ironduke_phase005_asan"
 sources = ["tests/host/TestPhase005Posix.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.test_suites]]
 name = "ironduke_phase006_asan"
 sources = ["tests/host/TestPhase006Boot.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.test_suites]]
 name = "ironduke_phase007_asan"
 sources = ["tests/host/TestPhase007Access.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.test_suites]]
 name = "ironduke_phase008_asan"
 sources = ["tests/host/TestPhase008Cas.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.test_suites]]
 name = "ironduke_phase009_asan"
 sources = ["tests/host/TestPhase009Workspace.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.test_suites]]
 name = "ironduke_phase010_asan"
 sources = ["tests/host/TestPhase010Meta.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.test_suites]]
 name = "ironduke_phase011_asan"
 sources = ["tests/host/TestPhase011Ipc.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.test_suites]]
 name = "ironduke_phase012_asan"
 sources = ["tests/host/TestPhase012Cli.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
-flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
+
+[[sanitisers.test_suites]]
+name = "ironduke_stream_error_translation_asan"
+sources = ["tests/host/TestStreamErrorTranslation.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
+
+[[sanitisers.test_suites]]
+name = "ironduke_stream_rollback_asan"
+sources = ["tests/host/TestStreamRollbackAtomicity.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
+
+[[sanitisers.test_suites]]
+name = "ironduke_stream_inline_promotion_asan"
+sources = ["tests/host/TestStreamInlinePromotion.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
+
+[[sanitisers.test_suites]]
+name = "ironduke_stream_resources_asan"
+sources = ["tests/host/TestStreamResourceAccounting.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_superblock_wire"
 source = "tests/fuzz/FuzzSuperblockWire.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=4160", "-seed=23", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_security_codecs"
 source = "tests/fuzz/FuzzSecurityCodecs.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=4160", "-seed=29", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_raid_labels_and_stripes"
 source = "tests/fuzz/FuzzRaidLabelsAndStripes.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=4160", "-seed=37", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_btree_node_wire"
 source = "tests/fuzz/FuzzBTreeNodeWire.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=4160", "-seed=41", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_posix_wire_and_paths"
 source = "tests/fuzz/FuzzPosixWireAndPaths.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=4160", "-seed=43", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_gpt_and_handoff"
 source = "tests/fuzz/FuzzGptAndHandoff.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=4608", "-seed=47", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_capability_badges"
 source = "tests/fuzz/FuzzCapabilityBadges.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=512", "-seed=53", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_cas_and_gguf_layout"
 source = "tests/fuzz/FuzzCasAndGgufLayout.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=512", "-seed=59", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_snapshot_stream"
 source = "tests/fuzz/FuzzSnapshotStream.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=2176", "-seed=61", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_meta_wire_and_vectors"
 source = "tests/fuzz/FuzzMetaWireAndVectors.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=512", "-seed=67", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_ipc_frames"
 source = "tests/fuzz/FuzzIpcFrames.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=8192", "-seed=71", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_cli_args_and_tar"
 source = "tests/fuzz/FuzzCliArgsAndTar.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=2048", "-seed=79", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_posix_stateful_diff"
 kind = "stateful_differential"
+observer_symbols = ["preadStream"]
 source = "tests/fuzz/FuzzPosixStatefulDiff.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=1024", "-seed=83", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_posix_boundary64"
 kind = "stateful_differential"
+observer_symbols = ["preadStream"]
 source = "tests/fuzz/FuzzPosixBoundary64.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=256", "-seed=89", "-timeout=5"]
 
 [testing]
@@ -722,7 +826,7 @@ timeout_s = 120
 id = "fuzz_sanitisers"
 category = "fuzz"
 driver = "cpp_sanitisers"
-timeout_s = 120
+timeout_s = 240
 
 [[testing.gates]]
 id = "security_static"
@@ -1254,6 +1358,148 @@ fault_injection = true
 cmd = ["{build_dir}/ironduke_phase012_tests", "--gtest_filter=*Phase012Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "unit_stream_error_translation"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_stream_error_translation_tests"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "resilience_stream_rollback"
+category = "resilience"
+driver = "command"
+fault_injection = true
+cmd = ["{build_dir}/ironduke_stream_rollback_tests"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "unit_stream_inline_promotion"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_stream_inline_promotion_tests"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "unit_stream_resources"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_stream_resources_tests"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "perf_stream_stack_budget"
+category = "performance"
+driver = "cpp_stack_budget"
+stack_sources = ["verification/probes/StreamStackProbe.cpp"]
+max_function_stack_bytes = 4096
+forbid_dynamic_stack = true
+
+[[testing.gates]]
+id = "resilience_stream_mutation"
+category = "resilience"
+driver = "source_mutation"
+fault_injection = true
+min_tests = 8
+timeout_s = 60
+
+[[testing.gates.mutants]]
+id = "table_full_to_corrupt"
+file = "include/ironduke/posix/FileStreamIo.hpp"
+target = "    case cow::AllocStatus::TableFull:\n    case cow::AllocStatus::RefOverflow:\n        return StreamStatus::OutOfSpace;"
+replacement = "    case cow::AllocStatus::TableFull:\n        return StreamStatus::CorruptExtent;\n    case cow::AllocStatus::RefOverflow:\n        return StreamStatus::OutOfSpace;"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamErrorTranslation.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_err"]
+check_cmd = ["{build_dir}/mut_err"]
+
+[[testing.gates.mutants]]
+id = "skip_final_extent_release"
+file = "include/ironduke/posix/FileStreamIo.hpp"
+target = "    for (size_t d = 0U; d < droppedCount; ++d) {\n        const cow::AllocStatus drc = cow::releaseExtent(pool.stagingAlloc, dropped[d], ctx.nextGeneration);"
+replacement = "    for (size_t d = 0U; (d + 1U) < droppedCount; ++d) {\n        const cow::AllocStatus drc = cow::releaseExtent(pool.stagingAlloc, dropped[d], ctx.nextGeneration);"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamRollbackAtomicity.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_rel"]
+check_cmd = ["{build_dir}/mut_rel"]
+
+[[testing.gates.mutants]]
+id = "remove_pool_rollback_pwrite"
+file = "include/ironduke/posix/FileStreamIo.hpp"
+target = "        if (rrc != cow::AllocStatus::Ok) {\n            releaseStagedPoolSlots(pool, stagedSlots, stagedCount);"
+replacement = "        if (rrc != cow::AllocStatus::Ok) {\n            // mutant: omit pool rollback"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamRollbackAtomicity.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_rb"]
+check_cmd = ["{build_dir}/mut_rb"]
+
+[[testing.gates.mutants]]
+id = "skip_final_byte_pwrite"
+file = "include/ironduke/posix/FileStreamIo.hpp"
+target = "    for (uint64_t r = relBeg; r < relEnd; ++r) {\n        pool.stagingBlock.bytes[r] = data[(blkBase + r) - offset];\n    }"
+replacement = "    for (uint64_t r = relBeg; (r + 1ULL) < relEnd; ++r) {\n        pool.stagingBlock.bytes[r] = data[(blkBase + r) - offset];\n    }"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamRollbackAtomicity.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_byte"]
+check_cmd = ["{build_dir}/mut_byte"]
+
+[[testing.gates.mutants]]
+id = "skip_inline_promo_rollback"
+file = "include/ironduke/posix/FileStreamIo.hpp"
+target = "    if (pr != StreamStatus::Ok) {\n        releaseStagedPoolSlots(pool, stagedSlots, stagedCount);\n        return { pr, 0U, oldLen };\n    }"
+replacement = "    if (pr != StreamStatus::Ok) {\n        return { pr, 0U, oldLen };\n    }"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamInlinePromotion.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_promo"]
+check_cmd = ["{build_dir}/mut_promo"]
+
+[[testing.gates.mutants]]
+id = "reject_exact_fit_pool"
+file = "include/ironduke/posix/FileStreamIo.hpp"
+target = "    if ((promoSlots > freeSlots) || (blkSpan > (freeSlots - promoSlots))) {"
+replacement = "    if ((promoSlots >= freeSlots) || (blkSpan >= (freeSlots - promoSlots))) {"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase005Posix.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_fit"]
+check_cmd = ["{build_dir}/mut_fit", "--gtest_filter=*StageR5StreamBoundariesAtomicityAndExactFit*"]
+
+[[testing.gates.mutants]]
+id = "preserve_stale_inline_tail"
+file = "include/ironduke/posix/FileStreamIo.hpp"
+target = "            if (static_cast<uint64_t>(i) >= zeroFrom) {\n                map.inlineData[i] = 0U;\n            }"
+replacement = "            if (static_cast<uint64_t>(i) >= oldLen) {\n                map.inlineData[i] = 0U;\n            }"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamInlinePromotion.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_tail"]
+check_cmd = ["{build_dir}/mut_tail"]
+
+[[testing.gates.mutants]]
+id = "drop_inclusive_span_guard"
+file = "include/ironduke/disk/CheckedArithmetic.hpp"
+target = "    if (diff == UINT64_MAX) {\n        out = 0ULL;\n        return false;\n    }"
+replacement = "    // mutant: omit wraparound guard"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamResourceAccounting.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_span"]
+check_cmd = ["{build_dir}/mut_span"]
+
+[[testing.gates]]
+id = "accessibility_svg_diagrams"
+category = "accessibility"
+driver = "svg_accessibility"
+svg_roots = ["docs/assets", "docs/reports/commits/figures/2026-12-26-stage-r5-1-correctness-closure-stack.svg"]
+min_text_contrast = 7.0
+min_ui_contrast = 3.0
+min_font_px = 10.5
+require_aria = true
+check_cvd = true
+allowed_palette = [
+    "#080d14",
+    "#0b111b",
+    "#0f1621",
+    "#151f2e",
+    "#3b526b",
+    "#4f6d8c",
+    "#506c8a",
+    "#6685a6",
+    "#0ea5e9",
+    "#38bdf8",
+    "#67e8f9",
+    "#f59e0b",
+    "#fcd34d",
+    "#cbd5e1",
+    "#e2e8f0",
+    "#ffffff",
+]
 
 [hooks]
 build_dir = "build"

@@ -481,24 +481,8 @@ struct MutableNamespace {
     };
     auto reclaimTemp
         = [](cow::ExtentAllocator& alloc, cow::ShadowBlockStore* store, const cow::ExtentRange& r) noexcept {
-              for (size_t j = 0U; j < alloc.entryCount; ++j) {
-                  const bool match = alloc.entries[j].active && (alloc.entries[j].range.startBlock == r.startBlock)
-                      && (alloc.entries[j].range.blockCount == r.blockCount) && (alloc.entries[j].refCount == 1ULL);
-                  if (!match) {
-                      continue;
-                  }
-                  if ((r.startBlock + r.blockCount) == alloc.nextFreeBlock) {
-                      alloc.nextFreeBlock = r.startBlock;
-                      --alloc.entryCount;
-                      alloc.entries[j]                = alloc.entries[alloc.entryCount];
-                      alloc.entries[alloc.entryCount] = cow::ExtentRefEntry { };
-                  } else {
-                      alloc.entries[j].active           = false;
-                      alloc.entries[j].quarantined      = false;
-                      alloc.entries[j].refCount         = 0ULL;
-                      alloc.entries[j].retireGeneration = 0ULL;
-                  }
-                  break;
+              if (cow::reclaimUncommittedExtent(alloc, r) != cow::AllocStatus::Ok) {
+                  // Extent already reclaimed or absent during rename rollback.
               }
               if (store->deviceWrite != nullptr) {
                   return;
@@ -540,8 +524,8 @@ struct MutableNamespace {
         }
         const DirStatus insDst = insertDirEntry(ns.dirs[dSlot], dstName, dLen, moved.targetInode, moved.kind);
         if (insDst != DirStatus::Ok) {
-            (void)insertDirEntry(
-                ns.dirs[sSlot], srcName, sLen, moved.targetInode, moved.kind); // clean-allow: MISRA-M23-039
+            // clean-allow: MISRA-M23-039
+            (void)insertDirEntry(ns.dirs[sSlot], srcName, sLen, moved.targetInode, moved.kind);
             return mapDirErr(insDst);
         }
     } else {
@@ -557,8 +541,8 @@ struct MutableNamespace {
                                          : insertDirEntry(ns.dirs[dSlot], dstName, dLen, moved.targetInode, moved.kind);
         if (insDst != DirStatus::Ok) {
             if (!dShadow && hasDst) {
-                (void)insertDirEntry(
-                    ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind); // clean-allow: MISRA-M23-039
+                // clean-allow: MISRA-M23-039
+                (void)insertDirEntry(ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind);
             }
             abortAll();
             return mapDirErr(insDst);
@@ -571,8 +555,8 @@ struct MutableNamespace {
             if (!dShadow) {
                 (void)removeDirEntry(ns.dirs[dSlot], dstName, dLen, nullptr); // clean-allow: MISRA-M23-039
                 if (hasDst) {
-                    (void)insertDirEntry(
-                        ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind); // clean-allow: MISRA-M23-039
+                    // clean-allow: MISRA-M23-039
+                    (void)insertDirEntry(ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind);
                 }
             }
             abortAll();

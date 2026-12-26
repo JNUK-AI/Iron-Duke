@@ -2,6 +2,7 @@
 
 #include "ironduke/boot/UefiBlockAdapter.hpp"
 #include "ironduke/cow/ShadowBTree.hpp"
+#include "ironduke/disk/CheckedArithmetic.hpp"
 #include "ironduke/disk/DiskGeometry.hpp"
 #include "ironduke/disk/SectorTransport.hpp"
 #include "ironduke/disk/SuperblockRing.hpp"
@@ -100,8 +101,11 @@ struct LoadedArtefactSummary {
     if (!kindOk || !countOk || (spec.subvolumeId == 0ULL) || (spec.byteLength == 0ULL)) {
         return false;
     }
-    const uint64_t blkSz  = static_cast<uint64_t>(disk::kBlockBytes);
-    const uint64_t needed = (spec.byteLength / blkSz) + (((spec.byteLength % blkSz) != 0ULL) ? 1ULL : 0ULL);
+    const uint64_t blkSz = static_cast<uint64_t>(disk::kBlockBytes);
+    uint64_t needed      = 0ULL;
+    if (!disk::checkedCeilDiv(spec.byteLength, blkSz, needed)) {
+        return false;
+    }
     return needed == static_cast<uint64_t>(spec.blockCount);
 }
 
@@ -187,7 +191,7 @@ template <typename Reader>
 /// @param outTreeRoot Output verified `ShadowTreeRoot` descriptor on success.
 /// @return `BootLoadStatus::Ok`, `ReadFailed`, or `MerkleMismatch`.
 template <typename Reader>
-// clean-allow: CC-004
+// clean-allow: CC-001, CC-004
 [[nodiscard]] inline BootLoadStatus resolveBootSuperblockAndRoot(const Reader& reader,
     const FirmwareMediaDescriptor& media, disk::SuperblockHeader& outHeader, cow::ShadowTreeRoot& outTreeRoot) noexcept
 {
@@ -197,7 +201,11 @@ template <typename Reader>
         return BootLoadStatus::ReadFailed;
     }
     const uint64_t lbasPerBlock = (media.mediaBlockBytes == static_cast<uint32_t>(kUefiSector512Bytes)) ? 8ULL : 1ULL;
-    const uint64_t totalBlocks  = ((media.partitionLastLba - media.partitionFirstLba) + 1ULL) / lbasPerBlock;
+    uint64_t spanLbas           = 0ULL;
+    if (!disk::checkedInclusiveSpan(media.partitionFirstLba, media.partitionLastLba, spanLbas)) {
+        return BootLoadStatus::ReadFailed;
+    }
+    const uint64_t totalBlocks = spanLbas / lbasPerBlock;
     disk::SuperblockRingSlots slots { };
     if (!disk::computeRingSlots(disk::VolumeGeometry { totalBlocks }, slots)) {
         return BootLoadStatus::ReadFailed;

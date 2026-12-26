@@ -153,30 +153,7 @@ struct CasDeduplicator {
         return outOutcome.status;
     }
     if (insertDigest(dedup.index, ctx, CasEntry { digest, freshRange, byteLen }) != CasIndexStatus::Ok) {
-        const bool isTail = ((freshRange.startBlock + freshRange.blockCount) == ctx.allocator->nextFreeBlock);
-        for (size_t e = 0U; e < ctx.allocator->entryCount; ++e) {
-            if (!ctx.allocator->entries[e].active
-                || (ctx.allocator->entries[e].range.startBlock != freshRange.startBlock)
-                || (ctx.allocator->entries[e].range.blockCount != freshRange.blockCount)
-                || (ctx.allocator->entries[e].refCount != 1ULL)) {
-                continue;
-            }
-            if (isTail) {
-                ctx.allocator->entries[e]    = cow::ExtentRefEntry { };
-                ctx.allocator->nextFreeBlock = freshRange.startBlock;
-            } else {
-                ctx.allocator->entries[e].active           = false;
-                ctx.allocator->entries[e].quarantined      = false;
-                ctx.allocator->entries[e].refCount         = 0ULL;
-                ctx.allocator->entries[e].retireGeneration = 0ULL;
-            }
-            break;
-        }
-        while ((ctx.allocator->entryCount > 0U) && !ctx.allocator->entries[ctx.allocator->entryCount - 1U].active
-            && !ctx.allocator->entries[ctx.allocator->entryCount - 1U].quarantined
-            && (ctx.allocator->entries[ctx.allocator->entryCount - 1U].range.blockCount == 0ULL)) {
-            --ctx.allocator->entryCount;
-        }
+        static_cast<void>(cow::reclaimUncommittedExtent(*ctx.allocator, freshRange)); // clean-allow: MISRA-M23-039
         outOutcome.status = DedupStatus::IndexFailure;
         return outOutcome.status;
     }

@@ -116,29 +116,8 @@ struct TransactionBatch {
             continue;
         }
         const ExtentRange r = batch.stagedAllocs[i].range;
-        for (size_t j = 0U; j < alloc.entryCount; ++j) {
-            const bool match = (alloc.entries[j].range.startBlock == r.startBlock)
-                && (alloc.entries[j].range.blockCount == r.blockCount);
-            if (!match || !alloc.entries[j].active) {
-                continue;
-            }
-            if (alloc.entries[j].refCount > 1ULL) {
-                alloc.entries[j].refCount = alloc.entries[j].refCount - 1ULL;
-            } else {
-                const uint64_t endBlk = alloc.entries[j].range.startBlock + alloc.entries[j].range.blockCount;
-                if (endBlk == alloc.nextFreeBlock) {
-                    alloc.nextFreeBlock = alloc.entries[j].range.startBlock;
-                    --alloc.entryCount;
-                    alloc.entries[j]                = alloc.entries[alloc.entryCount];
-                    alloc.entries[alloc.entryCount] = ExtentRefEntry { };
-                } else {
-                    alloc.entries[j].active           = false;
-                    alloc.entries[j].quarantined      = false;
-                    alloc.entries[j].refCount         = 0ULL;
-                    alloc.entries[j].retireGeneration = 0ULL;
-                }
-            }
-            break;
+        if (reclaimUncommittedExtent(alloc, r) != AllocStatus::Ok) {
+            // Extent already reclaimed or absent during abort.
         }
         batch.stagedAllocs[i].valid = false;
     }

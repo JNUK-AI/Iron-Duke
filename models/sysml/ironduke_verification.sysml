@@ -9,7 +9,7 @@ package IronDukeVerification {
             subsystem = "Disk";
             status = "verified";
             targetPhase = "Phase 1";
-            component = "include/ironduke/disk/DiskGeometry.hpp, include/ironduke/disk/BlockDeviceContract.hpp, include/ironduke/disk/SectorTransport.hpp, include/ironduke/disk/SuperblockWire.hpp, include/ironduke/disk/SuperblockRing.hpp, include/ironduke/disk/CheckpointCommitter.hpp, include/ironduke/disk/MountRecovery.hpp";
+            component = "include/ironduke/disk/DiskGeometry.hpp, include/ironduke/disk/BlockDeviceContract.hpp, include/ironduke/disk/SectorTransport.hpp, include/ironduke/disk/SuperblockWire.hpp, include/ironduke/disk/SuperblockRing.hpp, include/ironduke/disk/CheckpointCommitter.hpp, include/ironduke/disk/MountRecovery.hpp, include/ironduke/disk/CheckedArithmetic.hpp";
             tlaModel = "verification/tla/SuperblockCheckpoint.tla";
             runtimeTest = "tests/host/TestPhase001Disk.cpp";
             testCategories = "unit, integration, system, fuzz, security, resilience, coverage";
@@ -130,6 +130,23 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase001Disk.cpp";
             testCategories = "unit, resilience, system, coverage";
             testTargets = "unit_disk, resilience_disk_faults, system_disk_powerloss, coverage_gcov";
+        }
+    }
+
+    verification def VerifyCheckedUnsignedArithmetic {
+        doc /* Verifies overflow-free unsigned addition, multiplication, range, alignment, ceiling division, and inclusive span helpers. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-001-08";
+            parentRequirementId = "REQ-ID-001";
+            subsystem = "Disk";
+            status = "verified";
+            targetPhase = "Phase 1";
+            component = "include/ironduke/disk/CheckedArithmetic.hpp";
+            smtProof = "verification/smt/REQ-ID-001-08.py";
+            bmcProof = "verification/bmc/DiskSubstrateBmc.cpp";
+            runtimeTest = "tests/host/TestStreamResourceAccounting.cpp";
+            testCategories = "unit, fuzz, coverage";
+            testTargets = "unit_stream_resources, fuzz_sanitisers, coverage_gcov";
         }
     }
 
@@ -497,6 +514,22 @@ package IronDukeVerification {
         }
     }
 
+    verification def VerifyUncommittedExtentRollback {
+        doc /* Verifies encapsulated rollback reclamation of uncommitted single-reference extents without leaking table entries. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-003-07";
+            parentRequirementId = "REQ-ID-003";
+            subsystem = "Cow";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/ironduke/cow/ExtentAllocator.hpp";
+            smtProof = "verification/smt/REQ-ID-003-03.py";
+            runtimeTest = "tests/host/TestPhase004Cow.cpp";
+            testCategories = "unit, resilience, coverage";
+            testTargets = "unit_cow, resilience_cow_quarantine, coverage_gcov";
+        }
+    }
+
     verification def VerifyPosixNamespaceAndFiles {
         doc /* Parent trace covering POSIX inodes, directories, sparse files, path resolution, mutations, portals, and reflinks. */
         @VerificationTrace {
@@ -564,7 +597,7 @@ package IronDukeVerification {
     }
 
     verification def VerifyAtomicCowFileStreamIo {
-        doc /* Verifies positional reads, CoW writes, appends, truncations, and atomic size or timestamp updates. */
+        doc /* Verifies positional reads, CoW writes, appends, truncations, rollback atomicity, error translation, and stack budgets. */
         @VerificationTrace {
             requirementId = "REQ-ID-004-04";
             parentRequirementId = "REQ-ID-004";
@@ -572,10 +605,12 @@ package IronDukeVerification {
             status = "verified";
             targetPhase = "Phase 5";
             component = "include/ironduke/posix/FileStreamIo.hpp";
-            bmcProof = "verification/bmc/PosixNamespaceBmc.cpp";
+            smtProof = "verification/smt/REQ-ID-004-04.py";
+            tlaModel = "verification/tla/StreamTransaction.tla";
+            bmcProof = "verification/bmc/StreamRollbackBmc.cpp";
             runtimeTest = "tests/host/TestPhase005Posix.cpp";
-            testCategories = "unit, integration, system, coverage";
-            testTargets = "unit_posix, integration_posix_reflink, system_posix_unlinked, coverage_gcov";
+            testCategories = "unit, integration, system, fuzz, performance, resilience, coverage";
+            testTargets = "unit_posix, integration_posix_reflink, system_posix_unlinked, unit_stream_error_translation, unit_stream_inline_promotion, resilience_stream_rollback, resilience_stream_mutation, perf_stream_stack_budget, fuzz_sanitisers, coverage_gcov";
         }
     }
 
@@ -643,6 +678,24 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase005Posix.cpp";
             testCategories = "unit, integration, performance, coverage";
             testTargets = "unit_posix, integration_posix_reflink, perf_posix_reflink, coverage_gcov";
+        }
+    }
+
+    verification def VerifyStreamTransactionAndErrorTranslation {
+        doc /* Verifies exhaustive allocator status translation, staged inline promotion, and centralised pool rollback helpers. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004-09";
+            parentRequirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/FileStreamIo.hpp";
+            smtProof = "verification/smt/REQ-ID-004-04.py";
+            tlaModel = "verification/tla/StreamTransaction.tla";
+            bmcProof = "verification/bmc/StreamRollbackBmc.cpp";
+            runtimeTest = "tests/host/TestStreamErrorTranslation.cpp";
+            testCategories = "unit, resilience, coverage";
+            testTargets = "unit_stream_error_translation, unit_stream_inline_promotion, resilience_stream_rollback, coverage_gcov";
         }
     }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ironduke/disk/CheckedArithmetic.hpp"
 #include "ironduke/disk/DiskGeometry.hpp"
 #include "ironduke/disk/SectorTransport.hpp"
 #include "ironduke/raid/DegradedPoolController.hpp"
@@ -76,7 +77,10 @@ concept FirmwareBlockReader = requires(const Reader& reader, uint64_t startLba, 
     if (!is512 && !is4096) {
         return UefiReadStatus::UnsupportedBlockSize;
     }
-    const uint64_t lbaCount      = (media.partitionLastLba - media.partitionFirstLba) + 1ULL;
+    uint64_t lbaCount = 0ULL;
+    if (!disk::checkedInclusiveSpan(media.partitionFirstLba, media.partitionLastLba, lbaCount)) {
+        return UefiReadStatus::InvalidMedia;
+    }
     const uint64_t lbasPerBlock  = is512 ? 8ULL : 1ULL;
     const uint64_t totalFsBlocks = lbaCount / lbasPerBlock;
     if (totalFsBlocks < disk::kMinVolumeBlocks) {
@@ -100,8 +104,11 @@ concept FirmwareBlockReader = requires(const Reader& reader, uint64_t startLba, 
         return medRc;
     }
     const uint64_t lbasPerBlock = (media.mediaBlockBytes == static_cast<uint32_t>(kUefiSector512Bytes)) ? 8ULL : 1ULL;
-    const uint64_t spanLbas     = (media.partitionLastLba - media.partitionFirstLba) + 1ULL;
-    const uint64_t maxFsBlocks  = spanLbas / lbasPerBlock;
+    uint64_t spanLbas           = 0ULL;
+    if (!disk::checkedInclusiveSpan(media.partitionFirstLba, media.partitionLastLba, spanLbas)) {
+        return UefiReadStatus::InvalidMedia;
+    }
+    const uint64_t maxFsBlocks = spanLbas / lbasPerBlock;
     if (fsBlockIdx >= maxFsBlocks) {
         return UefiReadStatus::OutOfPartitionBounds;
     }

@@ -38,6 +38,26 @@ target_link_libraries(ironduke_phase005_tests PRIVATE ironduke GTest::gtest GTes
 target_compile_options(ironduke_phase005_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME unit_phase005_posix COMMAND ironduke_phase005_tests)
 
+add_executable(ironduke_stream_error_translation_tests tests/host/TestStreamErrorTranslation.cpp)
+target_link_libraries(ironduke_stream_error_translation_tests PRIVATE ironduke GTest::gtest GTest::gtest_main)
+target_compile_options(ironduke_stream_error_translation_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME unit_stream_error_translation COMMAND ironduke_stream_error_translation_tests)
+
+add_executable(ironduke_stream_rollback_tests tests/host/TestStreamRollbackAtomicity.cpp)
+target_link_libraries(ironduke_stream_rollback_tests PRIVATE ironduke GTest::gtest GTest::gtest_main)
+target_compile_options(ironduke_stream_rollback_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME resilience_stream_rollback COMMAND ironduke_stream_rollback_tests)
+
+add_executable(ironduke_stream_inline_promotion_tests tests/host/TestStreamInlinePromotion.cpp)
+target_link_libraries(ironduke_stream_inline_promotion_tests PRIVATE ironduke GTest::gtest GTest::gtest_main)
+target_compile_options(ironduke_stream_inline_promotion_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME unit_stream_inline_promotion COMMAND ironduke_stream_inline_promotion_tests)
+
+add_executable(ironduke_stream_resources_tests tests/host/TestStreamResourceAccounting.cpp)
+target_link_libraries(ironduke_stream_resources_tests PRIVATE ironduke GTest::gtest GTest::gtest_main)
+target_compile_options(ironduke_stream_resources_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME unit_stream_resources COMMAND ironduke_stream_resources_tests)
+
 add_executable(ironduke_phase006_tests tests/host/TestPhase006Boot.cpp)
 target_link_libraries(ironduke_phase006_tests PRIVATE ironduke GTest::gtest GTest::gtest_main)
 target_compile_options(ironduke_phase006_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

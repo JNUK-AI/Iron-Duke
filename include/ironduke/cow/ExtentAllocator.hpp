@@ -179,7 +179,7 @@ struct ExtentAllocator {
 /// @satisfies REQ-ID-003-03
 /// @param alloc Allocator state containing the tracked extent.
 /// @param range Exact active extent range whose count increments.
-/// @return `AllocStatus::Ok`, `InvalidArgs`, `NotFound`, or `RefOverflow`.
+/// @return `AllocStatus::Ok`, `InvalidArgs`, `NotFound`, `RefOverflow`, or `TableFull`.
 // clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr AllocStatus incrementExtentRef(ExtentAllocator& alloc, const ExtentRange& range) noexcept
 {
@@ -274,7 +274,7 @@ struct ExtentAllocator {
 /// @param alloc Allocator state updated in place.
 /// @param range Exact extent range being released.
 /// @param retireGeneration Checkpoint generation protecting the extent until commit.
-/// @return `AllocStatus::Ok`, `InvalidArgs`, `AlreadyQuarantined`, or `NotFound`.
+/// @return `AllocStatus::Ok`, `InvalidArgs`, `AlreadyQuarantined`, `NotFound`, or `TableFull`.
 // clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr AllocStatus releaseExtent(
     ExtentAllocator& alloc, const ExtentRange& range, uint64_t retireGeneration) noexcept
@@ -432,6 +432,42 @@ struct ExtentAllocator {
         }
     }
     return AllocStatus::Ok;
+}
+
+/// @brief Reclaim or decrement one uncommitted extent during transactional rollback.
+/// @satisfies REQ-ID-003-07
+/// @param alloc Allocator state owning the tentative extent.
+/// @param range Exact uncommitted range to return to free space.
+/// @return `AllocStatus::Ok` when reclaimed or `AllocStatus::NotFound` when absent.
+[[nodiscard]] constexpr AllocStatus reclaimUncommittedExtent(ExtentAllocator& alloc, const ExtentRange& range) noexcept
+{
+    if (range.blockCount == 0ULL) {
+        return AllocStatus::InvalidArgs;
+    }
+    for (size_t e = 0U; e < alloc.entryCount; ++e) {
+        const ExtentRefEntry& cur = alloc.entries[e];
+        if (!cur.active || (cur.range.startBlock != range.startBlock) || (cur.range.blockCount != range.blockCount)) {
+            continue;
+        }
+        if (cur.refCount > 1ULL) {
+            alloc.entries[e].refCount = cur.refCount - 1ULL;
+            return AllocStatus::Ok;
+        }
+        const bool isTail = ((range.startBlock + range.blockCount) == alloc.nextFreeBlock);
+        if (isTail) {
+            alloc.nextFreeBlock = range.startBlock;
+            --alloc.entryCount;
+            alloc.entries[e]                = alloc.entries[alloc.entryCount];
+            alloc.entries[alloc.entryCount] = ExtentRefEntry { };
+        } else {
+            alloc.entries[e].active           = false;
+            alloc.entries[e].quarantined      = false;
+            alloc.entries[e].refCount         = 0ULL;
+            alloc.entries[e].retireGeneration = 0ULL;
+        }
+        return AllocStatus::Ok;
+    }
+    return AllocStatus::NotFound;
 }
 
 } // namespace ironduke::cow

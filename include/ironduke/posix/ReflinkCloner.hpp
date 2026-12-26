@@ -98,7 +98,9 @@ constexpr void rollbackClonedRefs(
             continue;
         }
         if (cow::incrementExtentRef(alloc, srcMap.extents[i].physical) != cow::AllocStatus::Ok) {
-            rollbackClonedRefs(alloc, srcMap, incremented, alloc.committedGeneration + 1ULL);
+            const uint64_t rbGen
+                = (alloc.committedGeneration < UINT64_MAX) ? (alloc.committedGeneration + 1ULL) : UINT64_MAX;
+            rollbackClonedRefs(alloc, srcMap, incremented, rbGen);
             return { ReflinkStatus::ExtentError, 0ULL, 0ULL };
         }
         ++incremented;

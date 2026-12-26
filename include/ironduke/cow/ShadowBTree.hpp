@@ -209,13 +209,8 @@ struct ShadowMutationContext {
             return TreeStatus::InvalidArgs;
         }
         if (!ctx.store->deviceWrite(ctx.store->deviceCtx, range.startBlock, wire)) {
-            for (size_t j = 0U; (ctx.batch == nullptr) && (j < ctx.allocator->entryCount); ++j) {
-                if (ctx.allocator->entries[j].active && (ctx.allocator->entries[j].range.startBlock == range.startBlock)
-                    && (ctx.allocator->entries[j].refCount == 1ULL)) {
-                    ctx.allocator->entries[j].active   = false;
-                    ctx.allocator->entries[j].refCount = 0ULL;
-                    break;
-                }
+            if ((ctx.batch == nullptr) && (reclaimUncommittedExtent(*ctx.allocator, range) != AllocStatus::Ok)) {
+                return TreeStatus::OutOfSpace;
             }
             return TreeStatus::OutOfSpace;
         }
@@ -364,22 +359,7 @@ struct ShadowMutationContext {
                     }
                 }
             }
-            for (size_t j = 0U; j < ctx.allocator->entryCount; ++j) {
-                if (ctx.allocator->entries[j].active && (ctx.allocator->entries[j].range.startBlock == blk)
-                    && (ctx.allocator->entries[j].range.blockCount == 1ULL)
-                    && (ctx.allocator->entries[j].refCount == 1ULL)) {
-                    if ((blk + 1ULL) == ctx.allocator->nextFreeBlock) {
-                        ctx.allocator->nextFreeBlock = blk;
-                        --ctx.allocator->entryCount;
-                        ctx.allocator->entries[j] = ctx.allocator->entries[ctx.allocator->entryCount];
-                        ctx.allocator->entries[ctx.allocator->entryCount] = ExtentRefEntry { };
-                    } else {
-                        ctx.allocator->entries[j].active   = false;
-                        ctx.allocator->entries[j].refCount = 0ULL;
-                    }
-                    break;
-                }
-            }
+            static_cast<void>(reclaimUncommittedExtent(*ctx.allocator, { blk, 1ULL })); // clean-allow: MISRA-M23-039
         }
     };
     auto retireOld = [&]() noexcept {
@@ -606,22 +586,7 @@ struct ShadowMutationContext {
                     }
                 }
             }
-            for (size_t j = 0U; j < ctx.allocator->entryCount; ++j) {
-                if (ctx.allocator->entries[j].active && (ctx.allocator->entries[j].range.startBlock == blk)
-                    && (ctx.allocator->entries[j].range.blockCount == 1ULL)
-                    && (ctx.allocator->entries[j].refCount == 1ULL)) {
-                    if ((blk + 1ULL) == ctx.allocator->nextFreeBlock) {
-                        ctx.allocator->nextFreeBlock = blk;
-                        --ctx.allocator->entryCount;
-                        ctx.allocator->entries[j] = ctx.allocator->entries[ctx.allocator->entryCount];
-                        ctx.allocator->entries[ctx.allocator->entryCount] = ExtentRefEntry { };
-                    } else {
-                        ctx.allocator->entries[j].active   = false;
-                        ctx.allocator->entries[j].refCount = 0ULL;
-                    }
-                    break;
-                }
-            }
+            static_cast<void>(reclaimUncommittedExtent(*ctx.allocator, { blk, 1ULL })); // clean-allow: MISRA-M23-039
         }
     };
     auto retireOld = [&]() noexcept {

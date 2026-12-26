@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ironduke/cow/ExtentAllocator.hpp"
+#include "ironduke/disk/CheckedArithmetic.hpp"
 #include "ironduke/disk/DiskGeometry.hpp"
 #include "ironduke/disk/SectorTransport.hpp"
 #include "ironduke/posix/InodeRecord.hpp"
@@ -243,7 +244,7 @@ constexpr void promoteInlineToBlock(const FileExtentMap& map, disk::BlockBuffer&
     if ((len > 0U) && (outBuf == nullptr)) {
         return ExtentMapStatus::InvalidArgs;
     }
-    if ((offset > map.byteLength) || (static_cast<uint64_t>(len) > (map.byteLength - offset))) {
+    if (!disk::isValidRange(offset, static_cast<uint64_t>(len), map.byteLength)) {
         return ExtentMapStatus::OutOfBounds;
     }
     const uint64_t blkBytes = static_cast<uint64_t>(disk::kBlockBytes);
@@ -287,7 +288,10 @@ constexpr void truncateExtentMap(FileExtentMap& map, uint64_t newByteLength) noe
         return;
     }
     const uint64_t blkBytes = static_cast<uint64_t>(disk::kBlockBytes);
-    const uint64_t keepBlks = (newByteLength / blkBytes) + (((newByteLength % blkBytes) != 0ULL) ? 1ULL : 0ULL);
+    uint64_t keepBlks       = 0ULL;
+    if (!disk::checkedCeilDiv(newByteLength, blkBytes, keepBlks)) {
+        return;
+    }
     for (size_t i = 0U; i < kMaxFileExtents; ++i) {
         if (!map.extents[i].active) {
             continue;

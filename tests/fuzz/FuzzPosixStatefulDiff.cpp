@@ -2,6 +2,7 @@
 #include "ironduke/posix/FileExtentMap.hpp"
 #include "ironduke/posix/FileStreamIo.hpp"
 #include "ironduke/posix/InodeRecord.hpp"
+#include "ironduke/posix/ReflinkCloner.hpp"
 
 #include <assert.h>
 #include <stddef.h>
@@ -49,6 +50,38 @@ void verifyReadback(ironduke::posix::StreamDataPool& pool, ironduke::posix::Inod
     for (size_t i = 0U; i < refLen; ++i) {
         assert(got[i] == refBuf[i]);
     }
+}
+
+bool predictTruncateOk(const ironduke::posix::StreamDataPool& pool, const ironduke::cow::ExtentAllocator& alloc,
+    const ironduke::posix::FileExtentMap& map, uint64_t oldLen, uint64_t targetLen)
+{
+    if (map.isInline) {
+        if ((targetLen <= ironduke::posix::kMaxInlineBytes) || (oldLen == 0ULL)) {
+            return true;
+        }
+        const uint64_t freePool  = static_cast<uint64_t>(ironduke::posix::kMaxStreamDataBlocks - pool.count);
+        const uint64_t freeAlloc = ironduke::cow::freeBlockCount(alloc);
+        return (freePool >= 1ULL) && (freeAlloc >= 1ULL) && (alloc.entryCount < ironduke::cow::kMaxTrackedExtents);
+    }
+    if (targetLen >= oldLen) {
+        return true;
+    }
+    const uint64_t blkSz   = static_cast<uint64_t>(ironduke::disk::kBlockBytes);
+    const uint64_t tailOff = targetLen % blkSz;
+    bool needsTailCow      = false;
+    if (tailOff != 0ULL) {
+        const ironduke::posix::BlockLookupResult hit = ironduke::posix::lookupLogicalBlock(map, targetLen / blkSz);
+        needsTailCow                                 = !hit.isHole && !hit.isInline;
+    }
+    const uint64_t neededBlocks = needsTailCow ? 1ULL : 0ULL;
+    const uint64_t freePool     = static_cast<uint64_t>(ironduke::posix::kMaxStreamDataBlocks - pool.count);
+    const uint64_t freeAlloc    = ironduke::cow::freeBlockCount(alloc);
+    if ((neededBlocks > freePool) || (neededBlocks > freeAlloc)) {
+        return false;
+    }
+    // Account for potential metadata split entry growth during tail allocation and dropped-extent release.
+    const size_t maxExtraEntries = needsTailCow ? 3U : 2U;
+    return (alloc.entryCount + maxExtraEntries) <= ironduke::cow::kMaxTrackedExtents;
 }
 
 void applyWriteOp(ironduke::posix::FileStreamContext& ctx, ironduke::posix::InodeRecord& inode,
@@ -115,10 +148,14 @@ void applyTruncateOp(ironduke::posix::FileStreamContext& ctx, ironduke::posix::I
     ironduke::posix::FileExtentMap& map, uint8_t* refBuf, size_t& refLen, uint64_t targetLen, uint64_t usableBlocks)
 {
     const uint64_t savedLen            = inode.byteLength;
+    const uint64_t savedGen            = inode.generation;
+    const bool expectsOk               = predictTruncateOk(*ctx.pool, *ctx.allocator, map, savedLen, targetLen);
     const ironduke::posix::IoResult tr = ironduke::posix::truncateStream(ctx, inode, map, targetLen, { 30LL, 0U, 0U });
     if (tr.status != ironduke::posix::StreamStatus::Ok) {
         assert(tr.status == ironduke::posix::StreamStatus::OutOfSpace);
+        assert(!expectsOk);
         assert(inode.byteLength == savedLen);
+        assert(inode.generation == savedGen);
         verifyAccountingInvariant(*ctx.allocator, usableBlocks);
         verifyReadback(*ctx.pool, inode, map, refBuf, refLen);
         return;
@@ -162,13 +199,24 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     ironduke::posix::FileExtentMap map { };
     map.isInline = true;
 
+    ironduke::posix::InodeRecord cloneInode { };
+    cloneInode.id            = ironduke::posix::InodeId { 2ULL };
+    cloneInode.subvolumeId   = 1ULL;
+    cloneInode.kind          = ironduke::posix::PosixNodeKind::Regular;
+    cloneInode.mode          = 0644U;
+    cloneInode.generation    = 1ULL;
+    cloneInode.hasInlineData = true;
+    ironduke::posix::FileExtentMap cloneMap { };
+    cloneMap.isInline = true;
+    bool hasClone     = false;
+
     uint8_t refBuf[kRefCapacity] { };
     size_t refLen = 0U;
 
     size_t cursor = 0U;
     uint8_t steps = 0U;
     while ((cursor + 4U <= size) && (steps < 32U)) {
-        const uint8_t op = data[cursor] & 0x03U;
+        const uint8_t op = data[cursor] % 5U;
         const uint16_t rawOff
             = static_cast<uint16_t>(data[cursor + 1U]) | (static_cast<uint16_t>(data[cursor + 2U]) << 8U);
         const uint8_t rawLen = data[cursor + 3U];
@@ -181,7 +229,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             const size_t len      = static_cast<size_t>(rawLen);
             uint8_t payload[kMaxOpPayload] { };
             for (size_t i = 0U; i < len; ++i) {
-                payload[i] = (cursor < size) ? data[cursor++] : static_cast<uint8_t>(i & 0xFFU);
+                payload[i] = (cursor < size) ? data[cursor++] : static_cast<uint8_t>((i & 0xFFU) | 1U);
             }
             applyWriteOp(ctx, inode, map, refBuf, refLen, offset, payload, len, baselineFree);
             break;
@@ -200,6 +248,17 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             verifyReadback(pool, inode, map, refBuf, refLen);
             break;
         }
+        case 3U: {
+            if (!hasClone && !map.isInline && (map.extentCount > 0U)) {
+                const ironduke::posix::ReflinkResult cr
+                    = ironduke::posix::cloneFileExtents(alloc, inode, map, cloneInode, cloneMap);
+                if (cr.status == ironduke::posix::ReflinkStatus::Ok) {
+                    hasClone = true;
+                }
+            }
+            verifyAccountingInvariant(alloc, baselineFree);
+            break;
+        }
         default: {
             const uint64_t offset = static_cast<uint64_t>(rawOff % kRefCapacity);
             applyWriteOp(ctx, inode, map, refBuf, refLen, offset, nullptr, 0U, baselineFree);
@@ -208,6 +267,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         }
     }
 
+    if (hasClone) {
+        const ironduke::posix::IoResult crTr
+            = ironduke::posix::truncateStream(ctx, cloneInode, cloneMap, 0ULL, { 98LL, 0U, 0U });
+        assert(crTr.status == ironduke::posix::StreamStatus::Ok);
+        ++ctx.nextGeneration;
+    }
     const ironduke::posix::IoResult endTr = ironduke::posix::truncateStream(ctx, inode, map, 0ULL, { 99LL, 0U, 0U });
     assert(endTr.status == ironduke::posix::StreamStatus::Ok);
     assert(inode.byteLength == 0ULL);

@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 316" width="1200" height="316" role="img" aria-labelledby="stack-title stack-desc">
+  <title id="stack-title">Stream Stack Frame Reduction (-O2, -fstack-usage)</title>
+  <desc id="stack-desc">High-contrast horizontal bar chart comparing baseline fa654ba stack frames against Stage R5.1 StreamDataPool staging: pwriteStream falls from 20192 B to 1664 B (-91.8%) and truncateStream falls from 16976 B to 1248 B (-92.6%), both below the 4096 B target budget.</desc>
+
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#080d14"/>
+      <stop offset="100%" stop-color="#0b111b"/>
+    </linearGradient>
+    <linearGradient id="bar-cyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#67e8f9"/>
+    </linearGradient>
+    <linearGradient id="bar-gold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#fcd34d"/>
+    </linearGradient>
+    <style>
+      .sans { font-family: "Inter", "Segoe UI", "DejaVu Sans", system-ui, -apple-system, sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", ui-monospace, monospace; }
+      .title { font-size: 17px; font-weight: 700; fill: #ffffff; letter-spacing: 0.3px; }
+      .subtitle { font-size: 11px; font-weight: 500; fill: #cbd5e1; }
+      .legend { font-size: 11px; fill: #e2e8f0; }
+      .fn-label { font-size: 13.5px; font-weight: 700; fill: #ffffff; }
+      .bar-val-gold { font-size: 12px; font-weight: 700; fill: #fcd34d; }
+      .bar-val-cyan { font-size: 12px; font-weight: 700; fill: #67e8f9; }
+      .axis-label { font-size: 10.5px; fill: #cbd5e1; }
+      .budget-label { font-size: 11px; font-weight: 700; fill: #ffffff; }
+    </style>
+  </defs>
+
+  <!-- Outer obsidian canvas and high-contrast frame -->
+  <rect x="0" y="0" width="1200" height="316" rx="14" fill="url(#bg-grad)"/>
+  <rect x="8" y="8" width="1184" height="300" rx="10" fill="none" stroke="#4f6d8c" stroke-width="1.5"/>
+  <path d="M 8 36 L 8 18 Q 8 8 18 8 L 44 8" fill="none" stroke="#67e8f9" stroke-width="3" stroke-linecap="round"/>
+  <path d="M 1156 8 L 1182 8 Q 1192 8 1192 18 L 1192 36" fill="none" stroke="#67e8f9" stroke-width="3" stroke-linecap="round"/>
+  <path d="M 8 280 L 8 298 Q 8 308 18 308 L 44 308" fill="none" stroke="#67e8f9" stroke-width="3" stroke-linecap="round"/>
+  <path d="M 1156 308 L 1182 308 Q 1192 308 1192 298 L 1192 280" fill="none" stroke="#67e8f9" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Top Header & Legend -->
+  <text x="28" y="36" class="sans title">Stream Stack Frame Reduction (-O2, -fstack-usage)</text>
+  <text x="492" y="36" class="mono subtitle">target budget: 4096 B max</text>
+
+  <rect x="802" y="25" width="14" height="11" rx="2" fill="url(#bar-gold)"/>
+  <text x="822" y="35" class="sans legend">Baseline (fa654ba)</text>
+  <rect x="954" y="25" width="14" height="11" rx="2" fill="url(#bar-cyan)"/>
+  <text x="974" y="35" class="sans legend">Stage R5.1 (StreamDataPool)</text>
+
+  <!-- Chart Panel -->
+  <rect x="22" y="54" width="1156" height="238" rx="8" fill="#0f1621" stroke="#506c8a" stroke-width="1.2"/>
+
+  <!-- Vertical gridlines: 0..24000 B mapped to x=200..1120 (0.038333 px/B) -->
+  <line x1="200" y1="84" x2="200" y2="258" stroke="#6685a6" stroke-width="1.5"/>
+  <line x1="507" y1="84" x2="507" y2="258" stroke="#3b526b" stroke-width="1" stroke-dasharray="4,4"/>
+  <line x1="660" y1="84" x2="660" y2="258" stroke="#3b526b" stroke-width="1" stroke-dasharray="4,4"/>
+  <line x1="813" y1="84" x2="813" y2="258" stroke="#3b526b" stroke-width="1" stroke-dasharray="4,4"/>
+  <line x1="967" y1="84" x2="967" y2="258" stroke="#3b526b" stroke-width="1" stroke-dasharray="4,4"/>
+  <line x1="1120" y1="84" x2="1120" y2="258" stroke="#3b526b" stroke-width="1" stroke-dasharray="4,4"/>
+
+  <!-- Axis tick labels -->
+  <text x="200" y="278" text-anchor="middle" class="mono axis-label">0 B</text>
+  <text x="507" y="278" text-anchor="middle" class="mono axis-label">8000 B</text>
+  <text x="660" y="278" text-anchor="middle" class="mono axis-label">12000 B</text>
+  <text x="813" y="278" text-anchor="middle" class="mono axis-label">16000 B</text>
+  <text x="967" y="278" text-anchor="middle" class="mono axis-label">20000 B</text>
+  <text x="1120" y="278" text-anchor="middle" class="mono axis-label">24000 B</text>
+
+  <!-- Crisp white dashed 4096 B budget line (distinct from both amber and cyan bars) -->
+  <line x1="357" y1="78" x2="357" y2="258" stroke="#ffffff" stroke-width="2" stroke-dasharray="6,4"/>
+  <rect x="304" y="60" width="106" height="18" rx="4" fill="#0b111b" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="357" y="73" text-anchor="middle" class="mono budget-label">4096 B max</text>
+
+  <!-- pwriteStream: 20192 B -> w=774, 1664 B -> w=64 -->
+  <text x="184" y="135" text-anchor="end" class="mono fn-label">pwriteStream</text>
+  <rect x="200" y="102" width="774" height="24" rx="4" fill="url(#bar-gold)"/>
+  <text x="984" y="119" class="mono bar-val-gold">20192 B (fa654ba)</text>
+  <rect x="200" y="132" width="64" height="24" rx="4" fill="url(#bar-cyan)"/>
+  <rect x="270" y="135" width="134" height="18" rx="4" fill="#0f1621"/>
+  <text x="276" y="149" class="mono bar-val-cyan">1664 B (-91.8%)</text>
+
+  <!-- truncateStream: 16976 B -> w=651, 1248 B -> w=48 -->
+  <text x="184" y="218" text-anchor="end" class="mono fn-label">truncateStream</text>
+  <rect x="200" y="185" width="651" height="24" rx="4" fill="url(#bar-gold)"/>
+  <text x="861" y="202" class="mono bar-val-gold">16976 B (fa654ba)</text>
+  <rect x="200" y="215" width="48" height="24" rx="4" fill="url(#bar-cyan)"/>
+  <rect x="254" y="218" width="134" height="18" rx="4" fill="#0f1621"/>
+  <text x="260" y="232" class="mono bar-val-cyan">1248 B (-92.6%)</text>
+</svg>

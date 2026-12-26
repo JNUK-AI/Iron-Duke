@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ironduke/disk/CheckedArithmetic.hpp"
 #include "ironduke/disk/SectorTransport.hpp"
 #include "ironduke/raid/RaidProfilePolicy.hpp"
 #include "ironduke/raid/VdevPoolTopology.hpp"
@@ -191,12 +192,20 @@ struct RaidZStripe {
     if (stageRc != RaidZStatus::Ok) {
         return stageRc;
     }
+    uint64_t stripeBase = 0ULL;
+    if (!disk::checkedMultiply(stripe.stripeIndex, static_cast<uint64_t>(cfg.dataShards), stripeBase)) {
+        return RaidZStatus::WriteHoleRejected;
+    }
     for (uint8_t d = 0U; d < cfg.dataShards; ++d) {
+        uint64_t logicalBlk = 0ULL;
+        if (!disk::checkedAdd(stripeBase, static_cast<uint64_t>(d), logicalBlk)) {
+            return RaidZStatus::WriteHoleRejected;
+        }
         const uint8_t m = memberIndexForShard(stripe.stripeIndex, stripe.memberCount, d);
         if (stripe.memberOnline[m]) {
             *stripe.memberBuffers[m] = stagedData[d];
         }
-        const security::BlockIdentity id { subvolumeId, (stripe.stripeIndex * cfg.dataShards) + d, newGeneration };
+        const security::BlockIdentity id { subvolumeId, logicalBlk, newGeneration };
         stripe.dataPointers[d] = security::ParentPointer { id, security::computeBlockMerkleDigest(stagedData[d], id) };
     }
     for (uint8_t p = 0U; p < cfg.parityShards; ++p) {

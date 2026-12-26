@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ironduke/disk/CheckedArithmetic.hpp"
 #include "ironduke/disk/CheckpointCommitter.hpp"
 #include "ironduke/ipc/BlkIpcAdapter.hpp"
 #include "ironduke/posix/NamespaceMutations.hpp"
@@ -128,15 +129,22 @@ struct ImportEntrySummary {
             != posix::MutationStatus::Ok) {
             return FormatStatus::CorruptArchive;
         }
-        ++outSummary.entriesImported;
-        outSummary.totalBytes += fileSize;
-        const size_t dataBlocks
-            = static_cast<size_t>((fileSize / kTarBlockBytes) + (((fileSize % kTarBlockBytes) != 0ULL) ? 1ULL : 0ULL));
-        const size_t step = kTarBlockBytes + (dataBlocks * kTarBlockBytes);
-        if (step > (tarLen - offset)) {
+        uint64_t dataBlocks = 0ULL;
+        uint64_t dataBytes  = 0ULL;
+        uint64_t step       = 0ULL;
+        if (!disk::checkedCeilDiv(fileSize, static_cast<uint64_t>(kTarBlockBytes), dataBlocks)
+            || !disk::checkedMultiply(dataBlocks, static_cast<uint64_t>(kTarBlockBytes), dataBytes)
+            || !disk::checkedAdd(static_cast<uint64_t>(kTarBlockBytes), dataBytes, step)
+            || (step > static_cast<uint64_t>(tarLen - offset))) {
             return FormatStatus::CorruptArchive;
         }
-        offset += step;
+        uint64_t nextTotalBytes = 0ULL;
+        if (!disk::checkedAdd(outSummary.totalBytes, fileSize, nextTotalBytes)) {
+            return FormatStatus::CorruptArchive;
+        }
+        ++outSummary.entriesImported;
+        outSummary.totalBytes = nextTotalBytes;
+        offset += static_cast<size_t>(step);
     }
     return FormatStatus::Ok;
 }

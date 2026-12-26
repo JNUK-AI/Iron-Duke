@@ -571,8 +571,8 @@ struct StreamReceiveContext {
                 return StreamStatus::TreeFailure;
             }
             if (dstCtx.store->cache != nullptr) {
-                (void)cow::putCleanBlock(*dstCtx.store->cache, dstExt.startBlock, targetGen,
-                    packet.payloads[d]); // clean-allow: MISRA-M23-039
+                // clean-allow: MISRA-M23-039
+                (void)cow::putCleanBlock(*dstCtx.store->cache, dstExt.startBlock, targetGen, packet.payloads[d]);
             }
             allocExts[allocExtCount] = dstExt;
             ++allocExtCount;
@@ -602,8 +602,8 @@ struct StreamReceiveContext {
     if (snapRc != SnapshotStatus::Ok) {
         rollbackPayloads();
     }
-    (void)deleteSubvolumeBatch(dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch,
-        targetGen); // clean-allow: MISRA-M23-039
+    // clean-allow: MISRA-M23-039
+    (void)deleteSubvolumeBatch(dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, targetGen);
     if (snapRc != SnapshotStatus::Ok) {
         return StreamStatus::TreeFailure;
     }

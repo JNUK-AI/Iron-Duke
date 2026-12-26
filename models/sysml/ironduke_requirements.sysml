@@ -90,6 +90,17 @@ package IronDukeRequirements {
         }
     }
 
+    requirement def <'REQ-ID-001-08'> CheckedUnsignedArithmetic :> AtomicDiskSubstrate {
+        doc /* The checked arithmetic module shall validate unsigned additions, multiplications, ranges, alignments, ceiling divisions, and inclusive spans without wraparound. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 1: Atomic Disk Substrate";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
     requirement def <'REQ-ID-002'> CryptographicSecurityAndSelfHealing {
         doc /* The security module shall enforce BLAKE3 Merkle verification, ChaCha20-Poly1305 subvolume encryption, key zeroing, and Reed-Solomon self-healing parity. */
         @NormativeRef {
@@ -332,6 +343,17 @@ package IronDukeRequirements {
         }
     }
 
+    requirement def <'REQ-ID-003-07'> UncommittedExtentRollback :> CopyOnWriteStorageEngine {
+        doc /* The extent allocator shall reclaim uncommitted single-reference extents through an owning rollback helper without leaking tracking slots. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 3: Copy-on-Write Storage Engine";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
     requirement def <'REQ-ID-004'> PosixNamespaceAndFiles {
         doc /* The POSIX module shall implement 64-bit inodes, B+tree directories, sparse files, nested subvolume portals, reflink clones, and atomic namespace mutations. */
         @NormativeRef {
@@ -426,6 +448,17 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 4: Reflink Clones";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-004-09'> StreamTransactionAndErrorTranslation :> PosixNamespaceAndFiles {
+        doc /* The file stream engine shall translate allocator status exhaustively and stage inline promotions with centralised pool slot rollback. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: Positional File Streams";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }

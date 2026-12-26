@@ -1,4 +1,5 @@
 // @esbmc-extra-flags: --unwind 66
+#include "ironduke/disk/CheckedArithmetic.hpp"
 #include "ironduke/disk/DiskGeometry.hpp"
 #include "ironduke/disk/SectorTransport.hpp"
 #include "ironduke/disk/SuperblockWire.hpp"
@@ -17,9 +18,9 @@ using ironduke::disk::decodeBlockIndexLe64;
 using ironduke::disk::decodeSuperblock;
 using ironduke::disk::decodeSuperblockHeader;
 using ironduke::disk::encodeBlockIndexLe64;
+using ironduke::disk::EncodedLe64;
 using ironduke::disk::encodeSuperblock;
 using ironduke::disk::encodeSuperblockHeader;
-using ironduke::disk::EncodedLe64;
 using ironduke::disk::kBlockBytes;
 using ironduke::disk::kFormatVersion;
 using ironduke::disk::kMaxVolumeBlocks;
@@ -46,7 +47,7 @@ int main()
         assert(idxValue < totalBlocks);
 
         const EncodedLe64 encoded = encodeBlockIndexLe64(idx);
-        BlockIndex decoded {};
+        BlockIndex decoded { };
         assert(decodeBlockIndexLe64(encoded, geom, decoded));
         assert(decoded.value == idxValue);
 
@@ -55,7 +56,7 @@ int main()
         assert(startLba == idxValue * kSectorsPerBlockU64);
     }
 
-    SuperblockHeader header {};
+    SuperblockHeader header { };
     header.magic              = kSuperblockMagic;
     header.formatVersion      = kFormatVersion;
     header.flags              = __VERIFIER_nondet_uint();
@@ -71,9 +72,9 @@ int main()
         assert(header.totalBlocks >= kMinVolumeBlocks);
         assert(header.totalBlocks <= kMaxVolumeBlocks);
 
-        uint8_t wire[kSuperblockHeaderBytes] {};
+        uint8_t wire[kSuperblockHeaderBytes] { };
         assert(encodeSuperblockHeader(header, wire));
-        SuperblockHeader decodedHeader {};
+        SuperblockHeader decodedHeader { };
         assert(decodeSuperblockHeader(wire, decodedHeader));
         assert(decodedHeader.magic == header.magic);
         assert(decodedHeader.formatVersion == header.formatVersion);
@@ -93,6 +94,34 @@ int main()
     }
 
     static_assert(sizeof(BlockBuffer) == kBlockBytes);
+
+    // Checked unsigned arithmetic overflow and equivalence probes.
+    const uint64_t lhs  = __VERIFIER_nondet_ulonglong();
+    const uint64_t rhs  = __VERIFIER_nondet_ulonglong();
+    uint64_t checkedOut = 0ULL;
+    if (ironduke::disk::checkedAdd(lhs, rhs, checkedOut)) {
+        assert(checkedOut >= lhs);
+        assert(checkedOut >= rhs);
+    }
+    if (ironduke::disk::checkedMultiply(kBlockBytes, lhs, checkedOut)) {
+        assert((checkedOut / kBlockBytes) == lhs);
+    }
+    assert(!ironduke::disk::checkedMultiply(UINT64_MAX, 2ULL, checkedOut));
+    assert(ironduke::disk::checkedMultiply(0ULL, UINT64_MAX, checkedOut) && (checkedOut == 0ULL));
+    if (ironduke::disk::isValidRange(lhs, rhs, kMaxVolumeBlocks)) {
+        assert((lhs + rhs) <= kMaxVolumeBlocks);
+    }
+    if (ironduke::disk::checkedAlignUp(lhs, kBlockBytes, checkedOut)) {
+        assert((checkedOut % kBlockBytes) == 0ULL);
+        assert(checkedOut >= lhs);
+    }
+    if (ironduke::disk::checkedCeilDiv(lhs, kBlockBytes, checkedOut)) {
+        assert(checkedOut == ((lhs / kBlockBytes) + (((lhs % kBlockBytes) != 0ULL) ? 1ULL : 0ULL)));
+    }
+    if (ironduke::disk::checkedInclusiveSpan(lhs, rhs, checkedOut)) {
+        assert(lhs <= rhs);
+        assert(checkedOut >= 1ULL);
+    }
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");

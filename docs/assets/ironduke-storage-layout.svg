@@ -1,165 +1,172 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 430" width="1080" height="430" role="img" aria-label="Iron Duke physical volume layout and crash-atomic CoW write pipeline">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 476" width="1200" height="476" role="img" aria-labelledby="id-layout-title id-layout-desc">
+  <title id="id-layout-title">On-Disk Layout and Crash-Atomic CoW Flow</title>
+  <desc id="id-layout-desc">High-contrast two-panel diagram showing Iron Duke 4096 B physical volume layout across boot pad, primary superblocks, data and parity pool, and mirror superblocks on top, and the five-stage crash-atomic copy-on-write commit pipeline on the bottom.</desc>
+
   <defs>
-    <marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e4d7b"/>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#080d14"/>
+      <stop offset="100%" stop-color="#0b111b"/>
+    </linearGradient>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.5 5 L 0 8.8 z" fill="#67e8f9"/>
     </marker>
-    <filter id="shadow2" x="-2%" y="-4%" width="104%" height="110%">
-      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.06"/>
-    </filter>
+    <marker id="arrow-gold" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 8.5 5 L 0 8.8 z" fill="#fcd34d"/>
+    </marker>
+    <style>
+      .sans { font-family: "Inter", "Segoe UI", "DejaVu Sans", system-ui, -apple-system, sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", ui-monospace, monospace; }
+      .title { font-size: 17px; font-weight: 700; fill: #ffffff; letter-spacing: 0.3px; }
+      .subtitle { font-size: 11.5px; font-weight: 500; fill: #cbd5e1; }
+      .legend { font-size: 11px; fill: #e2e8f0; }
+      .panel-tag { font-size: 10.5px; font-weight: 700; fill: #67e8f9; letter-spacing: 0.8px; }
+      .panel-tag-gold { font-size: 10.5px; font-weight: 700; fill: #fcd34d; letter-spacing: 0.8px; }
+      .panel-title { font-size: 13.5px; font-weight: 700; fill: #ffffff; }
+      .blk-range { font-size: 10.5px; font-weight: 700; fill: #67e8f9; letter-spacing: 0.3px; }
+      .blk-range-gold { font-size: 10.5px; font-weight: 700; fill: #fcd34d; letter-spacing: 0.3px; }
+      .blk-title { font-size: 13px; font-weight: 700; fill: #ffffff; }
+      .blk-desc { font-size: 11px; fill: #e2e8f0; }
+      .sub-title { font-size: 12px; font-weight: 700; fill: #ffffff; }
+      .sub-desc { font-size: 10.5px; fill: #e2e8f0; }
+      .pill-text { font-size: 10.5px; font-weight: 700; fill: #080d14; }
+      .stage-num { font-size: 10.5px; font-weight: 700; fill: #67e8f9; letter-spacing: 0.6px; }
+      .stage-num-gold { font-size: 10.5px; font-weight: 700; fill: #fcd34d; letter-spacing: 0.6px; }
+      .stage-title { font-size: 13px; font-weight: 700; fill: #ffffff; }
+      .stage-sub { font-size: 11px; fill: #e2e8f0; }
+      .note-text { font-size: 11px; font-weight: 600; fill: #e2e8f0; }
+    </style>
   </defs>
 
-  <style>
-    .font-sans { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
-    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-    .title { font-size: 20px; font-weight: 700; fill: #ffffff; }
-    .subtitle { font-size: 12.5px; fill: #cbd5e1; }
-    .section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; fill: #0f2942; }
-    .blk-title { font-size: 12.5px; font-weight: 700; }
-    .blk-range { font-size: 10.5px; font-weight: 600; }
-    .blk-desc { font-size: 10.5px; }
-    .step-num { font-size: 11px; font-weight: 700; fill: #ffffff; }
-    .step-title { font-size: 12px; font-weight: 700; fill: #0f172a; }
-    .step-desc { font-size: 10.5px; fill: #334155; }
-    .edge { stroke: #1e4d7b; stroke-width: 2; fill: none; }
-  </style>
+  <!-- Outer obsidian canvas and high-contrast frame -->
+  <rect x="0" y="0" width="1200" height="476" rx="14" fill="url(#bg-grad)"/>
+  <rect x="8" y="8" width="1184" height="460" rx="10" fill="none" stroke="#4f6d8c" stroke-width="1.5"/>
+  <path d="M 8 36 L 8 18 Q 8 8 18 8 L 44 8" fill="none" stroke="#67e8f9" stroke-width="3" stroke-linecap="round"/>
+  <path d="M 1156 8 L 1182 8 Q 1192 8 1192 18 L 1192 36" fill="none" stroke="#67e8f9" stroke-width="3" stroke-linecap="round"/>
+  <path d="M 8 440 L 8 458 Q 8 468 18 468 L 44 468" fill="none" stroke="#67e8f9" stroke-width="3" stroke-linecap="round"/>
+  <path d="M 1156 468 L 1182 468 Q 1192 468 1192 458 L 1192 440" fill="none" stroke="#67e8f9" stroke-width="3" stroke-linecap="round"/>
 
-  <!-- Outer card -->
-  <rect x="0" y="0" width="1080" height="430" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <!-- Top Header & Legend -->
+  <text x="28" y="36" class="sans title">On-Disk Layout &amp; Crash-Atomic CoW Flow</text>
+  <text x="404" y="36" class="mono subtitle">1 MB to 256 TB · 4096 B · 4-slot SB</text>
 
-  <!-- Header -->
-  <rect x="0" y="0" width="1080" height="62" rx="14" fill="#0f2942"/>
-  <rect x="0" y="48" width="1080" height="14" fill="#0f2942"/>
-  <text x="28" y="29" class="font-sans title">On-Disk Layout &amp; Crash-Atomic CoW Write Pipeline</text>
-  <text x="28" y="48" class="font-sans subtitle">1 MB to 256 TB volumes · 4096 B logical blocks · Dual-zone 4-slot checkpoint superblocks · 256-bit BLAKE3 Merkle roots</text>
+  <line x1="798" y1="32" x2="830" y2="32" stroke="#67e8f9" stroke-width="1.9" marker-end="url(#arrow-cyan)"/>
+  <text x="838" y="36" class="sans legend">Write Path</text>
+  <line x1="922" y1="32" x2="954" y2="32" stroke="#67e8f9" stroke-width="1.8" stroke-dasharray="5,3"/>
+  <text x="962" y="36" class="sans legend">Staged / RO</text>
+  <line x1="1052" y1="32" x2="1084" y2="32" stroke="#fcd34d" stroke-width="2.1" marker-end="url(#arrow-gold)"/>
+  <text x="1092" y="36" class="sans legend">Atomic Flip</text>
 
-  <!-- Band 1: Physical Volume Layout -->
-  <text x="32" y="92" class="font-sans section-title">1. PHYSICAL VOLUME LAYOUT (4096 B BLOCK ADDRESSING)</text>
+  <!-- ===================================================================== -->
+  <!-- TOP PANEL: Physical Volume Layout                                     -->
+  <!-- ===================================================================== -->
+  <rect x="22" y="52" width="1156" height="206" rx="8" fill="#0f1621" stroke="#506c8a" stroke-width="1.2"/>
+  <rect x="22" y="52" width="5.5" height="206" rx="2.75" fill="#67e8f9"/>
 
-  <!-- Boot Pad -->
-  <g filter="url(#shadow2)">
-    <rect x="32" y="106" width="176" height="106" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
-    <text x="120" y="128" text-anchor="middle" class="font-mono blk-range" style="fill:#92400e">BLOCKS 0 .. 15</text>
-    <text x="120" y="150" text-anchor="middle" class="font-sans blk-title" style="fill:#78350f">Boot Pad &amp; GPT</text>
-    <text x="120" y="169" text-anchor="middle" class="font-sans blk-desc" style="fill:#78350f">65536 B reserved</text>
-    <text x="120" y="185" text-anchor="middle" class="font-sans blk-desc" style="fill:#78350f">128-entry GPT table</text>
-    <text x="120" y="201" text-anchor="middle" class="font-sans blk-desc" style="fill:#78350f">Read-only UEFI entry</text>
-  </g>
+  <text x="40" y="76" class="sans panel-tag">ON-DISK LAYOUT</text>
+  <text x="166" y="76" class="sans panel-title">Physical Volume Regions</text>
+  <text x="1158" y="76" text-anchor="end" class="mono subtitle">4096 B logical block addressing</text>
 
-  <!-- Primary Superblocks -->
-  <g filter="url(#shadow2)">
-    <rect x="218" y="106" width="136" height="106" rx="8" fill="#dbeafe" stroke="#1e4d7b" stroke-width="1.5"/>
-    <text x="286" y="128" text-anchor="middle" class="font-mono blk-range" style="fill:#1e3a8a">BLOCKS 16 .. 17</text>
-    <text x="286" y="150" text-anchor="middle" class="font-sans blk-title" style="fill:#0f2942">Primary SB</text>
-    <rect x="234" y="162" width="48" height="22" rx="4" fill="#1e4d7b"/>
-    <text x="258" y="177" text-anchor="middle" class="font-mono" style="font-size:10px;font-weight:700;fill:#ffffff">Slot 0</text>
-    <rect x="290" y="162" width="48" height="22" rx="4" fill="#1e4d7b"/>
-    <text x="314" y="177" text-anchor="middle" class="font-mono" style="font-size:10px;font-weight:700;fill:#ffffff">Slot 1</text>
-    <text x="286" y="201" text-anchor="middle" class="font-sans blk-desc" style="fill:#1e3a8a">BLAKE3 sealed</text>
-  </g>
+  <!-- Region 1: Boot Pad & GPT -->
+  <rect x="40" y="94" width="186" height="146" rx="6" fill="#151f2e" stroke="#fcd34d" stroke-width="1.5"/>
+  <text x="133" y="119" text-anchor="middle" class="mono blk-range-gold">BLOCKS 0 .. 15</text>
+  <text x="133" y="147" text-anchor="middle" class="sans blk-title">Boot Pad &amp; GPT</text>
+  <text x="133" y="172" text-anchor="middle" class="sans blk-desc">65536 B reserved</text>
+  <text x="133" y="191" text-anchor="middle" class="sans blk-desc">128-entry GPT table</text>
+  <text x="133" y="210" text-anchor="middle" class="sans blk-desc">Read-only UEFI entry</text>
 
-  <!-- Data & Metadata Pool -->
-  <g filter="url(#shadow2)">
-    <rect x="364" y="106" width="538" height="106" rx="8" fill="#ffffff" stroke="#0e7490" stroke-width="1.6"/>
-    <rect x="364" y="106" width="538" height="24" rx="8" fill="#0e7490"/>
-    <rect x="364" y="122" width="538" height="8" fill="#0e7490"/>
-    <text x="633" y="122" text-anchor="middle" class="font-mono" style="font-size:10.5px;font-weight:700;fill:#ffffff">BLOCKS 18 .. N - 3  ·  DATA, METADATA &amp; PARITY POOL</text>
+  <!-- Region 2: Primary Superblocks -->
+  <rect x="240" y="94" width="146" height="146" rx="6" fill="#151f2e" stroke="#67e8f9" stroke-width="1.5"/>
+  <text x="313" y="119" text-anchor="middle" class="mono blk-range">BLOCKS 16 .. 17</text>
+  <text x="313" y="147" text-anchor="middle" class="sans blk-title">Primary SB</text>
+  <rect x="256" y="164" width="54" height="26" rx="4" fill="#67e8f9"/>
+  <text x="283" y="181" text-anchor="middle" class="mono pill-text">Slot 0</text>
+  <rect x="316" y="164" width="54" height="26" rx="4" fill="#67e8f9"/>
+  <text x="343" y="181" text-anchor="middle" class="mono pill-text">Slot 1</text>
+  <text x="313" y="216" text-anchor="middle" class="sans blk-desc">BLAKE3 sealed</text>
 
-    <rect x="378" y="140" width="120" height="60" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1"/>
-    <text x="438" y="159" text-anchor="middle" class="font-sans" style="font-size:11px;font-weight:700;fill:#0f172a">CoW B+trees</text>
-    <text x="438" y="175" text-anchor="middle" class="font-sans" style="font-size:10px;fill:#475569">Depth &lt;= 8</text>
-    <text x="438" y="190" text-anchor="middle" class="font-sans" style="font-size:10px;fill:#475569">Inodes &amp; dirs</text>
+  <!-- Region 3: Data, Metadata & Parity Pool -->
+  <rect x="400" y="94" width="600" height="146" rx="6" fill="#0b111b" stroke="#6685a6" stroke-width="1.4"/>
+  <rect x="400" y="94" width="600" height="30" rx="6" fill="#151f2e"/>
+  <rect x="400" y="116" width="600" height="8" fill="#151f2e"/>
+  <line x1="400" y1="124" x2="1000" y2="124" stroke="#3b526b" stroke-width="1"/>
+  <text x="700" y="113" text-anchor="middle" class="mono blk-range">BLOCKS 18 .. N - 3  ·  DATA, METADATA &amp; PARITY POOL</text>
 
-    <rect x="508" y="140" width="120" height="60" rx="6" fill="#f0fdf4" stroke="#15803d" stroke-width="1"/>
-    <text x="568" y="159" text-anchor="middle" class="font-sans" style="font-size:11px;font-weight:700;fill:#14532d">AEAD Extents</text>
-    <text x="568" y="175" text-anchor="middle" class="font-sans" style="font-size:10px;fill:#166534">ChaCha20-Poly1305</text>
-    <text x="568" y="190" text-anchor="middle" class="font-sans" style="font-size:10px;fill:#166534">Per-subvol keys</text>
+  <rect x="415" y="138" width="135" height="86" rx="5" fill="#151f2e" stroke="#6685a6" stroke-width="1.2"/>
+  <text x="482.5" y="163" text-anchor="middle" class="sans sub-title">CoW B+trees</text>
+  <text x="482.5" y="184" text-anchor="middle" class="sans sub-desc">Depth ≤ 8</text>
+  <text x="482.5" y="202" text-anchor="middle" class="sans sub-desc">Inodes &amp; dirs</text>
 
-    <rect x="638" y="140" width="120" height="60" rx="6" fill="#eff6ff" stroke="#1e4d7b" stroke-width="1"/>
-    <text x="698" y="159" text-anchor="middle" class="font-sans" style="font-size:11px;font-weight:700;fill:#0f2942">RAID-Z Stripes</text>
-    <text x="698" y="175" text-anchor="middle" class="font-sans" style="font-size:10px;fill:#1e4d7b">GF(256) RS parity</text>
-    <text x="698" y="190" text-anchor="middle" class="font-sans" style="font-size:10px;fill:#1e4d7b">Up to 16 drives</text>
+  <rect x="560" y="138" width="135" height="86" rx="5" fill="#151f2e" stroke="#67e8f9" stroke-width="1.3"/>
+  <text x="627.5" y="163" text-anchor="middle" class="sans sub-title">AEAD Extents</text>
+  <text x="627.5" y="184" text-anchor="middle" class="sans sub-desc">ChaCha20-Poly</text>
+  <text x="627.5" y="202" text-anchor="middle" class="sans sub-desc">Per-subvol keys</text>
 
-    <rect x="768" y="140" width="120" height="60" rx="6" fill="#ecfeff" stroke="#0e7490" stroke-width="1"/>
-    <text x="828" y="159" text-anchor="middle" class="font-sans" style="font-size:11px;font-weight:700;fill:#164e63">CAS / GGUF</text>
-    <text x="828" y="175" text-anchor="middle" class="font-sans" style="font-size:10px;fill:#0e7490">4096 B aligned</text>
-    <text x="828" y="190" text-anchor="middle" class="font-sans" style="font-size:10px;fill:#0e7490">4 MB RO windows</text>
-  </g>
+  <rect x="705" y="138" width="135" height="86" rx="5" fill="#151f2e" stroke="#6685a6" stroke-width="1.2"/>
+  <text x="772.5" y="163" text-anchor="middle" class="sans sub-title">RAID-Z Stripes</text>
+  <text x="772.5" y="184" text-anchor="middle" class="sans sub-desc">GF(256) RS</text>
+  <text x="772.5" y="202" text-anchor="middle" class="sans sub-desc">Up to 16 drives</text>
 
-  <!-- Mirror Superblocks -->
-  <g filter="url(#shadow2)">
-    <rect x="912" y="106" width="136" height="106" rx="8" fill="#dbeafe" stroke="#1e4d7b" stroke-width="1.5"/>
-    <text x="980" y="128" text-anchor="middle" class="font-mono blk-range" style="fill:#1e3a8a">BLOCKS N-2 .. N-1</text>
-    <text x="980" y="150" text-anchor="middle" class="font-sans blk-title" style="fill:#0f2942">Mirror SB</text>
-    <rect x="928" y="162" width="48" height="22" rx="4" fill="#1e4d7b"/>
-    <text x="952" y="177" text-anchor="middle" class="font-mono" style="font-size:10px;font-weight:700;fill:#ffffff">Slot 2</text>
-    <rect x="984" y="162" width="48" height="22" rx="4" fill="#1e4d7b"/>
-    <text x="1008" y="177" text-anchor="middle" class="font-mono" style="font-size:10px;font-weight:700;fill:#ffffff">Slot 3</text>
-    <text x="980" y="201" text-anchor="middle" class="font-sans blk-desc" style="fill:#1e3a8a">Trailing replica</text>
-  </g>
+  <rect x="850" y="138" width="135" height="86" rx="5" fill="#151f2e" stroke="#67e8f9" stroke-width="1.3" stroke-dasharray="5,3"/>
+  <text x="917.5" y="163" text-anchor="middle" class="sans sub-title">CAS / GGUF</text>
+  <text x="917.5" y="184" text-anchor="middle" class="sans sub-desc">4096 B aligned</text>
+  <text x="917.5" y="202" text-anchor="middle" class="sans sub-desc">4 MB RO win</text>
 
-  <!-- Band 2: Crash-Atomic CoW Write Pipeline -->
-  <text x="32" y="252" class="font-sans section-title">2. CRASH-ATOMIC COPY-ON-WRITE &amp; MERKLE COMMIT PIPELINE</text>
+  <!-- Region 4: Mirror Superblocks -->
+  <rect x="1014" y="94" width="146" height="146" rx="6" fill="#151f2e" stroke="#67e8f9" stroke-width="1.5"/>
+  <text x="1087" y="119" text-anchor="middle" class="mono blk-range">BLOCKS N-2 .. N-1</text>
+  <text x="1087" y="147" text-anchor="middle" class="sans blk-title">Mirror SB</text>
+  <rect x="1030" y="164" width="54" height="26" rx="4" fill="#67e8f9"/>
+  <text x="1057" y="181" text-anchor="middle" class="mono pill-text">Slot 2</text>
+  <rect x="1090" y="164" width="54" height="26" rx="4" fill="#67e8f9"/>
+  <text x="1117" y="181" text-anchor="middle" class="mono pill-text">Slot 3</text>
+  <text x="1087" y="216" text-anchor="middle" class="sans blk-desc">Trailing replica</text>
 
-  <!-- Step 1 -->
-  <g filter="url(#shadow2)">
-    <rect x="32" y="268" width="184" height="104" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.4"/>
-    <circle cx="54" cy="290" r="11" fill="#0f2942"/>
-    <text x="54" y="294" text-anchor="middle" class="font-sans step-num">1</text>
-    <text x="72" y="294" class="font-sans step-title">Client Mutation</text>
-    <text x="46" y="318" class="font-sans step-desc">POSIX write, rename,</text>
-    <text x="46" y="333" class="font-sans step-desc">unlink, truncate, or</text>
-    <text x="46" y="348" class="font-sans step-desc">agent branch commit</text>
-  </g>
-  <path d="M 216 320 L 238 320" class="edge" style="stroke:#1e4d7b;stroke-width:2" marker-end="url(#arrow2)"/>
+  <!-- ===================================================================== -->
+  <!-- BOTTOM PANEL: Crash-Atomic CoW Commit Pipeline                        -->
+  <!-- ===================================================================== -->
+  <rect x="22" y="276" width="1156" height="180" rx="8" fill="#0f1621" stroke="#506c8a" stroke-width="1.2"/>
+  <rect x="22" y="276" width="5.5" height="180" rx="2.75" fill="#fcd34d"/>
 
-  <!-- Step 2 -->
-  <g filter="url(#shadow2)">
-    <rect x="240" y="268" width="184" height="104" rx="8" fill="#ffffff" stroke="#1e4d7b" stroke-width="1.4"/>
-    <circle cx="262" cy="290" r="11" fill="#1e4d7b"/>
-    <text x="262" y="294" text-anchor="middle" class="font-sans step-num">2</text>
-    <text x="280" y="294" class="font-sans step-title">Shadow Paging</text>
-    <text x="254" y="318" class="font-sans step-desc">Allocates fresh blocks</text>
-    <text x="254" y="333" class="font-sans step-desc">and stages new roots;</text>
-    <text x="254" y="348" class="font-sans step-desc">prior tree stays intact</text>
-  </g>
-  <path d="M 424 320 L 446 320" class="edge" style="stroke:#1e4d7b;stroke-width:2" marker-end="url(#arrow2)"/>
+  <text x="40" y="300" class="sans panel-tag-gold">COMMIT PIPELINE</text>
+  <text x="176" y="300" class="sans panel-title">Crash-Atomic Copy-on-Write &amp; Merkle Commit</text>
+  <text x="1158" y="300" text-anchor="end" class="mono subtitle">S_after = S_before on any failure</text>
 
-  <!-- Step 3 -->
-  <g filter="url(#shadow2)">
-    <rect x="448" y="268" width="184" height="104" rx="8" fill="#f0fdf4" stroke="#15803d" stroke-width="1.4"/>
-    <circle cx="470" cy="290" r="11" fill="#15803d"/>
-    <text x="470" y="294" text-anchor="middle" class="font-sans step-num">3</text>
-    <text x="488" y="294" class="font-sans step-title">Digest &amp; Encrypt</text>
-    <text x="462" y="318" class="font-sans step-desc">Seals payload with</text>
-    <text x="462" y="333" class="font-sans step-desc">ChaCha20-Poly1305 and</text>
-    <text x="462" y="348" class="font-sans step-desc">256-bit BLAKE3 Merkle</text>
-  </g>
-  <path d="M 632 320 L 654 320" class="edge" style="stroke:#1e4d7b;stroke-width:2" marker-end="url(#arrow2)"/>
+  <rect x="41" y="314" width="206" height="94" rx="6" fill="#151f2e" stroke="#6685a6" stroke-width="1.3"/>
+  <text x="144" y="337" text-anchor="middle" class="sans stage-num">STAGE 1 · MUTATE</text>
+  <text x="144" y="359" text-anchor="middle" class="sans stage-title">Client Mutation</text>
+  <text x="144" y="379" text-anchor="middle" class="sans stage-sub">POSIX write, truncate,</text>
+  <text x="144" y="395" text-anchor="middle" class="sans stage-sub">rename, or branch</text>
 
-  <!-- Step 4 -->
-  <g filter="url(#shadow2)">
-    <rect x="656" y="268" width="184" height="104" rx="8" fill="#eff6ff" stroke="#1e4d7b" stroke-width="1.4"/>
-    <circle cx="678" cy="290" r="11" fill="#1e4d7b"/>
-    <text x="678" y="294" text-anchor="middle" class="font-sans step-num">4</text>
-    <text x="696" y="294" class="font-sans step-title">RAID-Z Parity</text>
-    <text x="670" y="318" class="font-sans step-desc">Writes full stripes with</text>
-    <text x="670" y="333" class="font-sans step-desc">GF(256) Reed-Solomon</text>
-    <text x="670" y="348" class="font-sans step-desc">across &lt;= 16 VDEVs</text>
-  </g>
-  <path d="M 840 320 L 862 320" class="edge" style="stroke:#1e4d7b;stroke-width:2" marker-end="url(#arrow2)"/>
+  <rect x="269" y="314" width="206" height="94" rx="6" fill="#151f2e" stroke="#67e8f9" stroke-width="1.6"/>
+  <text x="372" y="337" text-anchor="middle" class="sans stage-num">STAGE 2 · STAGE</text>
+  <text x="372" y="359" text-anchor="middle" class="sans stage-title">Shadow Paging</text>
+  <text x="372" y="379" text-anchor="middle" class="sans stage-sub">StreamDataPool staging</text>
+  <text x="372" y="395" text-anchor="middle" class="sans stage-sub">keeps prior tree intact</text>
 
-  <!-- Step 5 -->
-  <g filter="url(#shadow2)">
-    <rect x="864" y="268" width="184" height="104" rx="8" fill="#0f2942"/>
-    <circle cx="886" cy="290" r="11" fill="#38bdf8"/>
-    <text x="886" y="294" text-anchor="middle" class="font-sans" style="font-size:11px;font-weight:700;fill:#0f2942">5</text>
-    <text x="904" y="294" class="font-sans" style="font-size:12px;font-weight:700;fill:#ffffff">Atomic Flip</text>
-    <text x="878" y="318" class="font-sans" style="font-size:10.5px;fill:#dbeafe">Advances next slot in</text>
-    <text x="878" y="333" class="font-sans" style="font-size:10.5px;fill:#dbeafe">4-slot ring; highest</text>
-    <text x="878" y="348" class="font-sans" style="font-size:10.5px;fill:#dbeafe">valid generation wins</text>
-  </g>
+  <rect x="497" y="314" width="206" height="94" rx="6" fill="#151f2e" stroke="#6685a6" stroke-width="1.3"/>
+  <text x="600" y="337" text-anchor="middle" class="sans stage-num">STAGE 3 · SEAL</text>
+  <text x="600" y="359" text-anchor="middle" class="sans stage-title">Digest &amp; Encrypt</text>
+  <text x="600" y="379" text-anchor="middle" class="sans stage-sub">ChaCha20-Poly1305</text>
+  <text x="600" y="395" text-anchor="middle" class="sans stage-sub">and 256-bit BLAKE3</text>
 
-  <!-- Rollback / Deferred free note -->
-  <rect x="32" y="388" width="1016" height="28" rx="6" fill="#e2e8f0"/>
-  <text x="540" y="406" text-anchor="middle" class="font-sans" style="font-size:11px;font-weight:600;fill:#1e2942">Power loss before Step 5 leaves the prior checkpoint root intact  ·  Old extents enter deferred-free queues until safe reclamation</text>
+  <rect x="725" y="314" width="206" height="94" rx="6" fill="#151f2e" stroke="#6685a6" stroke-width="1.3"/>
+  <text x="828" y="337" text-anchor="middle" class="sans stage-num">STAGE 4 · PARITY</text>
+  <text x="828" y="359" text-anchor="middle" class="sans stage-title">RAID-Z Stripes</text>
+  <text x="828" y="379" text-anchor="middle" class="sans stage-sub">GF(256) Reed-Solomon</text>
+  <text x="828" y="395" text-anchor="middle" class="sans stage-sub">across ≤ 16 VDEVs</text>
+
+  <rect x="953" y="314" width="206" height="94" rx="6" fill="#151f2e" stroke="#fcd34d" stroke-width="1.6"/>
+  <text x="1056" y="337" text-anchor="middle" class="sans stage-num-gold">STAGE 5 · COMMIT</text>
+  <text x="1056" y="359" text-anchor="middle" class="sans stage-title">Atomic Flip</text>
+  <text x="1056" y="379" text-anchor="middle" class="sans stage-sub">Advances 4-slot SB ring;</text>
+  <text x="1056" y="395" text-anchor="middle" class="sans stage-sub">highest valid gen wins</text>
+
+  <line x1="247" y1="361" x2="267" y2="361" stroke="#67e8f9" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+  <line x1="475" y1="361" x2="495" y2="361" stroke="#67e8f9" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+  <line x1="703" y1="361" x2="723" y2="361" stroke="#67e8f9" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+  <line x1="931" y1="361" x2="951" y2="361" stroke="#fcd34d" stroke-width="2.1" marker-end="url(#arrow-gold)"/>
+
+  <!-- Footer conservation strip -->
+  <rect x="41" y="420" width="1118" height="26" rx="5" fill="#0b111b" stroke="#3b526b" stroke-width="1"/>
+  <text x="600" y="437" text-anchor="middle" class="sans note-text">Power loss before Stage 5 preserves the prior checkpoint root  ·  Retired extents enter deferred-free queues until safe reclamation</text>
 </svg>
