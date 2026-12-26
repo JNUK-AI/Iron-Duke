@@ -1,5 +1,5 @@
 package IronDukeArchitecture {
-    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 007. */
+    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 008. */
     private import ScalarValues::*;
 
     part def ModuleDagSpec {
@@ -106,8 +106,22 @@ package IronDukeArchitecture {
         port quotaPort : LockAndQuotaPort;
     }
 
+    port def CasChunkDeduplicationPort {
+        doc /* Port indexing 256-bit BLAKE3 digests and sharing opted-in content-addressed extents. */
+    }
+
+    port def TensorSharedWindowPort {
+        doc /* Port exporting Merkle-verified immutable tensor extents into read-only non-executable shared windows. */
+    }
+
+    part def CasTensorModule {
+        doc /* Opt-in CAS deduplication, 4096 B GGUF tensor alignment, immutable pins, and 4194304 B shared windows. */
+        port casPort : CasChunkDeduplicationPort;
+        port windowPort : TensorSharedWindowPort;
+    }
+
     part def IronDukePhase001System {
-        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, CoW, POSIX, boot, and access modules. */
+        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, CoW, POSIX, boot, access, and CAS modules. */
         part dag : ModuleDagSpec;
         part disk : DiskModule;
         part security : SecurityModule;
@@ -116,6 +130,7 @@ package IronDukeArchitecture {
         part posix : PosixModule;
         part boot : BootLoaderModule;
         part access : AccessControlModule;
+        part cas : CasTensorModule;
     }
 
     part ironDukePhase001 : IronDukePhase001System;

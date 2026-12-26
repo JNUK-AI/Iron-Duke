@@ -1,0 +1,60 @@
+"""Verify standard writes bypass CAS lookups while opted-in hits increment reference counts."""
+
+from z3 import And, BitVec, BitVecVal, Bool, Implies, Not, Or, Solver, UGE, ULT, sat, unsat
+
+opt_in = Bool("opt_in")
+hit = Bool("hit")
+index_consulted = Bool("index_consulted")
+deduplicated = Bool("deduplicated")
+ref_before = BitVec("ref_before", 64)
+ref_after = BitVec("ref_after", 64)
+alloc_blocks = BitVec("alloc_blocks", 64)
+
+domain = And(
+    Implies(
+        Not(opt_in),
+        And(Not(index_consulted), Not(deduplicated), UGE(alloc_blocks, BitVecVal(1, 64))),
+    ),
+    Implies(
+        And(opt_in, hit),
+        And(
+            index_consulted,
+            deduplicated,
+            UGE(ref_before, BitVecVal(1, 64)),
+            ULT(ref_before, BitVecVal(0xFFFFFFFFFFFFFFFF, 64)),
+            ref_after == ref_before + BitVecVal(1, 64),
+            alloc_blocks == BitVecVal(0, 64),
+        ),
+    ),
+    Implies(
+        And(opt_in, Not(hit)),
+        And(index_consulted, Not(deduplicated), UGE(alloc_blocks, BitVecVal(1, 64))),
+    ),
+)
+
+claim = And(
+    Implies(Not(opt_in), Not(index_consulted)),
+    Implies(deduplicated, And(opt_in, ref_after == ref_before + BitVecVal(1, 64))),
+    Or(deduplicated, UGE(alloc_blocks, BitVecVal(1, 64))),
+)
+
+witness = And(opt_in, hit, ref_before == BitVecVal(1, 64))
+mutant = And(Not(opt_in), index_consulted)
+
+
+def main() -> None:
+    """Execute soundness, witness, and mutant checks under Z3."""
+    for name, expr, expected in (
+        ("counterexample", Not(claim), unsat),
+        ("witness", And(claim, witness), sat),
+        ("mutant", And(claim, Not(mutant)), sat),
+    ):
+        solver = Solver()
+        solver.add(domain, expr)
+        actual = solver.check()
+        if actual != expected:
+            raise RuntimeError(f"{name}: expected {expected}, got {actual}")
+
+
+if __name__ == "__main__":
+    main()

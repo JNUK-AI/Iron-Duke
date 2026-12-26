@@ -29,7 +29,7 @@ See [PLAN.md](PLAN.md) for the complete `11`-region, `12`-parent, `73`-leaf requ
 | [`005`](phases/phase-005.MD) | `POSIX.1-2024` inodes, `B+tree` directories, subvolume portals, and reflinks | `COMPLETED` |
 | [`006`](phases/phase-006.MD) | Bootable `GPT` partition, `UEFI` reader, Boot Environments, and rootfs handoff | `COMPLETED` |
 | [`007`](phases/phase-007.MD) | Capability badges, `POSIX.1-2024` `DAC`, advisory locks, and dual quotas | `COMPLETED` |
-| [`008`](phases/phase-008.MD) | `CAS` deduplication, `GGUF` tensor alignment, and `4 MB` shared windows | `PLANNED` |
+| [`008`](phases/phase-008.MD) | `CAS` deduplication, `GGUF` tensor alignment, and `4 MB` shared windows | `COMPLETED` |
 | [`009`](phases/phase-009.MD) | Subvolumes, `O(1)` snapshots, `send`/`receive` streams, and agent workspaces | `PLANNED` |
 | [`010`](phases/phase-010.MD) | Hash-chained provenance ledger, typed attributes, and `Q15` vector index | `PLANNED` |
 | [`011`](phases/phase-011.MD) | `Ring-3` server `ironduke.elf`, `IronDukeOp` bindings, and `SMP` `IPC` | `PLANNED` |

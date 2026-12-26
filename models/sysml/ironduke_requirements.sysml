@@ -1,5 +1,5 @@
 package IronDukeRequirements {
-    doc /* Normative Phase 001 through Phase 007 requirements for Iron Duke storage, security, RAID, CoW, POSIX, boot, and access. */
+    doc /* Normative Phase 001 through Phase 008 requirements for Iron Duke storage, security, RAID, CoW, POSIX, boot, access, and CAS. */
     private import VanguardNormative::*;
 
     requirement def <'REQ-ID-001'> AtomicDiskSubstrate {
@@ -569,6 +569,72 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 5: Space Reservations";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-006'> CasDeduplicationAndZeroCopyTensors {
+        doc /* The CAS module shall deduplicate opted-in BLAKE3 chunks, align GGUF tensor extents on 4096 B boundaries, and export pinned 4194304 B shared windows. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 6: CAS Deduplication and Zero-Copy Tensors";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-006-01'> CasBlake3DigestBTreeIndex :> CasDeduplicationAndZeroCopyTensors {
+        doc /* The content-addressed index shall map 256-bit BLAKE3 digests to physical extents between 4096 B and 64 kB inside a copy-on-write B+tree. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 6: CAS Digest B+tree Index";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-006-02'> OptInCasExtentDeduplicator :> CasDeduplicationAndZeroCopyTensors {
+        doc /* The deduplicator shall share matching content-addressed extents by reference count on opted-in writes while bypassing index lookups on standard writes. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 6: Opt-In CAS Deduplication";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-006-03'> GgufBlockBoundaryTensorAligner :> CasDeduplicationAndZeroCopyTensors {
+        doc /* The tensor extent aligner shall place GGUF and model tensor payloads on 4096 B block boundaries to eliminate unaligned page copies. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 6: GGUF Tensor Alignment";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-006-04'> ImmutableTensorExtentPinTracker :> CasDeduplicationAndZeroCopyTensors {
+        doc /* The immutable pin tracker shall freeze mapped tensor extents against in-place mutation and redirect concurrent file writes to new shadow blocks. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 6: Immutable Tensor Extent Pins";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-006-05'> ReadOnlyTensorSharedWindowMapper :> CasDeduplicationAndZeroCopyTensors {
+        doc /* The shared window mapper shall export Merkle-verified tensor extents into read-only non-executable shared-memory windows up to 4194304 B within bounded region quotas. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 6: Shared-Memory Tensor Windows";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }

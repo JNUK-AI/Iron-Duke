@@ -19,13 +19,13 @@ inline_req_roots = ["include"]
 inline_req_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 satisfies_id_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 module_path_regex = "(?:^|/)include/ironduke/([a-z0-9_]+)/"
-ratcheted_modules = ["disk", "security", "raid", "cow", "posix", "boot", "access"]
+ratcheted_modules = ["disk", "security", "raid", "cow", "posix", "boot", "access", "cas"]
 strict_symbol_component_match = true
 strict_tcb_paths = true
 tcb_files = ["verification/TCB.md"]
 tcb_path_regex = "TCB_FILE:\\s*`([^`]+)`"
 normative_ref_fields = ["standard", "volume", "clause", "normType", "uri"]
-valid_planned_phases = ["Phase 8", "Phase 9", "Phase 10", "Phase 11", "Phase 12"]
+valid_planned_phases = ["Phase 9", "Phase 10", "Phase 11", "Phase 12"]
 require_planned_evidence = true
 
 [granularity]
@@ -230,6 +230,40 @@ sysml_part = "AccessQuotaConstants"
 cpp_file = "include/ironduke/access/SubvolumeQuotaTracker.hpp"
 constexpr = ["kMaxQuotaSubvolumes"]
 
+[[abi.constants]]
+label = "CasIndexConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "CasIndexConstants"
+cpp_file = "include/ironduke/cas/CasDigestIndex.hpp"
+constexpr = ["kMinCasBytes", "kMaxCasBytes", "kMaxCasBlocks", "kCasEntryWireBytes"]
+
+[abi.constants.sizeof]
+kCasEntryWireBytes = "CasEntryWire"
+
+[[abi.constants]]
+label = "TensorAlignConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "TensorAlignConstants"
+cpp_file = "include/ironduke/cas/TensorExtentAligner.hpp"
+constexpr = ["kTensorAlignBytes", "kMaxAlignedTensors", "kGgufHeaderPrefixBytes"]
+
+[abi.constants.sizeof]
+kGgufHeaderPrefixBytes = "GgufHeaderPrefixWire"
+
+[[abi.constants]]
+label = "TensorPinConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "TensorPinConstants"
+cpp_file = "include/ironduke/cas/ImmutableExtentPin.hpp"
+constexpr = ["kMaxPinnedExtents"]
+
+[[abi.constants]]
+label = "TensorWindowConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "TensorWindowConstants"
+cpp_file = "include/ironduke/cas/TensorSharedWindow.hpp"
+constexpr = ["kMaxWindowBytes", "kMaxWindowPages", "kMaxActiveWindows"]
+
 [proofs]
 smt_dirs = ["verification/smt"]
 tla_dirs = ["verification/tla"]
@@ -274,7 +308,7 @@ project_roots = ["include"]
 
 [[doxygen.ast_profiles]]
 name = "phase001"
-umbrella_header_dirs = ["include/ironduke/disk", "include/ironduke/security", "include/ironduke/raid", "include/ironduke/cow", "include/ironduke/posix", "include/ironduke/boot", "include/ironduke/access"]
+umbrella_header_dirs = ["include/ironduke/disk", "include/ironduke/security", "include/ironduke/raid", "include/ironduke/cow", "include/ironduke/posix", "include/ironduke/boot", "include/ironduke/access", "include/ironduke/cas"]
 flags = ["-std=c++23", "-I{source_root}/include"]
 
 [ste100]
@@ -387,6 +421,12 @@ sources = ["tests/host/TestPhase007Access.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 
+[[sanitisers.test_suites]]
+name = "ironduke_phase008_asan"
+sources = ["tests/host/TestPhase008Cas.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+
 [[sanitisers.fuzz_targets]]
 name = "fuzz_superblock_wire"
 source = "tests/fuzz/FuzzSuperblockWire.cpp"
@@ -428,6 +468,12 @@ name = "fuzz_capability_badges"
 source = "tests/fuzz/FuzzCapabilityBadges.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=512", "-seed=53", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_cas_and_gguf_layout"
+source = "tests/fuzz/FuzzCasAndGgufLayout.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=512", "-seed=59", "-timeout=5"]
 
 [testing]
 profile = "full"
@@ -733,6 +779,47 @@ id = "resilience_access_reservation"
 category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase007_tests", "--gtest_filter=*Phase007Fault*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "unit_cas"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase008_tests", "--gtest_filter=*Phase008Unit*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 5
+
+[[testing.gates]]
+id = "integration_cas_tensor"
+category = "integration"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase008_tests", "--gtest_filter=*Phase008Integration*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "perf_cas_bypass"
+category = "performance"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase008_tests", "--gtest_filter=*Phase008Perf*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+max_rss_kb = 65536
+
+[[testing.gates]]
+id = "security_cas_wx_pin"
+category = "security"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase008_tests", "--gtest_filter=*Phase008Security*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "resilience_cas_cow_fork"
+category = "resilience"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase008_tests", "--gtest_filter=*Phase008Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run = 1
 

@@ -1,5 +1,5 @@
 package IronDukeAbiProtocol {
-    doc /* Normative ABI opcodes, disk, security, RAID, CoW, POSIX, boot, and Phase 007 access constants. */
+    doc /* Normative ABI opcodes, disk, security, RAID, CoW, POSIX, boot, access, and Phase 008 CAS constants. */
     private import ScalarValues::*;
 
     part def IronDukeOps {
@@ -169,8 +169,35 @@ package IronDukeAbiProtocol {
         attribute kMaxQuotaSubvolumes : Integer = 32;
     }
 
+    part def CasIndexConstants {
+        doc /* Fixed CAS extent byte bounds and wire size matching CasDigestIndex.hpp. */
+        attribute kMinCasBytes : Integer = 4096;
+        attribute kMaxCasBytes : Integer = 65536;
+        attribute kMaxCasBlocks : Integer = 16;
+        attribute kCasEntryWireBytes : Integer = 56;
+    }
+
+    part def TensorAlignConstants {
+        doc /* Fixed GGUF tensor alignment, count ceiling, and header prefix size matching TensorExtentAligner.hpp. */
+        attribute kTensorAlignBytes : Integer = 4096;
+        attribute kMaxAlignedTensors : Integer = 32;
+        attribute kGgufHeaderPrefixBytes : Integer = 24;
+    }
+
+    part def TensorPinConstants {
+        doc /* Fixed immutable tensor extent pin table capacity matching ImmutableExtentPin.hpp. */
+        attribute kMaxPinnedExtents : Integer = 64;
+    }
+
+    part def TensorWindowConstants {
+        doc /* Fixed shared tensor window byte, page, and slot limits matching TensorSharedWindow.hpp. */
+        attribute kMaxWindowBytes : Integer = 4194304;
+        attribute kMaxWindowPages : Integer = 1024;
+        attribute kMaxActiveWindows : Integer = 32;
+    }
+
     part def IronDukeAbiBundle {
-        doc /* Wired ABI container uniting opcodes, disk, security, RAID, CoW, POSIX, boot, and access constants. */
+        doc /* Wired ABI container uniting opcodes, disk, security, RAID, CoW, POSIX, boot, access, and CAS constants. */
         part ops : IronDukeOps;
         part geometry : DiskGeometryConstants;
         part transport : SectorTransportConstants;
@@ -195,6 +222,10 @@ package IronDukeAbiProtocol {
         part accessDac : AccessDacConstants;
         part accessLock : AccessLockConstants;
         part accessQuota : AccessQuotaConstants;
+        part casIndex : CasIndexConstants;
+        part tensorAlign : TensorAlignConstants;
+        part tensorPin : TensorPinConstants;
+        part tensorWindow : TensorWindowConstants;
     }
 
     part ironDukeAbi : IronDukeAbiBundle;

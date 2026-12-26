@@ -1,5 +1,5 @@
 package IronDukeVerification {
-    doc /* Formal verification traces linking disk, security, RAID, CoW, POSIX, boot, and access requirements. */
+    doc /* Formal verification traces linking disk, security, RAID, CoW, POSIX, boot, access, and CAS requirements. */
     private import VanguardNormative::*;
 
     verification def VerifyAtomicDiskSubstrate {
@@ -859,6 +859,106 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase007Access.cpp";
             testCategories = "unit, resilience, security, coverage";
             testTargets = "unit_access, resilience_access_reservation, security_static, security_access_no_escalation, coverage_gcov";
+        }
+    }
+
+    verification def VerifyCasDeduplicationAndZeroCopyTensors {
+        doc /* Parent trace covering CAS indexing, opt-in deduplication, GGUF alignment, immutable pins, and shared windows. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-006";
+            subsystem = "Cas";
+            status = "verified";
+            targetPhase = "Phase 8";
+            component = "include/ironduke/cas/CasDigestIndex.hpp, include/ironduke/cas/CasDeduplicator.hpp, include/ironduke/cas/TensorExtentAligner.hpp, include/ironduke/cas/ImmutableExtentPin.hpp, include/ironduke/cas/TensorSharedWindow.hpp";
+            tlaModel = "verification/tla/CasPinAndDedup.tla";
+            runtimeTest = "tests/host/TestPhase008Cas.cpp";
+            testCategories = "unit, integration, fuzz, performance, security, resilience, coverage";
+            testTargets = "unit_cas, integration_cas_tensor, fuzz_sanitisers, perf_cas_bypass, security_static, security_cas_wx_pin, resilience_cas_cow_fork, coverage_gcov";
+        }
+    }
+
+    verification def VerifyCasBlake3DigestBTreeIndex {
+        doc /* Verifies mapping 256-bit BLAKE3 digests to 4096 B through 64 kB extents inside a CoW B+tree. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-006-01";
+            parentRequirementId = "REQ-ID-006";
+            subsystem = "Cas";
+            status = "verified";
+            targetPhase = "Phase 8";
+            component = "include/ironduke/cas/CasDigestIndex.hpp";
+            smtProof = "verification/smt/REQ-ID-006-01.py";
+            bmcProof = "verification/bmc/CasTensorBmc.cpp";
+            runtimeTest = "tests/host/TestPhase008Cas.cpp";
+            testCategories = "unit, fuzz, performance, coverage";
+            testTargets = "unit_cas, fuzz_sanitisers, perf_cas_bypass, coverage_gcov";
+        }
+    }
+
+    verification def VerifyOptInCasExtentDeduplicator {
+        doc /* Verifies refcounted extent sharing on opted-in writes and zero index lookups on standard writes. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-006-02";
+            parentRequirementId = "REQ-ID-006";
+            subsystem = "Cas";
+            status = "verified";
+            targetPhase = "Phase 8";
+            component = "include/ironduke/cas/CasDeduplicator.hpp";
+            smtProof = "verification/smt/REQ-ID-006-02.py";
+            tlaModel = "verification/tla/CasPinAndDedup.tla";
+            runtimeTest = "tests/host/TestPhase008Cas.cpp";
+            testCategories = "unit, integration, performance, coverage";
+            testTargets = "unit_cas, integration_cas_tensor, perf_cas_bypass, coverage_gcov";
+        }
+    }
+
+    verification def VerifyGgufBlockBoundaryTensorAligner {
+        doc /* Verifies GGUF and model tensor placement aligned cleanly onto 4096 B block boundaries. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-006-03";
+            parentRequirementId = "REQ-ID-006";
+            subsystem = "Cas";
+            status = "verified";
+            targetPhase = "Phase 8";
+            component = "include/ironduke/cas/TensorExtentAligner.hpp";
+            smtProof = "verification/smt/REQ-ID-006-03.py";
+            bmcProof = "verification/bmc/CasTensorBmc.cpp";
+            runtimeTest = "tests/host/TestPhase008Cas.cpp";
+            testCategories = "unit, integration, fuzz, coverage";
+            testTargets = "unit_cas, integration_cas_tensor, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifyImmutableTensorExtentPinTracker {
+        doc /* Verifies pinned tensor extents deny in-place edits and redirect concurrent writes to shadow blocks. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-006-04";
+            parentRequirementId = "REQ-ID-006";
+            subsystem = "Cas";
+            status = "verified";
+            targetPhase = "Phase 8";
+            component = "include/ironduke/cas/ImmutableExtentPin.hpp";
+            smtProof = "verification/smt/REQ-ID-006-04.py";
+            tlaModel = "verification/tla/CasPinAndDedup.tla";
+            runtimeTest = "tests/host/TestPhase008Cas.cpp";
+            testCategories = "unit, security, resilience, coverage";
+            testTargets = "unit_cas, security_static, security_cas_wx_pin, resilience_cas_cow_fork, coverage_gcov";
+        }
+    }
+
+    verification def VerifyReadOnlyTensorSharedWindowMapper {
+        doc /* Verifies read-only non-executable shared tensor windows capped at 4194304 B within bounded quotas. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-006-05";
+            parentRequirementId = "REQ-ID-006";
+            subsystem = "Cas";
+            status = "verified";
+            targetPhase = "Phase 8";
+            component = "include/ironduke/cas/TensorSharedWindow.hpp";
+            smtProof = "verification/smt/REQ-ID-006-05.py";
+            bmcProof = "verification/bmc/CasTensorBmc.cpp";
+            runtimeTest = "tests/host/TestPhase008Cas.cpp";
+            testCategories = "unit, security, performance, integration, coverage";
+            testTargets = "unit_cas, security_static, security_cas_wx_pin, perf_cas_bypass, integration_cas_tensor, coverage_gcov";
         }
     }
 }
