@@ -19,13 +19,13 @@ inline_req_roots = ["include"]
 inline_req_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 satisfies_id_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 module_path_regex = "(?:^|/)include/ironduke/([a-z0-9_]+)/"
-ratcheted_modules = ["disk", "security", "raid", "cow", "posix"]
+ratcheted_modules = ["disk", "security", "raid", "cow", "posix", "boot"]
 strict_symbol_component_match = true
 strict_tcb_paths = true
 tcb_files = ["verification/TCB.md"]
 tcb_path_regex = "TCB_FILE:\\s*`([^`]+)`"
 normative_ref_fields = ["standard", "volume", "clause", "normType", "uri"]
-valid_planned_phases = ["Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10", "Phase 11", "Phase 12"]
+valid_planned_phases = ["Phase 7", "Phase 8", "Phase 9", "Phase 10", "Phase 11", "Phase 12"]
 require_planned_evidence = true
 
 [granularity]
@@ -172,6 +172,33 @@ sysml_part = "PosixPathConstants"
 cpp_file = "include/ironduke/posix/PathResolver.hpp"
 constexpr = ["kMaxSymlinkHops", "kMaxPathBytes"]
 
+[[abi.constants]]
+label = "BootGptConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "BootGptConstants"
+cpp_file = "include/ironduke/boot/GptPartitionLocator.hpp"
+constexpr = ["kGuidBytes", "kGptHeaderBytes", "kGptEntryBytes"]
+
+[abi.constants.sizeof]
+kGuidBytes = "GptGuid"
+
+[[abi.constants]]
+label = "BootUefiConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "BootUefiConstants"
+cpp_file = "include/ironduke/boot/UefiBlockAdapter.hpp"
+constexpr = ["kUefiSector512Bytes", "kUefiSector4096Bytes", "kFilesystemBlockBytes"]
+
+[[abi.constants]]
+label = "BootHandoffConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "BootHandoffConstants"
+cpp_file = "include/ironduke/boot/RootfsHandoffWire.hpp"
+constexpr = ["kBootModuleBytes", "kBootHandoffPayloadBytes", "kBootHandoffDigestOffset"]
+
+[abi.constants.sizeof]
+kBootModuleBytes = "BootModuleWire"
+
 [proofs]
 smt_dirs = ["verification/smt"]
 tla_dirs = ["verification/tla"]
@@ -216,7 +243,7 @@ project_roots = ["include"]
 
 [[doxygen.ast_profiles]]
 name = "phase001"
-umbrella_header_dirs = ["include/ironduke/disk", "include/ironduke/security", "include/ironduke/raid", "include/ironduke/cow", "include/ironduke/posix"]
+umbrella_header_dirs = ["include/ironduke/disk", "include/ironduke/security", "include/ironduke/raid", "include/ironduke/cow", "include/ironduke/posix", "include/ironduke/boot"]
 flags = ["-std=c++23", "-I{source_root}/include"]
 
 [ste100]
@@ -317,6 +344,12 @@ sources = ["tests/host/TestPhase005Posix.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 
+[[sanitisers.test_suites]]
+name = "ironduke_phase006_asan"
+sources = ["tests/host/TestPhase006Boot.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+
 [[sanitisers.fuzz_targets]]
 name = "fuzz_superblock_wire"
 source = "tests/fuzz/FuzzSuperblockWire.cpp"
@@ -346,6 +379,12 @@ name = "fuzz_posix_wire_and_paths"
 source = "tests/fuzz/FuzzPosixWireAndPaths.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=4160", "-seed=43", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_gpt_and_handoff"
+source = "tests/fuzz/FuzzGptAndHandoff.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=4608", "-seed=47", "-timeout=5"]
 
 [testing]
 profile = "full"
@@ -579,6 +618,46 @@ id = "resilience_posix_rename"
 category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Fault*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "unit_boot"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase006_tests", "--gtest_filter=*Phase006Unit*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 4
+
+[[testing.gates]]
+id = "integration_boot_raid"
+category = "integration"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase006_tests", "--gtest_filter=*Phase006Integration*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "system_boot_fallback"
+category = "system"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase006_tests", "--gtest_filter=*Phase006System*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "security_boot_tamper"
+category = "security"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase006_tests", "--gtest_filter=*Phase006Security*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "resilience_boot_exhausted"
+category = "resilience"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase006_tests", "--gtest_filter=*Phase006Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run = 1
 

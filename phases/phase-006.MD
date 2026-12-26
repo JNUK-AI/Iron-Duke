@@ -12,7 +12,7 @@
 | Module | `boot` (`include/ironduke/boot/`) |
 | Prerequisite Phases | `003`, `005` |
 | Assigned Leaf Requirements | `REQ-ID-011-01`, `REQ-ID-011-02`, `REQ-ID-011-03`, `REQ-ID-011-04`, `REQ-ID-011-05` |
-| Status | `PLANNED` |
+| Status | `COMPLETED` |
 
 ## Objective
 
@@ -85,9 +85,9 @@ Record temporary phase-progression notes for `smoke`, `performance`, `usability`
 
 ## Exit Criteria Checklist
 
-- [ ] `SysML` v2 models updated and valid for `REQ-ID-011-01`..`05`.
-- [ ] All five headers under `include/ironduke/boot/` carry `@satisfies` tags.
-- [ ] Unit, integration, system, fuzz, security, resilience, and coverage gates pass.
-- [ ] `Z3`, `TLA+`, and `ESBMC` vacuity-checked proofs pass.
-- [ ] `dag`, `ste100`, `code-standards`, and `sysml-verify` pass with exit code `0`.
-- [ ] Phase commit report saved at `docs/reports/commits/YYYY-MM-DD-phase-006-boot.md`.
+- [x] `SysML` v2 models updated and valid for `REQ-ID-011-01`..`05`.
+- [x] All five headers under `include/ironduke/boot/` carry `@satisfies` tags.
+- [x] Unit, integration, system, fuzz, security, resilience, and coverage gates pass.
+- [x] `Z3`, `TLA+`, and `ESBMC` vacuity-checked proofs pass.
+- [x] `dag`, `ste100`, `code-standards`, and `sysml-verify` pass with exit code `0`.
+- [x] Phase commit report saved at `docs/reports/commits/2026-12-26-phase-006-boot.md`.

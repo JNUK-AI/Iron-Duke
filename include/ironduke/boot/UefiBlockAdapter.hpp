@@ -1,0 +1,232 @@
+#pragma once
+
+#include "ironduke/disk/DiskGeometry.hpp"
+#include "ironduke/disk/SectorTransport.hpp"
+#include "ironduke/raid/DegradedPoolController.hpp"
+#include "ironduke/raid/RaidProfilePolicy.hpp"
+#include "ironduke/security/Blake3Hasher.hpp"
+#include "ironduke/security/MerkleVerifier.hpp"
+#include "ironduke/security/ReedSolomonParity.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/// @brief Read-only GPT discovery, UEFI block translation, boot fallback, verified loading, and handoff.
+namespace ironduke::boot {
+
+/// @brief Legacy `512 B` `UEFI` firmware media block size.
+inline constexpr size_t kUefiSector512Bytes = 512U;
+
+/// @brief Native `4096 B` `UEFI` firmware media block size.
+inline constexpr size_t kUefiSector4096Bytes = 4096U;
+
+/// @brief Fixed `Iron Duke` logical filesystem block width (`4096 B`).
+inline constexpr size_t kFilesystemBlockBytes = 4096U;
+
+/// @brief Status codes returned by read-only `UEFI` partition block translation and reads.
+/// @satisfies REQ-ID-011-02
+enum class UefiReadStatus : uint8_t {
+    /// @brief Read completed within partition bounds and passed media validation.
+    Ok = 0U,
+    /// @brief Firmware media was absent or partition bounds fell below `1 MB`.
+    InvalidMedia = 1U,
+    /// @brief Firmware block size differed from `512 B` and `4096 B`.
+    UnsupportedBlockSize = 2U,
+    /// @brief Requested filesystem block escaped the partition `LBA` span.
+    OutOfPartitionBounds = 3U,
+    /// @brief Firmware reader reported an underlying I/O failure.
+    FirmwareIoError = 4U,
+    /// @brief Surviving `RAID` members lost quorum or failed digest checks.
+    QuorumLost = 5U,
+};
+
+/// @brief Immutable descriptor bounding read-only `UEFI` access to one `GPT` partition.
+/// @satisfies REQ-ID-011-02
+struct FirmwareMediaDescriptor {
+    /// @brief Logical firmware block size (`512 B` or `4096 B`).
+    uint32_t mediaBlockBytes { static_cast<uint32_t>(kUefiSector512Bytes) };
+    /// @brief Inclusive starting `LBA` of the validated `GPT` partition.
+    uint64_t partitionFirstLba { 0ULL };
+    /// @brief Inclusive ending `LBA` of the validated `GPT` partition.
+    uint64_t partitionLastLba { 0ULL };
+    /// @brief True while firmware reports the backing block device present.
+    bool mediaPresent { false };
+};
+
+/// @brief Strictly read-only `UEFI` firmware block reader concept with zero mutating methods.
+/// @satisfies REQ-ID-011-02
+template <typename Reader>
+concept FirmwareBlockReader = requires(const Reader& reader, uint64_t startLba, size_t blockCount, uint8_t* outBytes) {
+    { reader.blockBytes() == 0U };
+    { reader.isPresent() ? true : false };
+    { reader.readFirmwareBlocks(startLba, blockCount, outBytes) ? true : false };
+};
+
+/// @brief Validate media presence, `512 B` or `4096 B` block width, and minimum `1 MB` span.
+/// @satisfies REQ-ID-011-02
+/// @param media Firmware media descriptor describing the boot partition.
+/// @return `UefiReadStatus::Ok`, `InvalidMedia`, or `UnsupportedBlockSize`.
+[[nodiscard]] constexpr UefiReadStatus validateUefiPartitionMedia(const FirmwareMediaDescriptor& media) noexcept
+{
+    if (!media.mediaPresent || (media.partitionFirstLba > media.partitionLastLba)) {
+        return UefiReadStatus::InvalidMedia;
+    }
+    const bool is512  = media.mediaBlockBytes == static_cast<uint32_t>(kUefiSector512Bytes);
+    const bool is4096 = media.mediaBlockBytes == static_cast<uint32_t>(kUefiSector4096Bytes);
+    if (!is512 && !is4096) {
+        return UefiReadStatus::UnsupportedBlockSize;
+    }
+    const uint64_t lbaCount      = (media.partitionLastLba - media.partitionFirstLba) + 1ULL;
+    const uint64_t lbasPerBlock  = is512 ? 8ULL : 1ULL;
+    const uint64_t totalFsBlocks = lbaCount / lbasPerBlock;
+    if (totalFsBlocks < disk::kMinVolumeBlocks) {
+        return UefiReadStatus::InvalidMedia;
+    }
+    return UefiReadStatus::Ok;
+}
+
+/// @brief Translate one `4096 B` filesystem block index onto partition-bounded firmware `LBA`s.
+/// @satisfies REQ-ID-011-02
+/// @param media Validated firmware media descriptor.
+/// @param fsBlockIdx Logical `4096 B` block index relative to partition start.
+/// @param outStartLba Output inclusive starting firmware `LBA`.
+/// @param outBlockCount Output firmware block count (`8` for `512 B`, `1` for `4096 B`).
+/// @return `UefiReadStatus::Ok` or fail-closed error status.
+[[nodiscard]] constexpr UefiReadStatus translateFilesystemBlockToLba(
+    const FirmwareMediaDescriptor& media, uint64_t fsBlockIdx, uint64_t& outStartLba, size_t& outBlockCount) noexcept
+{
+    const UefiReadStatus medRc = validateUefiPartitionMedia(media);
+    if (medRc != UefiReadStatus::Ok) {
+        return medRc;
+    }
+    const uint64_t lbasPerBlock = (media.mediaBlockBytes == static_cast<uint32_t>(kUefiSector512Bytes)) ? 8ULL : 1ULL;
+    const uint64_t spanLbas     = (media.partitionLastLba - media.partitionFirstLba) + 1ULL;
+    const uint64_t maxFsBlocks  = spanLbas / lbasPerBlock;
+    if (fsBlockIdx >= maxFsBlocks) {
+        return UefiReadStatus::OutOfPartitionBounds;
+    }
+    outStartLba   = media.partitionFirstLba + (fsBlockIdx * lbasPerBlock);
+    outBlockCount = static_cast<size_t>(lbasPerBlock);
+    return UefiReadStatus::Ok;
+}
+
+/// @brief Read one `4096 B` filesystem block from a read-only `UEFI` firmware device.
+/// @satisfies REQ-ID-011-02
+/// @tparam Reader Read-only firmware reader providing `blockBytes`, `isPresent`, and `readFirmwareBlocks`.
+/// @param reader Const read-only firmware block device reference.
+/// @param media Partition-bounded firmware media descriptor.
+/// @param fsBlockIdx Logical `4096 B` block index inside the partition.
+/// @param outBlock Output `4096 B` block buffer populated on success.
+/// @return `UefiReadStatus::Ok` or fail-closed error status.
+template <typename Reader>
+[[nodiscard]] constexpr UefiReadStatus readPartitionBlock(const Reader& reader, const FirmwareMediaDescriptor& media,
+    uint64_t fsBlockIdx, disk::BlockBuffer& outBlock) noexcept
+{
+    if (!reader.isPresent() || (reader.blockBytes() != media.mediaBlockBytes)) {
+        return UefiReadStatus::InvalidMedia;
+    }
+    uint64_t startLba         = 0ULL;
+    size_t sectorCount        = 0U;
+    const UefiReadStatus trRc = translateFilesystemBlockToLba(media, fsBlockIdx, startLba, sectorCount);
+    if (trRc != UefiReadStatus::Ok) {
+        return trRc;
+    }
+    if (!reader.readFirmwareBlocks(startLba, sectorCount, outBlock.bytes)) {
+        return UefiReadStatus::FirmwareIoError;
+    }
+    return UefiReadStatus::Ok;
+}
+
+/// @brief Read a verified `4096 B` block across a two-member degraded `RAID-1` mirror.
+/// @satisfies REQ-ID-011-02
+/// @tparam Reader Const read-only firmware reader type.
+/// @param readers Two const firmware reader pointers (`nullptr` denotes offline member).
+/// @param media Shared partition media descriptor.
+/// @param fsBlockIdx Logical `4096 B` block index inside the partition.
+/// @param expectedDigest Expected `256`-bit `BLAKE3` raw block digest.
+/// @param outBlock Output verified `4096 B` block buffer.
+/// @return `UefiReadStatus::Ok` or `QuorumLost`.
+// clean-allow: CC-004
+template <typename Reader>
+[[nodiscard]] constexpr UefiReadStatus readMirroredPartitionBlock(const Reader* const (&readers)[2],
+    const FirmwareMediaDescriptor& media, uint64_t fsBlockIdx, const security::Digest256& expectedDigest,
+    disk::BlockBuffer& outBlock) noexcept
+{
+    raid::PoolHealthState health { };
+    health.memberCount = 2U;
+    health.policy      = { raid::RaidProfile::Raid1, raid::RaidProfile::Raid1 };
+    for (size_t i = 0U; i < 2U; ++i) {
+        const bool ok     = (readers[i] != nullptr) && readers[i]->isPresent();
+        health.members[i] = ok ? raid::MemberHealth::Online : raid::MemberHealth::Missing;
+    }
+    if (!raid::canBootUefiDegraded(health)) {
+        return UefiReadStatus::QuorumLost;
+    }
+    for (size_t i = 0U; i < 2U; ++i) {
+        if ((readers[i] == nullptr) || !readers[i]->isPresent()) {
+            continue;
+        }
+        disk::BlockBuffer candidate { };
+        if (readPartitionBlock(*readers[i], media, fsBlockIdx, candidate) != UefiReadStatus::Ok) {
+            continue;
+        }
+        if (security::constantTimeDigestEqual(security::hashBlock(candidate), expectedDigest)) {
+            outBlock = candidate;
+            return UefiReadStatus::Ok;
+        }
+    }
+    return UefiReadStatus::QuorumLost;
+}
+
+/// @brief Read or reconstruct one data block from a three-member `RAID-Z1` boot stripe.
+/// @satisfies REQ-ID-011-02
+/// @tparam Reader Const read-only firmware reader type.
+/// @param readers Three const reader pointers ordered `{data0, data1, parity0}`.
+/// @param media Shared partition media descriptor.
+/// @param fsBlockIdx Logical `4096 B` stripe block index inside the partition.
+/// @param targetDataShard Requested data shard index (`0` or `1`).
+/// @param outBlock Output `4096 B` data block buffer.
+/// @return `UefiReadStatus::Ok`, `InvalidMedia`, or `QuorumLost`.
+// clean-allow: CC-004
+template <typename Reader>
+[[nodiscard]] constexpr UefiReadStatus readRaidZ1StripeDataBlock(const Reader* const (&readers)[3],
+    const FirmwareMediaDescriptor& media, uint64_t fsBlockIdx, size_t targetDataShard,
+    disk::BlockBuffer& outBlock) noexcept
+{
+    if (targetDataShard >= 2U) {
+        return UefiReadStatus::InvalidMedia;
+    }
+    disk::BlockBuffer shards[3] { };
+    bool present[3] { };
+    raid::PoolHealthState health { };
+    health.memberCount = 3U;
+    health.policy      = { raid::RaidProfile::RaidZ1, raid::RaidProfile::RaidZ1 };
+    for (size_t i = 0U; i < 3U; ++i) {
+        const bool readable = (readers[i] != nullptr) && readers[i]->isPresent()
+            && (readPartitionBlock(*readers[i], media, fsBlockIdx, shards[i]) == UefiReadStatus::Ok);
+        present[i]        = readable;
+        health.members[i] = readable ? raid::MemberHealth::Online : raid::MemberHealth::Faulted;
+    }
+    if (!raid::canBootUefiDegraded(health)) {
+        return UefiReadStatus::QuorumLost;
+    }
+    if (present[targetDataShard]) {
+        outBlock = shards[targetDataShard];
+        return UefiReadStatus::Ok;
+    }
+    security::StripeView view { };
+    view.dataBlocks[0]    = &shards[0];
+    view.dataBlocks[1]    = &shards[1];
+    view.parityBlocks[0]  = &shards[2];
+    view.dataPresent[0]   = present[0];
+    view.dataPresent[1]   = present[1];
+    view.parityPresent[0] = present[2];
+    const security::ParityConfig cfg { 2U, 1U };
+    if (security::reconstructShards(cfg, view, static_cast<size_t>(disk::kBlockBytes)) != security::ParityStatus::Ok) {
+        return UefiReadStatus::QuorumLost;
+    }
+    outBlock = shards[targetDataShard];
+    return UefiReadStatus::Ok;
+}
+
+} // namespace ironduke::boot

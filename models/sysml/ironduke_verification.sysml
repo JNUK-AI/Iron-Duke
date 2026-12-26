@@ -1,5 +1,5 @@
 package IronDukeVerification {
-    doc /* Formal verification traces linking disk, security, RAID, CoW, and POSIX requirements to headers, proofs, and tests. */
+    doc /* Formal verification traces linking disk, security, RAID, CoW, POSIX, and boot requirements to headers, proofs, and tests. */
     private import VanguardNormative::*;
 
     verification def VerifyAtomicDiskSubstrate {
@@ -643,6 +643,105 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase005Posix.cpp";
             testCategories = "unit, integration, performance, coverage";
             testTargets = "unit_posix, integration_posix_reflink, perf_posix_reflink, coverage_gcov";
+        }
+    }
+
+    verification def VerifyBootablePartitionAndUefiLoader {
+        doc /* Parent trace covering GPT discovery, read-only UEFI translation, Boot Environment fallback, verified load, and handoff. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-011";
+            subsystem = "Boot";
+            status = "verified";
+            targetPhase = "Phase 6";
+            component = "include/ironduke/boot/GptPartitionLocator.hpp, include/ironduke/boot/UefiBlockAdapter.hpp, include/ironduke/boot/BootEnvironmentSelector.hpp, include/ironduke/boot/VerifiedBootLoader.hpp, include/ironduke/boot/RootfsHandoffWire.hpp";
+            tlaModel = "verification/tla/BootEnvFallback.tla";
+            runtimeTest = "tests/host/TestPhase006Boot.cpp";
+            testCategories = "unit, integration, system, fuzz, security, resilience, coverage";
+            testTargets = "unit_boot, integration_boot_raid, system_boot_fallback, fuzz_sanitisers, security_static, security_boot_tamper, resilience_boot_exhausted, coverage_gcov";
+        }
+    }
+
+    verification def VerifyGptPartitionDiscoveryAndCrc32 {
+        doc /* Verifies GPT header and entry array CRC32 validation before Iron Duke GUID matching. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-011-01";
+            parentRequirementId = "REQ-ID-011";
+            subsystem = "Boot";
+            status = "verified";
+            targetPhase = "Phase 6";
+            component = "include/ironduke/boot/GptPartitionLocator.hpp";
+            smtProof = "verification/smt/REQ-ID-011-01.py";
+            bmcProof = "verification/bmc/BootLoaderBmc.cpp";
+            runtimeTest = "tests/host/TestPhase006Boot.cpp";
+            testCategories = "unit, fuzz, security, coverage";
+            testTargets = "unit_boot, fuzz_sanitisers, security_static, security_boot_tamper, coverage_gcov";
+        }
+    }
+
+    verification def VerifyReadOnlyUefiBlockTranslator {
+        doc /* Verifies read-only 512 B and 4096 B UEFI reads bounded by GPT partition spans. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-011-02";
+            parentRequirementId = "REQ-ID-011";
+            subsystem = "Boot";
+            status = "verified";
+            targetPhase = "Phase 6";
+            component = "include/ironduke/boot/UefiBlockAdapter.hpp";
+            bmcProof = "verification/bmc/BootLoaderBmc.cpp";
+            runtimeTest = "tests/host/TestPhase006Boot.cpp";
+            testCategories = "unit, integration, resilience, security, coverage";
+            testTargets = "unit_boot, integration_boot_raid, resilience_boot_exhausted, security_static, security_boot_tamper, coverage_gcov";
+        }
+    }
+
+    verification def VerifyAutomaticFallbackBootSelector {
+        doc /* Verifies one-shot trial, active, and fallback boot subvolume selection order. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-011-03";
+            parentRequirementId = "REQ-ID-011";
+            subsystem = "Boot";
+            status = "verified";
+            targetPhase = "Phase 6";
+            component = "include/ironduke/boot/BootEnvironmentSelector.hpp";
+            smtProof = "verification/smt/REQ-ID-011-03.py";
+            tlaModel = "verification/tla/BootEnvFallback.tla";
+            runtimeTest = "tests/host/TestPhase006Boot.cpp";
+            testCategories = "unit, resilience, system, coverage";
+            testTargets = "unit_boot, resilience_boot_exhausted, system_boot_fallback, coverage_gcov";
+        }
+    }
+
+    verification def VerifyMerkleVerifiedBootArtefactLoader {
+        doc /* Verifies Merkle block and full-image BLAKE3 validation before marking artefacts executable. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-011-04";
+            parentRequirementId = "REQ-ID-011";
+            subsystem = "Boot";
+            status = "verified";
+            targetPhase = "Phase 6";
+            component = "include/ironduke/boot/VerifiedBootLoader.hpp";
+            smtProof = "verification/smt/REQ-ID-011-04.py";
+            bmcProof = "verification/bmc/BootLoaderBmc.cpp";
+            runtimeTest = "tests/host/TestPhase006Boot.cpp";
+            testCategories = "unit, security, resilience, system, coverage";
+            testTargets = "unit_boot, security_static, security_boot_tamper, resilience_boot_exhausted, system_boot_fallback, coverage_gcov";
+        }
+    }
+
+    verification def VerifyFixedBootModuleRootfsHandoff {
+        doc /* Verifies fixed 4096 B BootModule encoding of GUID, subvolume ID, generation, and root digest. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-011-05";
+            parentRequirementId = "REQ-ID-011";
+            subsystem = "Boot";
+            status = "verified";
+            targetPhase = "Phase 6";
+            component = "include/ironduke/boot/RootfsHandoffWire.hpp";
+            smtProof = "verification/smt/REQ-ID-011-05.py";
+            bmcProof = "verification/bmc/BootLoaderBmc.cpp";
+            runtimeTest = "tests/host/TestPhase006Boot.cpp";
+            testCategories = "unit, fuzz, security, system, coverage";
+            testTargets = "unit_boot, fuzz_sanitisers, security_static, security_boot_tamper, system_boot_fallback, coverage_gcov";
         }
     }
 }

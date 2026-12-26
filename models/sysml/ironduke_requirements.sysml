@@ -1,5 +1,5 @@
 package IronDukeRequirements {
-    doc /* Normative Phase 001 through Phase 005 requirements for Iron Duke storage, security, RAID pools, CoW, and POSIX. */
+    doc /* Normative Phase 001 through Phase 006 requirements for Iron Duke storage, security, RAID, CoW, POSIX, and boot. */
     private import VanguardNormative::*;
 
     requirement def <'REQ-ID-001'> AtomicDiskSubstrate {
@@ -426,6 +426,72 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 4: Reflink Clones";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-011'> BootablePartitionAndUefiLoader {
+        doc /* The boot module shall discover Iron Duke GPT partitions, select verified boot environment subvolumes, load kernel artefacts, and pass rootfs descriptors. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 11: Bootable Partition and UEFI Loader";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-011-01'> GptPartitionDiscoveryAndCrc32 :> BootablePartitionAndUefiLoader {
+        doc /* The partition locator shall validate GPT header and entry CRC32 checksums before matching the Iron Duke partition type or unique GUID. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 11: GPT Partition Discovery";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-011-02'> ReadOnlyUefiBlockTranslator :> BootablePartitionAndUefiLoader {
+        doc /* The UEFI block adapter shall translate 512 B or 4096 B firmware block reads into partition-bounded read-only 4096 B filesystem blocks. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 11: UEFI Block Adapter";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-011-03'> AutomaticFallbackBootSelector :> BootablePartitionAndUefiLoader {
+        doc /* The boot environment selector shall try the trial or active boot subvolume first and switch automatically to the fallback subvolume on failure. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 11: Boot Environment Selection";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-011-04'> MerkleVerifiedBootArtefactLoader :> BootablePartitionAndUefiLoader {
+        doc /* The verified boot loader shall load kernel and Ring-3 server images only after every read block passes BLAKE3 Merkle verification. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 11: Verified Boot Loader";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-011-05'> FixedBootModuleRootfsHandoff :> BootablePartitionAndUefiLoader {
+        doc /* The rootfs handoff codec shall pack the partition GUID, selected subvolume identifier, generation, and BLAKE3 root digest inside one 4096 B BootModule. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 11: Rootfs BootModule Handoff";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }

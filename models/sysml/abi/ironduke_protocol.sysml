@@ -1,5 +1,5 @@
 package IronDukeAbiProtocol {
-    doc /* Normative ABI opcodes, disk, security, RAID, CoW, and Phase 005 POSIX constants. */
+    doc /* Normative ABI opcodes, disk, security, RAID, CoW, POSIX, and Phase 006 boot constants. */
     private import ScalarValues::*;
 
     part def IronDukeOps {
@@ -127,8 +127,29 @@ package IronDukeAbiProtocol {
         attribute kMaxPathBytes : Integer = 256;
     }
 
+    part def BootGptConstants {
+        doc /* Fixed GPT GUID, header, and partition entry wire sizes matching GptPartitionLocator.hpp. */
+        attribute kGuidBytes : Integer = 16;
+        attribute kGptHeaderBytes : Integer = 92;
+        attribute kGptEntryBytes : Integer = 128;
+    }
+
+    part def BootUefiConstants {
+        doc /* Fixed UEFI media and filesystem block sizes matching UefiBlockAdapter.hpp. */
+        attribute kUefiSector512Bytes : Integer = 512;
+        attribute kUefiSector4096Bytes : Integer = 4096;
+        attribute kFilesystemBlockBytes : Integer = 4096;
+    }
+
+    part def BootHandoffConstants {
+        doc /* Fixed BootModule handoff wire layout matching RootfsHandoffWire.hpp. */
+        attribute kBootModuleBytes : Integer = 4096;
+        attribute kBootHandoffPayloadBytes : Integer = 128;
+        attribute kBootHandoffDigestOffset : Integer = 4064;
+    }
+
     part def IronDukeAbiBundle {
-        doc /* Wired ABI container uniting opcodes, disk, security, RAID, CoW, and POSIX constants. */
+        doc /* Wired ABI container uniting opcodes, disk, security, RAID, CoW, POSIX, and boot constants. */
         part ops : IronDukeOps;
         part geometry : DiskGeometryConstants;
         part transport : SectorTransportConstants;
@@ -146,6 +167,9 @@ package IronDukeAbiProtocol {
         part posixDir : PosixDirConstants;
         part posixExtent : PosixExtentConstants;
         part posixPath : PosixPathConstants;
+        part bootGpt : BootGptConstants;
+        part bootUefi : BootUefiConstants;
+        part bootHandoff : BootHandoffConstants;
     }
 
     part ironDukeAbi : IronDukeAbiBundle;

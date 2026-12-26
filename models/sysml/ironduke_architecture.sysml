@@ -1,5 +1,5 @@
 package IronDukeArchitecture {
-    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 005. */
+    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 006. */
     private import ScalarValues::*;
 
     part def ModuleDagSpec {
@@ -78,14 +78,29 @@ package IronDukeArchitecture {
         port portalPort : SubvolumePortalPort;
     }
 
+    port def UefiFirmwareBlockPort {
+        doc /* Read-only port translating 512 B or 4096 B firmware block reads within GPT partition bounds. */
+    }
+
+    port def BootHandoffPort {
+        doc /* Port publishing the verified 4096 B BootModule rootfs descriptor to Ring-3. */
+    }
+
+    part def BootLoaderModule {
+        doc /* GPT discovery, read-only UEFI adapter, Boot Environment fallback, Merkle loader, and rootfs handoff. */
+        port uefiPort : UefiFirmwareBlockPort;
+        port handoffPort : BootHandoffPort;
+    }
+
     part def IronDukePhase001System {
-        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, CoW, and POSIX modules. */
+        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, CoW, POSIX, and boot modules. */
         part dag : ModuleDagSpec;
         part disk : DiskModule;
         part security : SecurityModule;
         part raid : RaidModule;
         part cow : CowModule;
         part posix : PosixModule;
+        part boot : BootLoaderModule;
     }
 
     part ironDukePhase001 : IronDukePhase001System;
