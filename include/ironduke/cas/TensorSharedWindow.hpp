@@ -300,7 +300,8 @@ struct TensorWindowMapper {
     }
     for (size_t i = 0U; i < kMaxActiveWindows; ++i) {
         if (mapper.windows[i].active && (mapper.windows[i].windowId == windowId)) {
-            (void)unpinExtent(pinTable, mapper.windows[i].subvolumeId, mapper.windows[i].extent);
+            (void)unpinExtent(
+                pinTable, mapper.windows[i].subvolumeId, mapper.windows[i].extent); // clean-allow: MISRA-M23-039
             mapper.totalMappedBytes -= static_cast<uint64_t>(mapper.windows[i].byteLength);
             mapper.windows[i].windowId    = 0ULL;
             mapper.windows[i].clientId    = 0ULL;

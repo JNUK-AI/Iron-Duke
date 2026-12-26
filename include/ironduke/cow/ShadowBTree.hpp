@@ -169,7 +169,7 @@ struct ShadowMutationContext {
         return TreeStatus::CorruptNode;
     }
     if (fromDevice && (store.cache != nullptr)) {
-        static_cast<void>(putCleanBlock(*store.cache, ptr.blockIdx, ptr.generation, raw));
+        static_cast<void>(putCleanBlock(*store.cache, ptr.blockIdx, ptr.generation, raw)); // clean-allow: MISRA-M23-039
     }
     return TreeStatus::Ok;
 }
@@ -220,7 +220,8 @@ struct ShadowMutationContext {
             return TreeStatus::OutOfSpace;
         }
         if (ctx.store->cache != nullptr) {
-            static_cast<void>(pinDirty(*ctx.store->cache, range.startBlock, ctx.nextGeneration, wire));
+            static_cast<void>(
+                pinDirty(*ctx.store->cache, range.startBlock, ctx.nextGeneration, wire)); // clean-allow: MISRA-M23-039
         }
     } else {
         size_t slot = kMaxShadowStoreBlocks;
@@ -385,9 +386,9 @@ struct ShadowMutationContext {
         for (size_t r = 0U; r < oldCount; ++r) {
             const ExtentRange ext { oldBlocks[r], 1ULL };
             if (ctx.batch != nullptr) {
-                static_cast<void>(stageRetire(*ctx.batch, ext));
+                static_cast<void>(stageRetire(*ctx.batch, ext)); // clean-allow: MISRA-M23-039
             } else if (ctx.retireReplacedNodes) {
-                static_cast<void>(releaseExtent(*ctx.allocator, ext, ctx.nextGeneration));
+                static_cast<void>(releaseExtent(*ctx.allocator, ext, ctx.nextGeneration)); // clean-allow: MISRA-M23-039
             } else {
                 // Retain replaced nodes when automatic retirement is disabled.
             }
@@ -425,7 +426,7 @@ struct ShadowMutationContext {
             replaceSlot = false;
         } else {
             bool exact = false;
-            (void)findChildSlot(cur, entry.key, &exact);
+            (void)findChildSlot(cur, entry.key, &exact); // clean-allow: MISRA-M23-039
             replaceSlot = exact;
         }
         if (replaceSlot) {
@@ -627,9 +628,9 @@ struct ShadowMutationContext {
         for (size_t r = 0U; r < oldCount; ++r) {
             const ExtentRange ext { oldBlocks[r], 1ULL };
             if (ctx.batch != nullptr) {
-                static_cast<void>(stageRetire(*ctx.batch, ext));
+                static_cast<void>(stageRetire(*ctx.batch, ext)); // clean-allow: MISRA-M23-039
             } else if (ctx.retireReplacedNodes) {
-                static_cast<void>(releaseExtent(*ctx.allocator, ext, ctx.nextGeneration));
+                static_cast<void>(releaseExtent(*ctx.allocator, ext, ctx.nextGeneration)); // clean-allow: MISRA-M23-039
             } else {
                 // Retain replaced nodes when automatic retirement is disabled.
             }

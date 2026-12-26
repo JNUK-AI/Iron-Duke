@@ -240,9 +240,10 @@ template <typename ByteT>
 constexpr void compressChunkBlocks(const ByteT* chunk, size_t chunkLen, uint64_t chunkCounter, uint32_t baseFlags,
     uint32_t (&ioCv)[kBlake3CvWords]) noexcept
 {
-    const bool isRootChunk  = (baseFlags & kBlake3SingleChunkRootBit) != 0U;
-    const uint32_t domain   = baseFlags & (~kBlake3SingleChunkRootBit);
-    const size_t blockCount = (chunkLen == 0U) ? 1U : ((chunkLen + kBlake3BlockBytes - 1U) / kBlake3BlockBytes);
+    const bool isRootChunk = (baseFlags & kBlake3SingleChunkRootBit) != 0U;
+    const uint32_t domain  = baseFlags & (~kBlake3SingleChunkRootBit);
+    const size_t blockCount
+        = (chunkLen == 0U) ? 1U : ((chunkLen / kBlake3BlockBytes) + (((chunkLen % kBlake3BlockBytes) != 0U) ? 1U : 0U));
     for (size_t blk = 0U; blk < blockCount; ++blk) {
         const size_t offset = blk * kBlake3BlockBytes;
         const size_t rem    = (chunkLen > offset) ? (chunkLen - offset) : 0U;
@@ -291,7 +292,7 @@ template <typename ByteT>
         src    = &zeroByte;
         effLen = 0U;
     }
-    size_t chunkCount = (effLen + kBlake3ChunkBytes - 1U) / kBlake3ChunkBytes;
+    size_t chunkCount = (effLen / kBlake3ChunkBytes) + (((effLen % kBlake3ChunkBytes) != 0U) ? 1U : 0U);
     if (chunkCount == 0U) {
         chunkCount = 1U;
     }

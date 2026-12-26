@@ -1881,4 +1881,145 @@ TEST(Phase005Fault, RenameRamShadowRollbackAndInvalidDst)
     EXPECT_EQ(renameEntry(*fullNs, InodeId { 1ULL }, "srcFile", dFull, "overflow"), MutationStatus::TableFull);
 }
 
+TEST(Phase005Fault, StageR5StreamBoundariesAtomicityAndExactFit)
+{
+    const NanoTimestamp t1 { 1000LL, 0U, 0U };
+    const NanoTimestamp t2 { 2000LL, 0U, 0U };
+    const uint64_t blkSz    = static_cast<uint64_t>(ironduke::disk::kBlockBytes);
+    const uint64_t maxBytes = ironduke::disk::kMaxVolumeBlocks * blkSz;
+
+    // 1. ID-COR-001: Overflowing and out-of-range pwriteStream calls fail without mutation.
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord inode = makeRegularInode(10ULL, 1ULL);
+        FileExtentMap map { };
+        const uint8_t oneByte[1] = { 0x5AU };
+        EXPECT_EQ(
+            pwriteStream(ctx, inode, map, UINT64_MAX - 4095ULL, oneByte, 1U, t1).status, StreamStatus::InvalidArgs);
+        EXPECT_EQ(pwriteStream(ctx, inode, map, UINT64_MAX, oneByte, 1U, t1).status, StreamStatus::InvalidArgs);
+        EXPECT_EQ(pwriteStream(ctx, inode, map, maxBytes + 1ULL, oneByte, 1U, t1).status, StreamStatus::InvalidArgs);
+        EXPECT_EQ(pwriteStream(ctx, inode, map, maxBytes, oneByte, 1U, t1).status, StreamStatus::InvalidArgs);
+        EXPECT_EQ(inode.byteLength, 0ULL);
+        EXPECT_EQ(pool->count, 0U);
+    }
+
+    // 2. ID-COR-002: Overflowing and out-of-range truncateStream calls preserve retained extents.
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord inode = makeRegularInode(11ULL, 1ULL);
+        FileExtentMap map { };
+        std::vector<uint8_t> fill(static_cast<size_t>(blkSz), 0x33U);
+        ASSERT_EQ(pwriteStream(ctx, inode, map, 0ULL, fill.data(), fill.size(), t1).status, StreamStatus::Ok);
+        ctx.nextGeneration = 3ULL;
+        EXPECT_EQ(truncateStream(ctx, inode, map, UINT64_MAX - 4095ULL, t2).status, StreamStatus::InvalidArgs);
+        EXPECT_EQ(truncateStream(ctx, inode, map, UINT64_MAX, t2).status, StreamStatus::InvalidArgs);
+        EXPECT_EQ(truncateStream(ctx, inode, map, maxBytes + 1ULL, t2).status, StreamStatus::InvalidArgs);
+        EXPECT_EQ(inode.byteLength, blkSz);
+        EXPECT_EQ(map.extentCount, 1U);
+    }
+
+    // 3. ID-COR-003: Failed releaseExtent during overwrite or shrink rolls back atomically.
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord inode = makeRegularInode(12ULL, 1ULL);
+        FileExtentMap map { };
+        std::vector<uint8_t> fill(static_cast<size_t>(blkSz), 0x77U);
+        ASSERT_EQ(pwriteStream(ctx, inode, map, 0ULL, fill.data(), fill.size(), t1).status, StreamStatus::Ok);
+        ASSERT_EQ(alloc.entryCount, 1U);
+        alloc.entries[0].active           = false;
+        alloc.entries[0].quarantined      = true;
+        alloc.entries[0].retireGeneration = 2ULL;
+        alloc.entries[0].refCount         = 0ULL;
+        const size_t savedPoolCount       = pool->count;
+        const uint64_t savedGen           = inode.generation;
+        const uint64_t savedLen           = inode.byteLength;
+        std::vector<uint8_t> patch(static_cast<size_t>(blkSz), 0x99U);
+        ctx.nextGeneration = 3ULL;
+        EXPECT_EQ(
+            pwriteStream(ctx, inode, map, 0ULL, patch.data(), patch.size(), t2).status, StreamStatus::CorruptExtent);
+        EXPECT_EQ(inode.generation, savedGen);
+        EXPECT_EQ(inode.byteLength, savedLen);
+        EXPECT_EQ(pool->count, savedPoolCount);
+        std::vector<uint8_t> got(static_cast<size_t>(blkSz), 0x00U);
+        ASSERT_EQ(preadStream(*pool, inode, map, 0ULL, got.data(), got.size(), t2).status, StreamStatus::Ok);
+        EXPECT_EQ(got[0], 0x77U);
+        EXPECT_EQ(truncateStream(ctx, inode, map, 0ULL, t2).status, StreamStatus::CorruptExtent);
+        EXPECT_EQ(inode.byteLength, savedLen);
+        EXPECT_EQ(inode.generation, savedGen);
+        EXPECT_EQ(pool->count, savedPoolCount);
+    }
+
+    // 4. ID-COR-004: Exact-fit writes succeed and capacity-plus-one or missing promo slot fail.
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 200ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        // Leave exactly 1 free slot in pool.
+        for (size_t i = 0U; i < ironduke::posix::kMaxStreamDataBlocks - 1U; ++i) {
+            pool->occupied[i]     = true;
+            pool->blockIndices[i] = 10000ULL + i;
+            ++pool->count;
+        }
+        InodeRecord inlineInode = makeRegularInode(13ULL, 1ULL);
+        FileExtentMap inlineMap { };
+        const uint8_t tiny[4] = { 'A', 'B', 'C', 'D' };
+        ASSERT_EQ(storeInlinePayload(inlineInode, inlineMap, tiny, 4U), ExtentMapStatus::Ok);
+        const uint8_t oneByte[1] = { 'Z' };
+        // 1 free slot, 1 block + 1 promo needed -> OutOfSpace.
+        EXPECT_EQ(pwriteStream(ctx, inlineInode, inlineMap, blkSz, oneByte, 1U, t1).status, StreamStatus::OutOfSpace);
+        // 1 free slot, 1 block, no promo -> Ok (exact fit).
+        InodeRecord emptyInode = makeRegularInode(14ULL, 1ULL);
+        FileExtentMap emptyMap { };
+        std::vector<uint8_t> oneBlk(static_cast<size_t>(blkSz), 0x11U);
+        EXPECT_EQ(
+            pwriteStream(ctx, emptyInode, emptyMap, 0ULL, oneBlk.data(), oneBlk.size(), t1).status, StreamStatus::Ok);
+    }
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 200ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        for (size_t i = 0U; i < ironduke::posix::kMaxStreamDataBlocks - 2U; ++i) {
+            pool->occupied[i]     = true;
+            pool->blockIndices[i] = 20000ULL + i;
+            ++pool->count;
+        }
+        InodeRecord inlineInode = makeRegularInode(15ULL, 1ULL);
+        FileExtentMap inlineMap { };
+        const uint8_t tiny[4] = { 'A', 'B', 'C', 'D' };
+        ASSERT_EQ(storeInlinePayload(inlineInode, inlineMap, tiny, 4U), ExtentMapStatus::Ok);
+        const uint8_t oneByte[1] = { 'Z' };
+        // 2 free slots, 1 block + 1 promo needed -> Ok (exact fit).
+        EXPECT_EQ(pwriteStream(ctx, inlineInode, inlineMap, blkSz, oneByte, 1U, t1).status, StreamStatus::Ok);
+    }
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 200ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        for (size_t i = 0U; i < ironduke::posix::kMaxStreamDataBlocks - 32U; ++i) {
+            pool->occupied[i]     = true;
+            pool->blockIndices[i] = 30000ULL + i;
+            ++pool->count;
+        }
+        InodeRecord inode = makeRegularInode(16ULL, 1ULL);
+        FileExtentMap map { };
+        std::vector<uint8_t> tooMany(static_cast<size_t>(blkSz * 33ULL), 0x22U);
+        EXPECT_EQ(
+            pwriteStream(ctx, inode, map, 0ULL, tooMany.data(), tooMany.size(), t1).status, StreamStatus::OutOfSpace);
+        std::vector<uint8_t> exact32(static_cast<size_t>(blkSz * 32ULL), 0x22U);
+        EXPECT_EQ(pwriteStream(ctx, inode, map, 0ULL, exact32.data(), exact32.size(), t1).status, StreamStatus::Ok);
+    }
+}
+
 } // namespace

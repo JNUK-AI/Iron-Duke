@@ -16,6 +16,17 @@ tail_byte_after_regrow = Int("tail_byte_after_regrow")
 refs_before = Int("refs_before")
 dropped_extents = Int("dropped_extents")
 refs_after = Int("refs_after")
+max_file_bytes = 281474976710656
+blk_sz = 4096
+wr_off = Int("wr_off")
+wr_len = Int("wr_len")
+wr_valid = Bool("wr_valid")
+trunc_len = Int("trunc_len")
+keep_blks = Int("keep_blks")
+promo_slots = Int("promo_slots")
+blk_span = Int("blk_span")
+free_slots = Int("free_slots")
+exact_fit_ok = Bool("exact_fit_ok")
 
 domain = And(
     file_len >= 0,
@@ -25,6 +36,17 @@ domain = And(
     refs_before >= 0,
     dropped_extents >= 0,
     dropped_extents <= refs_before,
+    wr_off >= 0,
+    wr_len >= 0,
+    wr_valid == And(wr_off <= max_file_bytes, wr_len <= max_file_bytes - wr_off),
+    trunc_len >= 0,
+    trunc_len <= max_file_bytes,
+    keep_blks == (trunc_len / blk_sz) + If(trunc_len % blk_sz != 0, 1, 0),
+    promo_slots >= 0,
+    promo_slots <= 1,
+    blk_span >= 1,
+    free_slots >= 0,
+    exact_fit_ok == And(promo_slots <= free_slots, blk_span <= free_slots - promo_slots),
     Implies(is_inline, And(file_len <= MAX_INLINE, external_blocks == 0)),
     Implies(is_hole, read_byte == 0),
     tail_cleared == True,  # noqa: E712
@@ -40,6 +62,17 @@ mutant_domain = And(
     refs_before >= 0,
     dropped_extents >= 0,
     dropped_extents <= refs_before,
+    wr_off >= 0,
+    wr_len >= 0,
+    wr_valid == And(wr_off <= max_file_bytes, wr_len <= max_file_bytes - wr_off),
+    trunc_len >= 0,
+    trunc_len <= max_file_bytes,
+    keep_blks == (trunc_len / blk_sz) + If(trunc_len % blk_sz != 0, 1, 0),
+    promo_slots >= 0,
+    promo_slots <= 1,
+    blk_span >= 1,
+    free_slots >= 0,
+    exact_fit_ok == And(promo_slots <= free_slots, blk_span < free_slots - promo_slots),
     Implies(is_inline, And(file_len <= MAX_INLINE, external_blocks == 0)),
     refs_after == refs_before,
 )
@@ -49,6 +82,9 @@ claim = And(
     Implies(is_hole, read_byte == 0),
     tail_byte_after_regrow == 0,
     refs_after + dropped_extents == refs_before,
+    Implies(wr_valid, wr_off + wr_len <= max_file_bytes),
+    keep_blks * blk_sz >= trunc_len,
+    Implies(And(promo_slots == 0, blk_span == free_slots), exact_fit_ok),
 )
 
 witness = And(
@@ -61,6 +97,14 @@ witness = And(
     regrow_len == 4096,
     refs_before == 2,
     dropped_extents == 1,
+    wr_off == 0,
+    wr_len == 4096,
+    wr_valid,
+    trunc_len == 4097,
+    promo_slots == 0,
+    blk_span == 32,
+    free_slots == 32,
+    exact_fit_ok,
 )
 
 

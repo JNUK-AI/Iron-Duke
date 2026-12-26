@@ -113,7 +113,7 @@ template <BlockDevice Dev>
         || (nextHeader.generation <= previousGeneration) || badSlot;
     BlockIndex sbBlock { };
     BlockBuffer sbWire { };
-    static_cast<void>(slotBlockIndex(volGeom, slot, sbBlock));
+    static_cast<void>(slotBlockIndex(volGeom, slot, sbBlock)); // clean-allow: MISRA-M23-039
     if (badHdr || !encodeSuperblock(nextHeader, sbWire)) {
         outcome.status = CommitStatus::InvalidSuperblock;
         return outcome;

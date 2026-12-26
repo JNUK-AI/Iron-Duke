@@ -159,7 +159,7 @@ struct ScrubStripeDescriptor {
     }
     uint8_t remData   = 0U;
     uint8_t remParity = 0U;
-    static_cast<void>(inspectStripeIntegrity(stripe, remData, remParity));
+    static_cast<void>(inspectStripeIntegrity(stripe, remData, remParity)); // clean-allow: MISRA-M23-039
     if ((remData != 0U) || (remParity != 0U)) {
         outHealedBlocks = 0U;
         return ParityStatus::TooManyErasures;

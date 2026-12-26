@@ -399,6 +399,7 @@ tla_max_heap = "2g"
 tla_timeout_s = 180
 bmc_max_mem_mb = 6144
 bmc_timeout_s = 180
+bmc_overflow_check = true
 forbid_no_unwinding_assertions = true
 unwinding_waivers = []
 forbid_orphan_smt = true
@@ -412,6 +413,7 @@ require_bmc_component_linkage = true
 require_bmc_mutator_coverage = true
 # `verifyBlock` unconditionally loops across 4096 B; constituent checks run directly in `SecurityCryptoBmc.cpp`.
 bmc_mutator_waivers = ["include/ironduke/security/MerkleVerifier.hpp"]
+max_bmc_mutator_waivers = 1
 require_bmc_symbolic_inputs = true
 forbid_bmc_silent_assume_return = true
 
@@ -469,6 +471,8 @@ cpp_standard = "c++23"
 clang_bin = "/usr/bin/clang++"
 clang_ast_backend = "libclang"
 require_clang_ast = true
+forbid_void_cast_calls = true
+forbid_overflow_prone_ceil_div = true
 use_clang_ast = true
 enforce_namespace_matches_directory = true
 namespace_strip_prefix = "ironduke"
@@ -514,6 +518,7 @@ timeout_s = 120.0
 require_all_glob = "tests/host/*.cpp"
 require_all_fuzz_glob = "tests/fuzz/*.cpp"
 require_fuzz_assertions = true
+forbid_ndebug_in_sanitisers = true
 require_stateful_differential_fuzz = true
 min_stateful_fuzz_runs = 5000
 include_dirs = ["include"]
@@ -669,12 +674,19 @@ source = "tests/fuzz/FuzzPosixStatefulDiff.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=1024", "-seed=83", "-timeout=5"]
 
+[[sanitisers.fuzz_targets]]
+name = "fuzz_posix_boundary64"
+kind = "stateful_differential"
+source = "tests/fuzz/FuzzPosixBoundary64.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=256", "-seed=89", "-timeout=5"]
+
 [testing]
 profile = "full"
 default_timeout_s = 120
 require_explicit_waivers = true
 require_resilience_rollback_gates = true
-min_resilience_fault_gates = 1
+min_resilience_fault_gates = 5
 
 [[testing.gates]]
 id = "unit_disk"

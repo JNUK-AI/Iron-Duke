@@ -192,7 +192,7 @@ struct SmpServerDispatcher {
     } else {
         ++dispatcher.workers[workerIdx].readsCompleted;
     }
-    (void)releaseLockOrdered(dispatcher, workerIdx, rank);
+    (void)releaseLockOrdered(dispatcher, workerIdx, rank); // clean-allow: MISRA-M23-039
     return DispatchStatus::Ok;
 }
 

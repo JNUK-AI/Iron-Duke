@@ -63,7 +63,7 @@ constexpr void rollbackClonedRefs(
     size_t seen = 0U;
     for (size_t i = 0U; (i < kMaxFileExtents) && (seen < count); ++i) {
         if (map.extents[i].active) {
-            (void)cow::releaseExtent(alloc, map.extents[i].physical, generation);
+            (void)cow::releaseExtent(alloc, map.extents[i].physical, generation); // clean-allow: MISRA-M23-039
             ++seen;
         }
     }

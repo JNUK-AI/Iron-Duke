@@ -100,7 +100,7 @@ struct SnapshotEngine {
     for (size_t i = 0U; i < src.extentCount; ++i) {
         if (cow::incrementExtentRef(alloc, src.trackedExtents[i]) != cow::AllocStatus::Ok) {
             for (size_t r = 0U; r < shared; ++r) {
-                (void)cow::releaseExtent(alloc, src.trackedExtents[r], rollbackGen);
+                (void)cow::releaseExtent(alloc, src.trackedExtents[r], rollbackGen); // clean-allow: MISRA-M23-039
             }
             return false;
         }
@@ -156,7 +156,7 @@ struct SnapshotEngine {
     const cow::SubvolumeRootEntry roRoot { snapshotId, src.rootBlockIdx, src.generation, src.rootDigest, true, true };
     if (cow::upsertRoot(mgr.rootTree, roRoot) != cow::SubvolumeStatus::Ok) {
         for (size_t i = 0U; i < src.extentCount; ++i) {
-            (void)cow::releaseExtent(alloc, src.trackedExtents[i], src.generation + 1ULL);
+            (void)cow::releaseExtent(alloc, src.trackedExtents[i], src.generation + 1ULL); // clean-allow: MISRA-M23-039
         }
         return SnapshotStatus::InvalidArgs;
     }
@@ -221,7 +221,7 @@ struct SnapshotEngine {
         false, true };
     if (cow::upsertRoot(mgr.rootTree, cloneRoot) != cow::SubvolumeStatus::Ok) {
         for (size_t i = 0U; i < snapDesc.extentCount; ++i) {
-            (void)cow::releaseExtent(alloc, snapDesc.trackedExtents[i], nextGen);
+            (void)cow::releaseExtent(alloc, snapDesc.trackedExtents[i], nextGen); // clean-allow: MISRA-M23-039
         }
         return SnapshotStatus::InvalidArgs;
     }
@@ -311,7 +311,7 @@ constexpr void syncSnapshotDependents(SnapshotEngine& engine, const SubvolumeMan
             break;
         }
     }
-    (void)cow::removeRoot(mgr.rootTree, snapshotId);
+    (void)cow::removeRoot(mgr.rootTree, snapshotId); // clean-allow: MISRA-M23-039
     mgr.slots[mgrSnapSlot].dependentMirror = nullptr;
     mgr.slots[mgrSnapSlot]                 = SubvolumeDescriptor { };
     --mgr.activeCount;

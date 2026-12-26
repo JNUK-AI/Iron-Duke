@@ -287,7 +287,7 @@ constexpr void truncateExtentMap(FileExtentMap& map, uint64_t newByteLength) noe
         return;
     }
     const uint64_t blkBytes = static_cast<uint64_t>(disk::kBlockBytes);
-    const uint64_t keepBlks = (newByteLength == 0ULL) ? 0ULL : ((newByteLength + blkBytes - 1ULL) / blkBytes);
+    const uint64_t keepBlks = (newByteLength / blkBytes) + (((newByteLength % blkBytes) != 0ULL) ? 1ULL : 0ULL);
     for (size_t i = 0U; i < kMaxFileExtents; ++i) {
         if (!map.extents[i].active) {
             continue;

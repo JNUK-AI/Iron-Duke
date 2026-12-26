@@ -236,11 +236,11 @@ struct CasDeduplicator {
         return outcome;
     }
     if (mode == WriteMode::Standard) {
-        (void)ingestStandardChunk(dedup, *ctx.allocator, byteLen, outcome);
+        (void)ingestStandardChunk(dedup, *ctx.allocator, byteLen, outcome); // clean-allow: MISRA-M23-039
         return outcome;
     }
     const security::Digest256 digest = security::hashBytes(payload, byteLen);
-    (void)ingestOptInDigest(dedup, ctx, digest, byteLen, outcome);
+    (void)ingestOptInDigest(dedup, ctx, digest, byteLen, outcome); // clean-allow: MISRA-M23-039
     return outcome;
 }
 

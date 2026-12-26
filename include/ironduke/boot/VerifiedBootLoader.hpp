@@ -101,7 +101,7 @@ struct LoadedArtefactSummary {
         return false;
     }
     const uint64_t blkSz  = static_cast<uint64_t>(disk::kBlockBytes);
-    const uint64_t needed = (spec.byteLength + blkSz - 1ULL) / blkSz;
+    const uint64_t needed = (spec.byteLength / blkSz) + (((spec.byteLength % blkSz) != 0ULL) ? 1ULL : 0ULL);
     return needed == static_cast<uint64_t>(spec.blockCount);
 }
 

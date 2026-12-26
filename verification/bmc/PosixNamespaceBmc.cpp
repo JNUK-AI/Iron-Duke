@@ -183,6 +183,13 @@ int main()
     extractNextComponent("/a", 2U, pPos, pStart, pLen);
     assert(pLen == 1U);
 
+    // 10. Stage R5 checked arithmetic rejects UINT64_MAX write and truncate without mutation.
+    const uint8_t b1[1] = { fill };
+    const IoResult ovWr = pwriteStream(zCtx, zInode, zMap, UINT64_MAX - 4095ULL, b1, 1U, { 20LL, 0U, 0U });
+    assert(ovWr.status == StreamStatus::InvalidArgs);
+    const IoResult ovTr = truncateStream(zCtx, zInode, zMap, UINT64_MAX, { 21LL, 0U, 0U });
+    assert(ovTr.status == StreamStatus::InvalidArgs);
+
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
 #endif

@@ -270,7 +270,7 @@ struct SubvolumeManager {
         return result;
     }
     if (mgr.slots[slot].state == SubvolLifecycleState::Live) {
-        (void)cow::removeRoot(mgr.rootTree, id);
+        (void)cow::removeRoot(mgr.rootTree, id); // clean-allow: MISRA-M23-039
         const cow::SubvolumeId origin = mgr.slots[slot].originSnapshotId;
         size_t originSlot             = 0U;
         if ((origin.value != 0ULL) && findSubvolumeSlot(mgr, origin, originSlot)

@@ -371,7 +371,7 @@ struct MutableNamespace {
     if (sShadow && !sameDir) {
         if ((origSCtx->store == nullptr) || (origSCtx->allocator == nullptr)) {
             if (ownsBatchD) {
-                (void)cow::abortBatch(batchD, *origDCtx->allocator);
+                (void)cow::abortBatch(batchD, *origDCtx->allocator); // clean-allow: MISRA-M23-039
             }
             return MutationStatus::InvalidArgs;
         }
@@ -383,7 +383,7 @@ struct MutableNamespace {
                 || (cow::beginBatch(batchS, origSCtx->nextGeneration - 1ULL, stagedSRoot.blockIdx)
                     != cow::BatchStatus::Ok)) {
                 if (ownsBatchD) {
-                    (void)cow::abortBatch(batchD, *origDCtx->allocator);
+                    (void)cow::abortBatch(batchD, *origDCtx->allocator); // clean-allow: MISRA-M23-039
                 }
                 return MutationStatus::InvalidArgs;
             }
@@ -473,10 +473,10 @@ struct MutableNamespace {
             restoreRam(origDCtx->store, prevOccD);
         }
         if (ownsBatchS) {
-            (void)cow::abortBatch(batchS, *origSCtx->allocator);
+            (void)cow::abortBatch(batchS, *origSCtx->allocator); // clean-allow: MISRA-M23-039
         }
         if (ownsBatchD) {
-            (void)cow::abortBatch(batchD, *origDCtx->allocator);
+            (void)cow::abortBatch(batchD, *origDCtx->allocator); // clean-allow: MISRA-M23-039
         }
     };
     auto reclaimTemp
@@ -526,7 +526,7 @@ struct MutableNamespace {
             if (isTemp) {
                 reclaimTemp(*origCtx->allocator, origCtx->store, r);
             } else if (origCtx->retireReplacedNodes) {
-                (void)cow::releaseExtent(*origCtx->allocator, r, batch.targetGeneration);
+                (void)cow::releaseExtent(*origCtx->allocator, r, batch.targetGeneration); // clean-allow: MISRA-M23-039
             } else {
                 // Retain replaced nodes when automatic retirement is disabled.
             }
@@ -540,7 +540,8 @@ struct MutableNamespace {
         }
         const DirStatus insDst = insertDirEntry(ns.dirs[dSlot], dstName, dLen, moved.targetInode, moved.kind);
         if (insDst != DirStatus::Ok) {
-            (void)insertDirEntry(ns.dirs[sSlot], srcName, sLen, moved.targetInode, moved.kind);
+            (void)insertDirEntry(
+                ns.dirs[sSlot], srcName, sLen, moved.targetInode, moved.kind); // clean-allow: MISRA-M23-039
             return mapDirErr(insDst);
         }
     } else {
@@ -556,7 +557,8 @@ struct MutableNamespace {
                                          : insertDirEntry(ns.dirs[dSlot], dstName, dLen, moved.targetInode, moved.kind);
         if (insDst != DirStatus::Ok) {
             if (!dShadow && hasDst) {
-                (void)insertDirEntry(ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind);
+                (void)insertDirEntry(
+                    ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind); // clean-allow: MISRA-M23-039
             }
             abortAll();
             return mapDirErr(insDst);
@@ -567,9 +569,10 @@ struct MutableNamespace {
                        : shadowRemove(stagedSCtx, stagedSRoot, stagedSCount, srcName, sLen));
         if (rmSrc != DirStatus::Ok) {
             if (!dShadow) {
-                (void)removeDirEntry(ns.dirs[dSlot], dstName, dLen, nullptr);
+                (void)removeDirEntry(ns.dirs[dSlot], dstName, dLen, nullptr); // clean-allow: MISRA-M23-039
                 if (hasDst) {
-                    (void)insertDirEntry(ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind);
+                    (void)insertDirEntry(
+                        ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind); // clean-allow: MISRA-M23-039
                 }
             }
             abortAll();

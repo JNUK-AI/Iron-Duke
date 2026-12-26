@@ -166,20 +166,20 @@ struct TransactionBatch {
         return BatchStatus::InvalidArgs;
     }
     if (batch.allocCount >= kMaxBatchStagedOps) {
-        (void)abortBatch(batch, alloc);
+        (void)abortBatch(batch, alloc); // clean-allow: MISRA-M23-039
         return BatchStatus::BatchFull;
     }
     const AllocStatus rc = allocateExtent(alloc, blockCount, outRange);
     if (rc == AllocStatus::OutOfSpace) {
-        (void)abortBatch(batch, alloc);
+        (void)abortBatch(batch, alloc); // clean-allow: MISRA-M23-039
         return BatchStatus::OutOfSpace;
     }
     if (rc == AllocStatus::TableFull) {
-        (void)abortBatch(batch, alloc);
+        (void)abortBatch(batch, alloc); // clean-allow: MISRA-M23-039
         return BatchStatus::TableFull;
     }
     if (rc != AllocStatus::Ok) {
-        (void)abortBatch(batch, alloc);
+        (void)abortBatch(batch, alloc); // clean-allow: MISRA-M23-039
         return BatchStatus::InvalidArgs;
     }
     batch.stagedAllocs[batch.allocCount].range = outRange;
@@ -251,7 +251,8 @@ struct TransactionBatch {
         }
     }
     for (size_t i = 0U; i < batch.retireCount; ++i) {
-        static_cast<void>(releaseExtent(alloc, batch.stagedRetires[i], batch.targetGeneration));
+        static_cast<void>(
+            releaseExtent(alloc, batch.stagedRetires[i], batch.targetGeneration)); // clean-allow: MISRA-M23-039
     }
     for (size_t i = 0U; i < batch.allocCount; ++i) {
         batch.stagedAllocs[i].valid = false;

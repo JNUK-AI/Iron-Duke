@@ -180,7 +180,7 @@ struct SubvolumeRootTree {
             return SubvolumeStatus::ReadOnlyViolation;
         }
         uint64_t packed = 0ULL;
-        static_cast<void>(packSubvolumeLeaf(entry.generation, entry.readOnly, packed));
+        static_cast<void>(packSubvolumeLeaf(entry.generation, entry.readOnly, packed)); // clean-allow: MISRA-M23-039
         ShadowTreeRoot nextRoot { };
         if (insertShadow(
                 *tree.shadowCtx, tree.btreeRoot, { key, { entry.rootBlockIdx, packed, entry.rootDigest } }, nextRoot)

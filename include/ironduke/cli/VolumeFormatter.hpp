@@ -130,8 +130,9 @@ struct ImportEntrySummary {
         }
         ++outSummary.entriesImported;
         outSummary.totalBytes += fileSize;
-        const size_t dataBlocks = static_cast<size_t>((fileSize + kTarBlockBytes - 1ULL) / kTarBlockBytes);
-        const size_t step       = kTarBlockBytes + (dataBlocks * kTarBlockBytes);
+        const size_t dataBlocks
+            = static_cast<size_t>((fileSize / kTarBlockBytes) + (((fileSize % kTarBlockBytes) != 0ULL) ? 1ULL : 0ULL));
+        const size_t step = kTarBlockBytes + (dataBlocks * kTarBlockBytes);
         if (step > (tarLen - offset)) {
             return FormatStatus::CorruptArchive;
         }

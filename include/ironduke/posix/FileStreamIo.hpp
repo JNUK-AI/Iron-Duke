@@ -15,6 +15,9 @@ namespace ironduke::posix {
 /// @brief Maximum `4096 B` data blocks stored inside one stream backing pool.
 inline constexpr size_t kMaxStreamDataBlocks = 128U;
 
+/// @brief Maximum supported logical file length in bytes (`256 TB`).
+inline constexpr uint64_t kMaxFileBytes = disk::kMaxVolumeBlocks * static_cast<uint64_t>(disk::kBlockBytes);
+
 /// @brief Status codes emitted by positional `CoW` file stream operations.
 /// @satisfies REQ-ID-004-04
 enum class StreamStatus : uint8_t {
@@ -152,10 +155,10 @@ struct FileStreamContext {
     if ((ctx.pool == nullptr) || (ctx.allocator == nullptr) || (ctx.nextGeneration == 0ULL)) {
         return { StreamStatus::InvalidArgs, 0U, inode.byteLength };
     }
-    const uint64_t endPos = offset + static_cast<uint64_t>(len);
-    if (endPos < offset) {
+    if ((offset > kMaxFileBytes) || (static_cast<uint64_t>(len) > (kMaxFileBytes - offset))) {
         return { StreamStatus::InvalidArgs, 0U, inode.byteLength };
     }
+    const uint64_t endPos = offset + static_cast<uint64_t>(len);
     if (len == 0U) {
         return { StreamStatus::Ok, 0U, inode.byteLength };
     }
@@ -181,13 +184,12 @@ struct FileStreamContext {
     const bool needsInlinePromo  = map.isInline && (map.byteLength > 0ULL) && (firstBlk > 0ULL);
     const uint64_t blkSpan       = (lastBlk - firstBlk) + 1ULL;
     const uint64_t freePoolSlots = static_cast<uint64_t>(kMaxStreamDataBlocks - ctx.pool->count);
-    const uint64_t neededSlots
-        = (blkSpan < freePoolSlots) ? (blkSpan + (needsInlinePromo ? 1ULL : 0ULL)) : (freePoolSlots + 1ULL);
-    if (neededSlots > freePoolSlots) {
+    const uint64_t promoSlots    = needsInlinePromo ? 1ULL : 0ULL;
+    if ((promoSlots > freePoolSlots) || (blkSpan > (freePoolSlots - promoSlots))) {
         return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
     }
-    FileExtentMap stagedMap = map;
-    cow::ExtentRange stagedAllocs[kMaxStreamDataBlocks] { };
+    cow::ExtentAllocator stagedAlloc = *ctx.allocator;
+    FileExtentMap stagedMap          = map;
     size_t stagedPoolSlots[kMaxStreamDataBlocks] { };
     size_t stagedCount = 0U;
     uint64_t retirePhys[kMaxStreamDataBlocks] { };
@@ -196,36 +198,17 @@ struct FileStreamContext {
     size_t retireCount  = 0U;
     auto rollbackStaged = [&]() noexcept {
         for (size_t r = stagedCount; r > 0U; --r) {
-            const size_t idx              = r - 1U;
-            const size_t pSlot            = stagedPoolSlots[idx];
+            const size_t pSlot            = stagedPoolSlots[r - 1U];
             ctx.pool->occupied[pSlot]     = false;
             ctx.pool->blockIndices[pSlot] = 0ULL;
             --ctx.pool->count;
-            const cow::ExtentRange rng = stagedAllocs[idx];
-            for (size_t j = 0U; j < ctx.allocator->entryCount; ++j) {
-                cow::ExtentRefEntry& e = ctx.allocator->entries[j];
-                if (e.active && (e.range.startBlock == rng.startBlock) && (e.range.blockCount == rng.blockCount)
-                    && (e.refCount == 1ULL)) {
-                    if ((rng.startBlock + rng.blockCount) == ctx.allocator->nextFreeBlock) {
-                        ctx.allocator->nextFreeBlock = rng.startBlock;
-                        --ctx.allocator->entryCount;
-                        e = ctx.allocator->entries[ctx.allocator->entryCount];
-                        ctx.allocator->entries[ctx.allocator->entryCount] = cow::ExtentRefEntry { };
-                    } else {
-                        e.active           = false;
-                        e.quarantined      = false;
-                        e.refCount         = 0ULL;
-                        e.retireGeneration = 0ULL;
-                    }
-                    break;
-                }
-            }
         }
     };
-    auto isPhysBlockActive = [&](uint64_t physBlk, bool wasShared) noexcept -> bool {
+    auto isPhysBlockActive
+        = [&](const cow::ExtentAllocator& allocState, uint64_t physBlk, bool wasShared) noexcept -> bool {
         bool tracked = false;
-        for (size_t j = 0U; j < ctx.allocator->entryCount; ++j) {
-            const cow::ExtentRefEntry& e = ctx.allocator->entries[j];
+        for (size_t j = 0U; j < allocState.entryCount; ++j) {
+            const cow::ExtentRefEntry& e = allocState.entries[j];
             if ((physBlk >= e.range.startBlock) && (physBlk < (e.range.startBlock + e.range.blockCount))) {
                 tracked = true;
                 if (e.active) {
@@ -239,7 +222,7 @@ struct FileStreamContext {
         disk::BlockBuffer promoted { };
         promoteInlineToBlock(stagedMap, promoted);
         cow::ExtentRange zeroRange { };
-        if (cow::allocateExtent(*ctx.allocator, 1ULL, zeroRange) != cow::AllocStatus::Ok) {
+        if (cow::allocateExtent(stagedAlloc, 1ULL, zeroRange) != cow::AllocStatus::Ok) {
             return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
         }
         size_t promoSlot = 0U;
@@ -250,7 +233,6 @@ struct FileStreamContext {
         ctx.pool->blockIndices[promoSlot] = zeroRange.startBlock;
         ctx.pool->occupied[promoSlot]     = true;
         ++ctx.pool->count;
-        stagedAllocs[stagedCount]    = zeroRange;
         stagedPoolSlots[stagedCount] = promoSlot;
         ++stagedCount;
         if (bindBlockExtent(stagedMap, 0ULL, zeroRange, false) != ExtentMapStatus::Ok) {
@@ -275,14 +257,13 @@ struct FileStreamContext {
             // Leave zeroed shadow buffer for a newly written sparse hole.
         }
         const uint64_t blkBase = lBlk * blkSz;
-        const uint64_t blkEnd  = blkBase + blkSz;
-        const uint64_t copyBeg = (offset > blkBase) ? offset : blkBase;
-        const uint64_t copyEnd = (endPos < blkEnd) ? endPos : blkEnd;
-        for (uint64_t p = copyBeg; p < copyEnd; ++p) {
-            shadow.bytes[p - blkBase] = data[p - offset];
+        const uint64_t relBeg  = (offset > blkBase) ? (offset - blkBase) : 0ULL;
+        const uint64_t relEnd  = ((endPos - blkBase) < blkSz) ? (endPos - blkBase) : blkSz;
+        for (uint64_t r = relBeg; r < relEnd; ++r) {
+            shadow.bytes[r] = data[(blkBase + r) - offset];
         }
         cow::ExtentRange newRange { };
-        if (cow::allocateExtent(*ctx.allocator, 1ULL, newRange) != cow::AllocStatus::Ok) {
+        if (cow::allocateExtent(stagedAlloc, 1ULL, newRange) != cow::AllocStatus::Ok) {
             rollbackStaged();
             return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
         }
@@ -294,7 +275,6 @@ struct FileStreamContext {
         ctx.pool->blockIndices[dstSlot] = newRange.startBlock;
         ctx.pool->occupied[dstSlot]     = true;
         ++ctx.pool->count;
-        stagedAllocs[stagedCount]    = newRange;
         stagedPoolSlots[stagedCount] = dstSlot;
         ++stagedCount;
         if (bindBlockExtent(stagedMap, lBlk, newRange, false) != ExtentMapStatus::Ok) {
@@ -308,10 +288,17 @@ struct FileStreamContext {
             ++retireCount;
         }
     }
-    if ((retireCount > 0U) && (ctx.nextGeneration <= ctx.allocator->committedGeneration)) {
+    if ((retireCount > 0U) && (ctx.nextGeneration <= stagedAlloc.committedGeneration)) {
         rollbackStaged();
         return { StreamStatus::InvalidArgs, 0U, inode.byteLength };
     }
+    for (size_t r = 0U; r < retireCount; ++r) {
+        if (cow::releaseExtent(stagedAlloc, { retirePhys[r], 1ULL }, ctx.nextGeneration) != cow::AllocStatus::Ok) {
+            rollbackStaged();
+            return { StreamStatus::CorruptExtent, 0U, inode.byteLength };
+        }
+    }
+    *ctx.allocator       = stagedAlloc;
     stagedMap.byteLength = newLen;
     map                  = stagedMap;
     inode.byteLength     = newLen;
@@ -321,8 +308,8 @@ struct FileStreamContext {
     inode.modifyTime     = now;
     inode.changeTime     = now;
     for (size_t r = 0U; r < retireCount; ++r) {
-        (void)cow::releaseExtent(*ctx.allocator, { retirePhys[r], 1ULL }, ctx.nextGeneration);
-        if (!isPhysBlockActive(retirePhys[r], retireShared[r]) && (retirePoolSlots[r] < kMaxStreamDataBlocks)) {
+        if (!isPhysBlockActive(*ctx.allocator, retirePhys[r], retireShared[r])
+            && (retirePoolSlots[r] < kMaxStreamDataBlocks)) {
             ctx.pool->occupied[retirePoolSlots[r]]     = false;
             ctx.pool->blockIndices[retirePoolSlots[r]] = 0ULL;
             --ctx.pool->count;
@@ -363,7 +350,7 @@ struct FileStreamContext {
         return { StreamStatus::NotRegularFile, 0U, inode.byteLength };
     }
     if (!isValidNanoTimestamp(now) || (ctx.pool == nullptr) || (ctx.allocator == nullptr)
-        || (ctx.nextGeneration == 0ULL)) {
+        || (ctx.nextGeneration == 0ULL) || (newByteLength > kMaxFileBytes)) {
         return { StreamStatus::InvalidArgs, 0U, inode.byteLength };
     }
     const uint64_t oldLen = inode.byteLength;
@@ -458,11 +445,12 @@ struct FileStreamContext {
         inode.changeTime    = now;
         return { StreamStatus::Ok, 0U, newByteLength };
     }
-    const uint64_t blkSz    = static_cast<uint64_t>(disk::kBlockBytes);
-    const uint64_t keepBlks = (newByteLength == 0ULL) ? 0ULL : ((newByteLength + blkSz - 1ULL) / blkSz);
-    const uint64_t tailOff  = newByteLength % blkSz;
-    FileExtentMap stagedMap = map;
-    bool hasTailCow         = false;
+    const uint64_t blkSz             = static_cast<uint64_t>(disk::kBlockBytes);
+    const uint64_t keepBlks          = (newByteLength / blkSz) + (((newByteLength % blkSz) != 0ULL) ? 1ULL : 0ULL);
+    const uint64_t tailOff           = newByteLength % blkSz;
+    cow::ExtentAllocator stagedAlloc = *ctx.allocator;
+    FileExtentMap stagedMap          = map;
+    bool hasTailCow                  = false;
     cow::ExtentRange tailNew { };
     size_t tailNewSlot   = kMaxStreamDataBlocks;
     uint64_t oldTailPhys = 0ULL;
@@ -474,26 +462,6 @@ struct FileStreamContext {
         ctx.pool->occupied[tailNewSlot]     = false;
         ctx.pool->blockIndices[tailNewSlot] = 0ULL;
         --ctx.pool->count;
-        for (size_t j = 0U; j < ctx.allocator->entryCount; ++j) {
-            cow::ExtentRefEntry& e = ctx.allocator->entries[j];
-            const bool match = e.active && (e.range.startBlock == tailNew.startBlock) && (e.range.blockCount == 1ULL)
-                && (e.refCount == 1ULL);
-            if (!match) {
-                continue;
-            }
-            if ((tailNew.startBlock + 1ULL) == ctx.allocator->nextFreeBlock) {
-                ctx.allocator->nextFreeBlock = tailNew.startBlock;
-                --ctx.allocator->entryCount;
-                e                                                 = ctx.allocator->entries[ctx.allocator->entryCount];
-                ctx.allocator->entries[ctx.allocator->entryCount] = cow::ExtentRefEntry { };
-            } else {
-                e.active           = false;
-                e.quarantined      = false;
-                e.refCount         = 0ULL;
-                e.retireGeneration = 0ULL;
-            }
-            break;
-        }
     };
     if (tailOff != 0ULL) {
         const uint64_t tailBlk      = newByteLength / blkSz;
@@ -511,7 +479,7 @@ struct FileStreamContext {
             for (uint64_t p = tailOff; p < blkSz; ++p) {
                 shadow.bytes[p] = 0U;
             }
-            if (cow::allocateExtent(*ctx.allocator, 1ULL, tailNew) != cow::AllocStatus::Ok) {
+            if (cow::allocateExtent(stagedAlloc, 1ULL, tailNew) != cow::AllocStatus::Ok) {
                 return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
             }
             tailNewSlot = 0U;
@@ -556,9 +524,20 @@ struct FileStreamContext {
             // Extent stays completely inside the truncated file length.
         }
     }
-    if ((hasTailCow || (droppedCount > 0U)) && (ctx.nextGeneration <= ctx.allocator->committedGeneration)) {
+    if ((hasTailCow || (droppedCount > 0U)) && (ctx.nextGeneration <= stagedAlloc.committedGeneration)) {
         rollbackTail();
         return { StreamStatus::InvalidArgs, 0U, inode.byteLength };
+    }
+    if (hasTailCow
+        && (cow::releaseExtent(stagedAlloc, { oldTailPhys, 1ULL }, ctx.nextGeneration) != cow::AllocStatus::Ok)) {
+        rollbackTail();
+        return { StreamStatus::CorruptExtent, 0U, inode.byteLength };
+    }
+    for (size_t d = 0U; d < droppedCount; ++d) {
+        if (cow::releaseExtent(stagedAlloc, dropped[d], ctx.nextGeneration) != cow::AllocStatus::Ok) {
+            rollbackTail();
+            return { StreamStatus::CorruptExtent, 0U, inode.byteLength };
+        }
     }
     auto clearIfInactive = [&](uint64_t physBlk, bool wasShared) noexcept {
         bool tracked = false;
@@ -580,6 +559,7 @@ struct FileStreamContext {
             }
         }
     };
+    *ctx.allocator       = stagedAlloc;
     stagedMap.byteLength = newByteLength;
     map                  = stagedMap;
     inode.byteLength     = newByteLength;
@@ -589,11 +569,9 @@ struct FileStreamContext {
     inode.modifyTime     = now;
     inode.changeTime     = now;
     if (hasTailCow) {
-        (void)cow::releaseExtent(*ctx.allocator, { oldTailPhys, 1ULL }, ctx.nextGeneration);
         clearIfInactive(oldTailPhys, oldTailShared);
     }
     for (size_t d = 0U; d < droppedCount; ++d) {
-        (void)cow::releaseExtent(*ctx.allocator, dropped[d], ctx.nextGeneration);
         for (uint64_t p = 0ULL; p < dropped[d].blockCount; ++p) {
             clearIfInactive(dropped[d].startBlock + p, droppedShared[d]);
         }
