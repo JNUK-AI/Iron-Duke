@@ -1,5 +1,5 @@
 package IronDukeArchitecture {
-    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 003. */
+    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 004. */
     private import ScalarValues::*;
 
     part def ModuleDagSpec {
@@ -50,12 +50,27 @@ package IronDukeArchitecture {
         port stripePort : StripeIoPort;
     }
 
+    port def ShadowTreePort {
+        doc /* Port publishing immutable Merkle B+tree root pointers and subvolume directory entries. */
+    }
+
+    port def ExtentCachePort {
+        doc /* Port coupling quarantined extent allocations, rollback batches, and pinned ARC blocks. */
+    }
+
+    part def CowModule {
+        doc /* Shadow-paged B+tree engine, refcounted extent allocator, transaction batcher, subvolume roots, and ARC cache. */
+        port treePort : ShadowTreePort;
+        port cachePort : ExtentCachePort;
+    }
+
     part def IronDukePhase001System {
-        doc /* Top-level composition wiring the architecture DAG, disk, security, and RAID modules. */
+        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, and CoW modules. */
         part dag : ModuleDagSpec;
         part disk : DiskModule;
         part security : SecurityModule;
         part raid : RaidModule;
+        part cow : CowModule;
     }
 
     part ironDukePhase001 : IronDukePhase001System;

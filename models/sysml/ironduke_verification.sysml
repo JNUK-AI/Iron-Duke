@@ -1,5 +1,5 @@
 package IronDukeVerification {
-    doc /* Formal verification traces linking disk, security, and RAID requirements to headers, proofs, and tests. */
+    doc /* Formal verification traces linking disk, security, RAID, and CoW requirements to headers, proofs, and tests. */
     private import VanguardNormative::*;
 
     verification def VerifyAtomicDiskSubstrate {
@@ -377,6 +377,123 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase003Raid.cpp";
             testCategories = "unit, resilience, integration, system, performance, coverage";
             testTargets = "unit_raid, resilience_raid_faults, integration_raid_pool, system_raid_degraded, perf_raid_resilver, coverage_gcov";
+        }
+    }
+
+    verification def VerifyCopyOnWriteStorageEngine {
+        doc /* Parent trace covering B+tree wire nodes, shadow trees, extents, batches, cache, and subvolume roots. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-003";
+            subsystem = "Cow";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/ironduke/cow/BTreeNodeWire.hpp, include/ironduke/cow/ShadowBTree.hpp, include/ironduke/cow/ExtentAllocator.hpp, include/ironduke/cow/TransactionBatch.hpp, include/ironduke/cow/ArcBlockCache.hpp, include/ironduke/cow/SubvolumeRootTree.hpp";
+            tlaModel = "verification/tla/CowQuarantineBatch.tla";
+            runtimeTest = "tests/host/TestPhase004Cow.cpp";
+            testCategories = "unit, integration, fuzz, performance, resilience, coverage";
+            testTargets = "unit_cow, integration_cow_enospc, fuzz_sanitisers, perf_cow_arc, resilience_cow_quarantine, coverage_gcov";
+        }
+    }
+
+    verification def VerifyFixedBTreeNodeWireCodec {
+        doc /* Verifies fixed 4096 B B+tree node encoding, sorted keys, and embedded BLAKE3 digests. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-003-01";
+            parentRequirementId = "REQ-ID-003";
+            subsystem = "Cow";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/ironduke/cow/BTreeNodeWire.hpp";
+            smtProof = "verification/smt/REQ-ID-003-01.py";
+            bmcProof = "verification/bmc/CowEngineBmc.cpp";
+            runtimeTest = "tests/host/TestPhase004Cow.cpp";
+            testCategories = "unit, fuzz, coverage";
+            testTargets = "unit_cow, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifyBoundedDepthShadowBTree {
+        doc /* Verifies bounded depth-8 shadow B+tree lookups, splits, removals, and immutable commits. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-003-02";
+            parentRequirementId = "REQ-ID-003";
+            subsystem = "Cow";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/ironduke/cow/ShadowBTree.hpp";
+            smtProof = "verification/smt/REQ-ID-003-02.py";
+            bmcProof = "verification/bmc/CowEngineBmc.cpp";
+            runtimeTest = "tests/host/TestPhase004Cow.cpp";
+            testCategories = "unit, integration, performance, coverage";
+            testTargets = "unit_cow, integration_cow_enospc, perf_cow_arc, coverage_gcov";
+        }
+    }
+
+    verification def VerifyQuarantinedExtentAllocator {
+        doc /* Verifies free ranges, checked reference counts, and checkpoint generation quarantine. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-003-03";
+            parentRequirementId = "REQ-ID-003";
+            subsystem = "Cow";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/ironduke/cow/ExtentAllocator.hpp";
+            smtProof = "verification/smt/REQ-ID-003-03.py";
+            tlaModel = "verification/tla/CowQuarantineBatch.tla";
+            runtimeTest = "tests/host/TestPhase004Cow.cpp";
+            testCategories = "unit, resilience, performance, coverage";
+            testTargets = "unit_cow, resilience_cow_quarantine, perf_cow_arc, coverage_gcov";
+        }
+    }
+
+    verification def VerifyRollbackSafeTransactionBatch {
+        doc /* Verifies atomic transaction batching and zero-leak rollback on space exhaustion. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-003-04";
+            parentRequirementId = "REQ-ID-003";
+            subsystem = "Cow";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/ironduke/cow/TransactionBatch.hpp";
+            smtProof = "verification/smt/REQ-ID-003-04.py";
+            tlaModel = "verification/tla/CowQuarantineBatch.tla";
+            runtimeTest = "tests/host/TestPhase004Cow.cpp";
+            testCategories = "unit, resilience, integration, coverage";
+            testTargets = "unit_cow, resilience_cow_quarantine, integration_cow_enospc, coverage_gcov";
+        }
+    }
+
+    verification def VerifyPinnedArcBlockCache {
+        doc /* Verifies the 4 MB ARC block cache ceiling and dirty shadow block pinning. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-003-05";
+            parentRequirementId = "REQ-ID-003";
+            subsystem = "Cow";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/ironduke/cow/ArcBlockCache.hpp";
+            smtProof = "verification/smt/REQ-ID-003-05.py";
+            bmcProof = "verification/bmc/CowEngineBmc.cpp";
+            runtimeTest = "tests/host/TestPhase004Cow.cpp";
+            testCategories = "unit, performance, resilience, coverage";
+            testTargets = "unit_cow, perf_cow_arc, resilience_cow_quarantine, coverage_gcov";
+        }
+    }
+
+    verification def VerifySubvolumeRootDirectoryTree {
+        doc /* Verifies mapping 64-bit subvolume identifiers to independent root pointers, generations, and read-only flags. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-003-06";
+            parentRequirementId = "REQ-ID-003";
+            subsystem = "Cow";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/ironduke/cow/SubvolumeRootTree.hpp";
+            smtProof = "verification/smt/REQ-ID-003-06.py";
+            bmcProof = "verification/bmc/CowEngineBmc.cpp";
+            runtimeTest = "tests/host/TestPhase004Cow.cpp";
+            testCategories = "unit, integration, coverage";
+            testTargets = "unit_cow, integration_cow_enospc, coverage_gcov";
         }
     }
 }

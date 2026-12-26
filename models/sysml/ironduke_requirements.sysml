@@ -1,5 +1,5 @@
 package IronDukeRequirements {
-    doc /* Normative Phase 001, Phase 002, and Phase 003 requirements for Iron Duke storage, security, and RAID pools. */
+    doc /* Normative Phase 001 through Phase 004 requirements for Iron Duke storage, security, RAID pools, and CoW engine. */
     private import VanguardNormative::*;
 
     requirement def <'REQ-ID-001'> AtomicDiskSubstrate {
@@ -250,6 +250,83 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 12: Live Resilvering";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-003'> CopyOnWriteStorageEngine {
+        doc /* The copy-on-write engine shall manage Merkle B+tree nodes, reference-counted extents, rollback-safe batches, subvolume roots, and a bounded ARC block cache. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 3: Copy-on-Write Storage Engine";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-003-01'> FixedBTreeNodeWireCodec :> CopyOnWriteStorageEngine {
+        doc /* The B+tree node codec shall serialise sorted keys, child block addresses, and 256-bit BLAKE3 digests inside fixed 4096 B nodes. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 3: B+tree Node Wire Format";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-003-02'> BoundedDepthShadowBTree :> CopyOnWriteStorageEngine {
+        doc /* The shadow B+tree shall cap tree depth at eight levels and allocate new shadow nodes without overwriting committed generation blocks. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 3: Shadow B+tree";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-003-03'> QuarantinedExtentAllocator :> CopyOnWriteStorageEngine {
+        doc /* The extent allocator shall track free block ranges and shared extent reference counts while quarantining zero-reference blocks until checkpoint commit. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 3: Extent Allocator";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-003-04'> RollbackSafeTransactionBatch :> CopyOnWriteStorageEngine {
+        doc /* The transaction batcher shall abort incomplete multi-block mutations and release staged shadow allocations with zero leaks on space exhaustion. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 3: Transaction Batcher";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-003-05'> PinnedArcBlockCache :> CopyOnWriteStorageEngine {
+        doc /* The block cache shall retain at most 4 MB of cached 4096 B blocks and pin dirty shadow blocks until checkpoint flush. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 3: ARC Block Cache";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-003-06'> SubvolumeRootDirectoryTree :> CopyOnWriteStorageEngine {
+        doc /* The subvolume root tree shall map each 64-bit subvolume identifier to its independent B+tree root pointer, generation, and read-only state. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 3: Subvolume Root Tree";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }

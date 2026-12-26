@@ -1,5 +1,5 @@
 package IronDukeAbiProtocol {
-    doc /* Normative ABI opcodes, disk constants, security constants, and Phase 003 RAID constants. */
+    doc /* Normative ABI opcodes, disk, security, RAID, and Phase 004 CoW constants. */
     private import ScalarValues::*;
 
     part def IronDukeOps {
@@ -87,8 +87,22 @@ package IronDukeAbiProtocol {
         attribute kMaxResilverBatchStripes : Integer = 64;
     }
 
+    part def BTreeNodeConstants {
+        doc /* Fixed 4096 B B+tree node wire constants matching BTreeNodeWire.hpp. */
+        attribute kBTreeHeaderBytes : Integer = 48;
+        attribute kBTreeEntryBytes : Integer = 64;
+        attribute kMaxBTreeEntries : Integer = 62;
+        attribute kMaxBTreeNodeLevels : Integer = 8;
+    }
+
+    part def ArcCacheConstants {
+        doc /* Fixed ARC block cache limits matching ArcBlockCache.hpp. */
+        attribute kMaxCacheBlocks : Integer = 1024;
+        attribute kMaxCacheBytes : Integer = 4194304;
+    }
+
     part def IronDukeAbiBundle {
-        doc /* Wired ABI container uniting opcodes, disk, security, and RAID constants. */
+        doc /* Wired ABI container uniting opcodes, disk, security, RAID, and CoW constants. */
         part ops : IronDukeOps;
         part geometry : DiskGeometryConstants;
         part transport : SectorTransportConstants;
@@ -100,6 +114,8 @@ package IronDukeAbiProtocol {
         part parity : ParityConstants;
         part vdev : VdevTopologyConstants;
         part resilver : ResilverConstants;
+        part btree : BTreeNodeConstants;
+        part arcCache : ArcCacheConstants;
     }
 
     part ironDukeAbi : IronDukeAbiBundle;
