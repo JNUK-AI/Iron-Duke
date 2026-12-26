@@ -19,13 +19,13 @@ inline_req_roots = ["include"]
 inline_req_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 satisfies_id_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 module_path_regex = "(?:^|/)include/ironduke/([a-z0-9_]+)/"
-ratcheted_modules = ["disk", "security", "raid", "cow"]
+ratcheted_modules = ["disk", "security", "raid", "cow", "posix"]
 strict_symbol_component_match = true
 strict_tcb_paths = true
 tcb_files = ["verification/TCB.md"]
 tcb_path_regex = "TCB_FILE:\\s*`([^`]+)`"
 normative_ref_fields = ["standard", "volume", "clause", "normType", "uri"]
-valid_planned_phases = ["Phase 5", "Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10", "Phase 11", "Phase 12"]
+valid_planned_phases = ["Phase 6", "Phase 7", "Phase 8", "Phase 9", "Phase 10", "Phase 11", "Phase 12"]
 require_planned_evidence = true
 
 [granularity]
@@ -141,6 +141,37 @@ sysml_part = "ArcCacheConstants"
 cpp_file = "include/ironduke/cow/ArcBlockCache.hpp"
 constexpr = ["kMaxCacheBlocks", "kMaxCacheBytes"]
 
+[[abi.constants]]
+label = "PosixInodeConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "PosixInodeConstants"
+cpp_file = "include/ironduke/posix/InodeRecord.hpp"
+constexpr = ["kInodeHeaderBytes", "kInodeInlineCapacity", "kInodeWireBytes"]
+
+[abi.constants.sizeof]
+kInodeWireBytes = "InodeWire"
+
+[[abi.constants]]
+label = "PosixDirConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "PosixDirConstants"
+cpp_file = "include/ironduke/posix/DirectoryBTree.hpp"
+constexpr = ["kMaxNameBytes", "kDirEntryWireBytes", "kMaxDirectoryEntries"]
+
+[[abi.constants]]
+label = "PosixExtentConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "PosixExtentConstants"
+cpp_file = "include/ironduke/posix/FileExtentMap.hpp"
+constexpr = ["kMaxInlineBytes", "kMaxFileExtents"]
+
+[[abi.constants]]
+label = "PosixPathConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "PosixPathConstants"
+cpp_file = "include/ironduke/posix/PathResolver.hpp"
+constexpr = ["kMaxSymlinkHops", "kMaxPathBytes"]
+
 [proofs]
 smt_dirs = ["verification/smt"]
 tla_dirs = ["verification/tla"]
@@ -185,7 +216,7 @@ project_roots = ["include"]
 
 [[doxygen.ast_profiles]]
 name = "phase001"
-umbrella_header_dirs = ["include/ironduke/disk", "include/ironduke/security", "include/ironduke/raid", "include/ironduke/cow"]
+umbrella_header_dirs = ["include/ironduke/disk", "include/ironduke/security", "include/ironduke/raid", "include/ironduke/cow", "include/ironduke/posix"]
 flags = ["-std=c++23", "-I{source_root}/include"]
 
 [ste100]
@@ -280,6 +311,12 @@ sources = ["tests/host/TestPhase004Cow.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 
+[[sanitisers.test_suites]]
+name = "ironduke_phase005_asan"
+sources = ["tests/host/TestPhase005Posix.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+
 [[sanitisers.fuzz_targets]]
 name = "fuzz_superblock_wire"
 source = "tests/fuzz/FuzzSuperblockWire.cpp"
@@ -303,6 +340,12 @@ name = "fuzz_btree_node_wire"
 source = "tests/fuzz/FuzzBTreeNodeWire.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=4160", "-seed=41", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_posix_wire_and_paths"
+source = "tests/fuzz/FuzzPosixWireAndPaths.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=4160", "-seed=43", "-timeout=5"]
 
 [testing]
 profile = "full"
@@ -487,6 +530,55 @@ id = "resilience_cow_quarantine"
 category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/ironduke_phase004_tests", "--gtest_filter=*Phase004Fault*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "unit_posix"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Unit*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 4
+
+[[testing.gates]]
+id = "integration_posix_reflink"
+category = "integration"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Integration*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "system_posix_unlinked"
+category = "system"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005System*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "perf_posix_reflink"
+category = "performance"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Perf*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+max_rss_kb = 65536
+
+[[testing.gates]]
+id = "security_posix_chroot"
+category = "security"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Security*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run = 1
+
+[[testing.gates]]
+id = "resilience_posix_rename"
+category = "resilience"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase005_tests", "--gtest_filter=*Phase005Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run = 1
 

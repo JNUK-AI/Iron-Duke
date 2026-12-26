@@ -1,5 +1,5 @@
 package IronDukeRequirements {
-    doc /* Normative Phase 001 through Phase 004 requirements for Iron Duke storage, security, RAID pools, and CoW engine. */
+    doc /* Normative Phase 001 through Phase 005 requirements for Iron Duke storage, security, RAID pools, CoW, and POSIX. */
     private import VanguardNormative::*;
 
     requirement def <'REQ-ID-001'> AtomicDiskSubstrate {
@@ -327,6 +327,105 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 3: Subvolume Root Tree";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-004'> PosixNamespaceAndFiles {
+        doc /* The POSIX module shall implement 64-bit inodes, B+tree directories, sparse files, nested subvolume portals, reflink clones, and atomic namespace mutations. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: POSIX Namespace and Files";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-004-01'> PosixInodeRecordCodec :> PosixNamespaceAndFiles {
+        doc /* The inode codec shall store 64-bit inode identifiers, POSIX node kinds, link counts, mode bits, and nanosecond access, modification, status, and birth timestamps. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: POSIX Inodes";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-004-02'> HashIndexedDirectoryBTree :> PosixNamespaceAndFiles {
+        doc /* The directory index shall resolve entry names up to 255 B using 64-bit BLAKE3 hash keys and reject slash or null bytes. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: B+tree Directories";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-004-03'> InlineAndSparseFileExtentMap :> PosixNamespaceAndFiles {
+        doc /* The file extent mapper shall store payloads up to 256 B inline inside inodes and return zero bytes across unallocated sparse holes. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: Inline and Sparse Extents";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-004-04'> AtomicCowFileStreamIo :> PosixNamespaceAndFiles {
+        doc /* The file stream engine shall execute positional reads, copy-on-write writes, appends, and truncations while updating file length and timestamps atomically. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: Positional File Streams";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-004-05'> ChrootBoundedPathResolver :> PosixNamespaceAndFiles {
+        doc /* The path resolver shall normalise chroot-confined paths and expand symbolic links up to 40 hops before rejecting cycles with ELOOP. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: Path and Symlink Resolution";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-004-06'> AtomicAcyclicNamespaceMutations :> PosixNamespaceAndFiles {
+        doc /* The namespace mutator shall execute atomic link, unlink, FIFO, directory, and cycle-free rename transitions while reclaiming zero-link inodes after descriptor closure. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: Atomic Namespace Mutations";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-004-07'> NestedSubvolumePortalResolver :> PosixNamespaceAndFiles {
+        doc /* The subvolume portal resolver shall traverse nested subvolume attachment directories transparently while assigning distinct device identifiers and rejecting cross-subvolume hard links with EXDEV. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: Nested Subvolume Portals";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-004-08'> ZeroCopyReflinkCloner :> PosixNamespaceAndFiles {
+        doc /* The reflink cloner shall create file-level copy-on-write clones within or across subvolumes by incrementing shared extent reference counts without copying blocks. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: Reflink Clones";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }

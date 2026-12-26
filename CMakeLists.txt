@@ -33,6 +33,11 @@ target_link_libraries(ironduke_phase004_tests PRIVATE ironduke GTest::gtest GTes
 target_compile_options(ironduke_phase004_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME unit_phase004_cow COMMAND ironduke_phase004_tests)
 
+add_executable(ironduke_phase005_tests tests/host/TestPhase005Posix.cpp)
+target_link_libraries(ironduke_phase005_tests PRIVATE ironduke GTest::gtest GTest::gtest_main)
+target_compile_options(ironduke_phase005_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME unit_phase005_posix COMMAND ironduke_phase005_tests)
+
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/Doxyfile.in"
     "${CMAKE_CURRENT_BINARY_DIR}/Doxyfile"

@@ -26,7 +26,7 @@ See [PLAN.md](PLAN.md) for the complete `11`-region, `12`-parent, `73`-leaf requ
 | [`002`](phases/phase-002.MD) | `BLAKE3` Merkle integrity, `ChaCha20-Poly1305` `AEAD`, key zeroing, and `GF(256)` parity | `COMPLETED` |
 | [`003`](phases/phase-003.MD) | Multi-device `VDEV` pools, split profiles, `RAID-Z3`, and live resilvering | `COMPLETED` |
 | [`004`](phases/phase-004.MD) | Shadow-paged `CoW` `B+tree` engine, refcounted extents, and `4 MB` `ARC` cache | `COMPLETED` |
-| [`005`](phases/phase-005.MD) | `POSIX.1-2024` inodes, `B+tree` directories, subvolume portals, and reflinks | `PLANNED` |
+| [`005`](phases/phase-005.MD) | `POSIX.1-2024` inodes, `B+tree` directories, subvolume portals, and reflinks | `COMPLETED` |
 | [`006`](phases/phase-006.MD) | Bootable `GPT` partition, `UEFI` reader, Boot Environments, and rootfs handoff | `PLANNED` |
 | [`007`](phases/phase-007.MD) | Capability badges, `POSIX.1-2024` `DAC`, advisory locks, and dual quotas | `PLANNED` |
 | [`008`](phases/phase-008.MD) | `CAS` deduplication, `GGUF` tensor alignment, and `4 MB` shared windows | `PLANNED` |

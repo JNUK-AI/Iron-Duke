@@ -1,5 +1,5 @@
 package IronDukeArchitecture {
-    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 004. */
+    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 005. */
     private import ScalarValues::*;
 
     part def ModuleDagSpec {
@@ -64,13 +64,28 @@ package IronDukeArchitecture {
         port cachePort : ExtentCachePort;
     }
 
+    port def PosixNamespacePort {
+        doc /* Port carrying POSIX inode records, directory lookups, sparse file I/O, and reflink clones. */
+    }
+
+    port def SubvolumePortalPort {
+        doc /* Port crossing nested subvolume attachments and enforcing EXDEV hard-link boundaries. */
+    }
+
+    part def PosixModule {
+        doc /* POSIX inodes, B+tree directories, inline and sparse extents, path resolution, portals, and reflinks. */
+        port nsPort : PosixNamespacePort;
+        port portalPort : SubvolumePortalPort;
+    }
+
     part def IronDukePhase001System {
-        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, and CoW modules. */
+        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, CoW, and POSIX modules. */
         part dag : ModuleDagSpec;
         part disk : DiskModule;
         part security : SecurityModule;
         part raid : RaidModule;
         part cow : CowModule;
+        part posix : PosixModule;
     }
 
     part ironDukePhase001 : IronDukePhase001System;

@@ -1,5 +1,5 @@
 package IronDukeVerification {
-    doc /* Formal verification traces linking disk, security, RAID, and CoW requirements to headers, proofs, and tests. */
+    doc /* Formal verification traces linking disk, security, RAID, CoW, and POSIX requirements to headers, proofs, and tests. */
     private import VanguardNormative::*;
 
     verification def VerifyAtomicDiskSubstrate {
@@ -494,6 +494,155 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase004Cow.cpp";
             testCategories = "unit, integration, coverage";
             testTargets = "unit_cow, integration_cow_enospc, coverage_gcov";
+        }
+    }
+
+    verification def VerifyPosixNamespaceAndFiles {
+        doc /* Parent trace covering POSIX inodes, directories, sparse files, path resolution, mutations, portals, and reflinks. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/InodeRecord.hpp, include/ironduke/posix/DirectoryBTree.hpp, include/ironduke/posix/FileExtentMap.hpp, include/ironduke/posix/FileStreamIo.hpp, include/ironduke/posix/PathResolver.hpp, include/ironduke/posix/NamespaceMutations.hpp, include/ironduke/posix/SubvolumePortal.hpp, include/ironduke/posix/ReflinkCloner.hpp";
+            tlaModel = "verification/tla/PosixRenameAndOrphan.tla";
+            runtimeTest = "tests/host/TestPhase005Posix.cpp";
+            testCategories = "unit, integration, system, fuzz, performance, security, resilience, coverage";
+            testTargets = "unit_posix, integration_posix_reflink, system_posix_unlinked, fuzz_sanitisers, perf_posix_reflink, security_static, security_posix_chroot, resilience_posix_rename, coverage_gcov";
+        }
+    }
+
+    verification def VerifyPosixInodeRecordCodec {
+        doc /* Verifies fixed 416 B POSIX inode wire encoding, mode masks, and nanosecond timestamps. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004-01";
+            parentRequirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/InodeRecord.hpp";
+            smtProof = "verification/smt/REQ-ID-004-01.py";
+            bmcProof = "verification/bmc/PosixNamespaceBmc.cpp";
+            runtimeTest = "tests/host/TestPhase005Posix.cpp";
+            testCategories = "unit, fuzz, coverage";
+            testTargets = "unit_posix, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifyHashIndexedDirectoryBTree {
+        doc /* Verifies 255 B directory names, BLAKE3 prefix indexing, collision safety, and slash or null rejection. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004-02";
+            parentRequirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/DirectoryBTree.hpp";
+            smtProof = "verification/smt/REQ-ID-004-02.py";
+            bmcProof = "verification/bmc/PosixNamespaceBmc.cpp";
+            runtimeTest = "tests/host/TestPhase005Posix.cpp";
+            testCategories = "unit, fuzz, performance, coverage";
+            testTargets = "unit_posix, fuzz_sanitisers, perf_posix_reflink, coverage_gcov";
+        }
+    }
+
+    verification def VerifyInlineAndSparseFileExtentMap {
+        doc /* Verifies inline storage up to 256 B and zero-filled reads across unallocated sparse holes. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004-03";
+            parentRequirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/FileExtentMap.hpp";
+            smtProof = "verification/smt/REQ-ID-004-03.py";
+            bmcProof = "verification/bmc/PosixNamespaceBmc.cpp";
+            runtimeTest = "tests/host/TestPhase005Posix.cpp";
+            testCategories = "unit, integration, fuzz, coverage";
+            testTargets = "unit_posix, integration_posix_reflink, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifyAtomicCowFileStreamIo {
+        doc /* Verifies positional reads, CoW writes, appends, truncations, and atomic size or timestamp updates. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004-04";
+            parentRequirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/FileStreamIo.hpp";
+            bmcProof = "verification/bmc/PosixNamespaceBmc.cpp";
+            runtimeTest = "tests/host/TestPhase005Posix.cpp";
+            testCategories = "unit, integration, system, coverage";
+            testTargets = "unit_posix, integration_posix_reflink, system_posix_unlinked, coverage_gcov";
+        }
+    }
+
+    verification def VerifyChrootBoundedPathResolver {
+        doc /* Verifies chroot path normalisation and symlink expansion capped at 40 hops returning ELOOP. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004-05";
+            parentRequirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/PathResolver.hpp";
+            smtProof = "verification/smt/REQ-ID-004-05.py";
+            bmcProof = "verification/bmc/PosixNamespaceBmc.cpp";
+            runtimeTest = "tests/host/TestPhase005Posix.cpp";
+            testCategories = "unit, security, fuzz, coverage";
+            testTargets = "unit_posix, security_static, security_posix_chroot, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifyAtomicAcyclicNamespaceMutations {
+        doc /* Verifies cycle-free renames and deferred reclamation of zero-link inodes after descriptor closure. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004-06";
+            parentRequirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/NamespaceMutations.hpp";
+            smtProof = "verification/smt/REQ-ID-004-06.py";
+            tlaModel = "verification/tla/PosixRenameAndOrphan.tla";
+            runtimeTest = "tests/host/TestPhase005Posix.cpp";
+            testCategories = "unit, integration, resilience, system, coverage";
+            testTargets = "unit_posix, integration_posix_reflink, resilience_posix_rename, system_posix_unlinked, coverage_gcov";
+        }
+    }
+
+    verification def VerifyNestedSubvolumePortalResolver {
+        doc /* Verifies nested subvolume traversal, distinct device IDs, and cross-subvolume EXDEV rejection. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004-07";
+            parentRequirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/SubvolumePortal.hpp";
+            smtProof = "verification/smt/REQ-ID-004-07.py";
+            runtimeTest = "tests/host/TestPhase005Posix.cpp";
+            testCategories = "unit, integration, security, coverage";
+            testTargets = "unit_posix, integration_posix_reflink, security_static, security_posix_chroot, coverage_gcov";
+        }
+    }
+
+    verification def VerifyZeroCopyReflinkCloner {
+        doc /* Verifies zero-copy file reflink cloning within or across subvolumes via shared reference counts. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004-08";
+            parentRequirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/ReflinkCloner.hpp";
+            smtProof = "verification/smt/REQ-ID-004-08.py";
+            bmcProof = "verification/bmc/PosixNamespaceBmc.cpp";
+            runtimeTest = "tests/host/TestPhase005Posix.cpp";
+            testCategories = "unit, integration, performance, coverage";
+            testTargets = "unit_posix, integration_posix_reflink, perf_posix_reflink, coverage_gcov";
         }
     }
 }

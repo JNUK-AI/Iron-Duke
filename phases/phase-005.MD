@@ -12,7 +12,7 @@
 | Module | `posix` (`include/ironduke/posix/`) |
 | Prerequisite Phases | `004` |
 | Assigned Leaf Requirements | `REQ-ID-004-01`, `REQ-ID-004-02`, `REQ-ID-004-03`, `REQ-ID-004-04`, `REQ-ID-004-05`, `REQ-ID-004-06`, `REQ-ID-004-07`, `REQ-ID-004-08` |
-| Status | `PLANNED` |
+| Status | `COMPLETED` |
 
 ## Objective
 
@@ -92,9 +92,9 @@ Record temporary phase-progression notes for `smoke`, `usability`, and `accessib
 
 ## Exit Criteria Checklist
 
-- [ ] `SysML` v2 models updated and valid for `REQ-ID-004-01`..`08`.
-- [ ] All eight headers under `include/ironduke/posix/` carry `@satisfies` tags.
-- [ ] Unit, integration, system, fuzz, performance, security, resilience, and coverage gates pass.
-- [ ] `Z3`, `TLA+`, and `ESBMC` vacuity-checked proofs pass.
-- [ ] `dag`, `ste100`, `code-standards`, and `sysml-verify` pass with exit code `0`.
-- [ ] Phase commit report saved at `docs/reports/commits/YYYY-MM-DD-phase-005-posix.md`.
+- [x] `SysML` v2 models updated and valid for `REQ-ID-004-01`..`08`.
+- [x] All eight headers under `include/ironduke/posix/` carry `@satisfies` tags.
+- [x] Unit, integration, system, fuzz, performance, security, resilience, and coverage gates pass.
+- [x] `Z3`, `TLA+`, and `ESBMC` vacuity-checked proofs pass.
+- [x] `dag`, `ste100`, `code-standards`, and `sysml-verify` pass with exit code `0`.
+- [x] Phase commit report saved at `docs/reports/commits/2026-12-26-phase-005-posix.md`.

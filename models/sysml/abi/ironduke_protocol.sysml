@@ -1,5 +1,5 @@
 package IronDukeAbiProtocol {
-    doc /* Normative ABI opcodes, disk, security, RAID, and Phase 004 CoW constants. */
+    doc /* Normative ABI opcodes, disk, security, RAID, CoW, and Phase 005 POSIX constants. */
     private import ScalarValues::*;
 
     part def IronDukeOps {
@@ -101,8 +101,34 @@ package IronDukeAbiProtocol {
         attribute kMaxCacheBytes : Integer = 4194304;
     }
 
+    part def PosixInodeConstants {
+        doc /* Fixed POSIX inode wire layout constants matching InodeRecord.hpp. */
+        attribute kInodeHeaderBytes : Integer = 128;
+        attribute kInodeInlineCapacity : Integer = 256;
+        attribute kInodeWireBytes : Integer = 416;
+    }
+
+    part def PosixDirConstants {
+        doc /* Fixed POSIX directory entry limits matching DirectoryBTree.hpp. */
+        attribute kMaxNameBytes : Integer = 255;
+        attribute kDirEntryWireBytes : Integer = 320;
+        attribute kMaxDirectoryEntries : Integer = 64;
+    }
+
+    part def PosixExtentConstants {
+        doc /* Fixed inline payload and extent map caps matching FileExtentMap.hpp. */
+        attribute kMaxInlineBytes : Integer = 256;
+        attribute kMaxFileExtents : Integer = 64;
+    }
+
+    part def PosixPathConstants {
+        doc /* Fixed symlink hop and canonical path limits matching PathResolver.hpp. */
+        attribute kMaxSymlinkHops : Integer = 40;
+        attribute kMaxPathBytes : Integer = 256;
+    }
+
     part def IronDukeAbiBundle {
-        doc /* Wired ABI container uniting opcodes, disk, security, RAID, and CoW constants. */
+        doc /* Wired ABI container uniting opcodes, disk, security, RAID, CoW, and POSIX constants. */
         part ops : IronDukeOps;
         part geometry : DiskGeometryConstants;
         part transport : SectorTransportConstants;
@@ -116,6 +142,10 @@ package IronDukeAbiProtocol {
         part resilver : ResilverConstants;
         part btree : BTreeNodeConstants;
         part arcCache : ArcCacheConstants;
+        part posixInode : PosixInodeConstants;
+        part posixDir : PosixDirConstants;
+        part posixExtent : PosixExtentConstants;
+        part posixPath : PosixPathConstants;
     }
 
     part ironDukeAbi : IronDukeAbiBundle;
