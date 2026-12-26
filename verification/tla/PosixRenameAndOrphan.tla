@@ -78,10 +78,21 @@ DoneStutter ==
     /\ reclaimed
     /\ UNCHANGED vars
 
+FailedUnlink ==
+    /\ linkCount > 0
+    /\ UNCHANGED vars
+
+FailedRename(src, dst) ==
+    /\ src \in Dirs \ {Root}
+    /\ dst \in Dirs
+    /\ UNCHANGED vars
+
 Next ==
     \/ \E s, d \in Dirs : RenameDir(s, d)
+    \/ \E s, d \in Dirs : FailedRename(s, d)
     \/ OpenFile
     \/ UnlinkFile
+    \/ FailedUnlink
     \/ CloseFile
     \/ DoneStutter
 

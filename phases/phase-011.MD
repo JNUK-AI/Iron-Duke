@@ -12,7 +12,7 @@
 | Module | `ipc` (`include/ironduke/ipc/`) |
 | Prerequisite Phases | `006`, `008`, `009`, `010` |
 | Assigned Leaf Requirements | `REQ-ID-009-01`, `REQ-ID-009-02`, `REQ-ID-009-03`, `REQ-ID-009-04`, `REQ-ID-009-05` |
-| Status | `PLANNED` |
+| Status | `COMPLETED` |
 
 ## Objective
 

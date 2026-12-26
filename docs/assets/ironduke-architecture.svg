@@ -1,0 +1,204 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 650" width="1080" height="650" role="img" aria-label="Iron Duke 12-module acyclic architecture and deployment boundaries">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-navy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e4d7b"/>
+    </marker>
+    <filter id="shadow" x="-2%" y="-4%" width="104%" height="110%">
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <style>
+    .font-sans { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .title { font-size: 20px; font-weight: 700; fill: #0f2942; }
+    .subtitle { font-size: 12.5px; fill: #475569; }
+    .band-label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; fill: #64748b; }
+    .mod-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+    .mod-phase { font-size: 10px; font-weight: 700; fill: #ffffff; }
+    .mod-desc { font-size: 11px; fill: #334155; }
+    .top-title { font-size: 13px; font-weight: 700; fill: #ffffff; }
+    .top-desc { font-size: 11px; fill: #dbeafe; }
+    .edge { stroke: #475569; stroke-width: 1.5; fill: none; }
+    .edge-soft { stroke: #64748b; stroke-width: 1.3; stroke-dasharray: 4 3; fill: none; }
+  </style>
+
+  <!-- Outer card -->
+  <rect x="0" y="0" width="1080" height="650" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="0" y="0" width="1080" height="66" rx="14" fill="#0f2942"/>
+  <rect x="0" y="52" width="1080" height="14" fill="#0f2942"/>
+  <text x="28" y="31" class="font-sans title" style="fill:#ffffff">Iron Duke — Layered 12-Module Acyclic Architecture</text>
+  <text x="28" y="51" class="font-sans subtitle" style="fill:#cbd5e1">73 freestanding C++23 headers  ·  0 B host STL  ·  0 B VictoriOS Ring-0 TCB growth  ·  Strict topological DAG</text>
+  <rect x="878" y="19" width="174" height="28" rx="14" fill="#1e4d7b" stroke="#60a5fa" stroke-width="1"/>
+  <text x="965" y="37" text-anchor="middle" class="font-sans" style="font-size:11px;font-weight:700;fill:#f0f9ff">PHASES 001 – 012 COMPLETE</text>
+
+  <!-- Top Deployment Consumers -->
+  <text x="32" y="92" class="font-sans band-label">DEPLOYMENT TARGETS &amp; CONSUMERS</text>
+
+  <g filter="url(#shadow)">
+    <rect x="32" y="102" width="320" height="58" rx="8" fill="#1e4d7b"/>
+    <text x="48" y="124" class="font-sans top-title">VictoriOS Ring-3 (ironduke.elf)</text>
+    <text x="48" y="143" class="font-sans top-desc">VFS &amp; blk.elf IPC · 0 B Ring-0 TCB · 4-worker SMP</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="380" y="102" width="320" height="58" rx="8" fill="#0e7490"/>
+    <text x="396" y="124" class="font-sans top-title">VictoriOS UEFI Bootloader</text>
+    <text x="396" y="143" class="font-sans top-desc">Read-only Merkle loader · Boot Environment fallback</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="728" y="102" width="320" height="58" rx="8" fill="#334155"/>
+    <text x="744" y="124" class="font-sans top-title">Linux Host CLI (irondukectl)</text>
+    <text x="744" y="143" class="font-sans top-desc">Rootless mkfs · JSON / plain text · exit codes 0..4</text>
+  </g>
+
+  <!-- Connectors from deployment targets into core -->
+  <path d="M 192 160 L 192 198" class="edge" marker-end="url(#arrow-navy)"/>
+  <path d="M 540 160 L 540 182 L 290 182 L 290 366" class="edge-soft" marker-end="url(#arrow)"/>
+  <path d="M 888 160 L 888 198" class="edge" marker-end="url(#arrow-navy)"/>
+
+  <!-- Core boundary -->
+  <rect x="20" y="176" width="1040" height="454" rx="12" fill="#ffffff" stroke="#1e4d7b" stroke-width="1.6" stroke-dasharray="7 4"/>
+  <rect x="36" y="166" width="390" height="20" rx="4" fill="#f8fafc"/>
+  <text x="44" y="180" class="font-sans" style="font-size:10.5px;font-weight:700;letter-spacing:0.06em;fill:#1e4d7b">FREESTANDING C++23 CORE (include/ironduke/* · 0 B STL)</text>
+
+  <!-- Layer 5: Interface (ipc, cli) -->
+  <text x="40" y="205" class="font-sans band-label">INTERFACE LAYER</text>
+
+  <g filter="url(#shadow)">
+    <rect x="40" y="213" width="470" height="54" rx="8" fill="#eff6ff" stroke="#1e4d7b" stroke-width="1.4"/>
+    <rect x="52" y="224" width="38" height="18" rx="4" fill="#1e4d7b"/>
+    <text x="71" y="237" text-anchor="middle" class="font-mono mod-phase">011</text>
+    <text x="100" y="237" class="font-mono mod-title">ipc (5 headers)</text>
+    <text x="52" y="255" class="font-sans mod-desc">IronDukeOp wire bindings · 8192 B SharedIpcFrame · blk.elf adapter · SMP lifecycle</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="570" y="213" width="470" height="54" rx="8" fill="#f1f5f9" stroke="#334155" stroke-width="1.4"/>
+    <rect x="582" y="224" width="38" height="18" rx="4" fill="#334155"/>
+    <text x="601" y="237" text-anchor="middle" class="font-mono mod-phase">012</text>
+    <text x="630" y="237" class="font-mono mod-title">cli (5 headers)</text>
+    <text x="582" y="255" class="font-sans mod-desc">Command router · rootless tar formatter · accessible diagnostics · conformance</text>
+  </g>
+
+  <!-- cli depends on ipc -->
+  <path d="M 570 240 L 512 240" class="edge" marker-end="url(#arrow)"/>
+
+  <!-- Layer 4: AI & Workload Primitives (cas, workspace, meta) -->
+  <text x="40" y="292" class="font-sans band-label">AI &amp; WORKLOAD LAYER</text>
+
+  <g filter="url(#shadow)">
+    <rect x="40" y="300" width="320" height="56" rx="8" fill="#ecfeff" stroke="#0e7490" stroke-width="1.4"/>
+    <rect x="52" y="311" width="38" height="18" rx="4" fill="#0e7490"/>
+    <text x="71" y="324" text-anchor="middle" class="font-mono mod-phase">008</text>
+    <text x="100" y="324" class="font-mono mod-title">cas (5 headers)</text>
+    <text x="52" y="343" class="font-sans mod-desc">Opt-in CAS dedup · GGUF 4096 B align · 4 MB windows</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="380" y="300" width="320" height="56" rx="8" fill="#ecfeff" stroke="#0e7490" stroke-width="1.4"/>
+    <rect x="392" y="311" width="38" height="18" rx="4" fill="#0e7490"/>
+    <text x="411" y="324" text-anchor="middle" class="font-mono mod-phase">009</text>
+    <text x="440" y="324" class="font-mono mod-title">workspace (7 headers)</text>
+    <text x="392" y="343" class="font-sans mod-desc">Subvolumes · O(1) snapshots · send/recv · agents</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="720" y="300" width="320" height="56" rx="8" fill="#ecfeff" stroke="#0e7490" stroke-width="1.4"/>
+    <rect x="732" y="311" width="38" height="18" rx="4" fill="#0e7490"/>
+    <text x="751" y="324" text-anchor="middle" class="font-mono mod-phase">010</text>
+    <text x="780" y="324" class="font-mono mod-title">meta (6 headers)</text>
+    <text x="732" y="343" class="font-sans mod-desc">Provenance ledger · typed XATTR · Q15 vectors</text>
+  </g>
+
+  <!-- Vertical connectors: Interface -> AI layer -->
+  <path d="M 200 267 L 200 298" class="edge" marker-end="url(#arrow)"/>
+  <path d="M 430 267 L 430 282 L 540 282 L 540 298" class="edge" marker-end="url(#arrow)"/>
+  <path d="M 880 267 L 880 298" class="edge" marker-end="url(#arrow)"/>
+
+  <!-- Layer 3: Boot & Access Control -->
+  <text x="40" y="381" class="font-sans band-label">BOOT &amp; ACCESS CONTROL LAYER</text>
+
+  <g filter="url(#shadow)">
+    <rect x="40" y="389" width="470" height="56" rx="8" fill="#fffbeb" stroke="#b45309" stroke-width="1.4"/>
+    <rect x="52" y="400" width="38" height="18" rx="4" fill="#b45309"/>
+    <text x="71" y="413" text-anchor="middle" class="font-mono mod-phase">006</text>
+    <text x="100" y="413" class="font-mono mod-title">boot (5 headers)</text>
+    <text x="52" y="432" class="font-sans mod-desc">128-entry GPT locator · read-only UEFI reader · Boot Environments · handoff wire</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="570" y="389" width="470" height="56" rx="8" fill="#f0fdf4" stroke="#15803d" stroke-width="1.4"/>
+    <rect x="582" y="400" width="38" height="18" rx="4" fill="#15803d"/>
+    <text x="601" y="413" text-anchor="middle" class="font-mono mod-phase">007</text>
+    <text x="630" y="413" class="font-mono mod-title">access (6 headers)</text>
+    <text x="582" y="432" class="font-sans mod-desc">Keyed BLAKE3 badges · POSIX.1-2024 DAC · advisory locks · dual quotas</text>
+  </g>
+
+  <!-- Vertical connectors: AI layer -> access -->
+  <path d="M 200 356 L 200 370 L 700 370 L 700 387" class="edge" marker-end="url(#arrow)"/>
+  <path d="M 540 356 L 540 370 L 805 370 L 805 387" class="edge" marker-end="url(#arrow)"/>
+  <path d="M 880 356 L 880 387" class="edge" marker-end="url(#arrow)"/>
+
+  <!-- Layer 2: POSIX & CoW -->
+  <text x="40" y="470" class="font-sans band-label">FILESYSTEM &amp; COPY-ON-WRITE ENGINE</text>
+
+  <g filter="url(#shadow)">
+    <rect x="40" y="478" width="470" height="56" rx="8" fill="#f8fafc" stroke="#1e4d7b" stroke-width="1.5"/>
+    <rect x="52" y="489" width="38" height="18" rx="4" fill="#1e4d7b"/>
+    <text x="71" y="502" text-anchor="middle" class="font-mono mod-phase">005</text>
+    <text x="100" y="502" class="font-mono mod-title">posix (8 headers)</text>
+    <text x="52" y="521" class="font-sans mod-desc">Inodes · B+tree directories · inline &amp; sparse extents · portals · reflinks</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="570" y="478" width="470" height="56" rx="8" fill="#f8fafc" stroke="#1e4d7b" stroke-width="1.5"/>
+    <rect x="582" y="489" width="38" height="18" rx="4" fill="#1e4d7b"/>
+    <text x="601" y="502" text-anchor="middle" class="font-mono mod-phase">004</text>
+    <text x="630" y="502" class="font-mono mod-title">cow (6 headers)</text>
+    <text x="582" y="521" class="font-sans mod-desc">Shadow-paged B+trees · refcounted allocator · deferred frees · 4 MB ARC</text>
+  </g>
+
+  <!-- boot & access -> posix; posix -> cow -->
+  <path d="M 275 445 L 275 476" class="edge" marker-end="url(#arrow)"/>
+  <path d="M 805 445 L 805 460 L 380 460 L 380 476" class="edge" marker-end="url(#arrow)"/>
+  <path d="M 510 506 L 568 506" class="edge" marker-end="url(#arrow)"/>
+
+  <!-- Layer 1: Foundation (raid -> security -> disk) -->
+  <text x="40" y="558" class="font-sans band-label">STORAGE POOL, CRYPTOGRAPHY &amp; ON-DISK WIRE FOUNDATION</text>
+
+  <g filter="url(#shadow)">
+    <rect x="40" y="566" width="320" height="52" rx="8" fill="#0f2942"/>
+    <rect x="52" y="576" width="38" height="17" rx="4" fill="#38bdf8"/>
+    <text x="71" y="588" text-anchor="middle" class="font-mono" style="font-size:10px;font-weight:700;fill:#0f2942">003</text>
+    <text x="100" y="589" class="font-mono" style="font-size:12.5px;font-weight:700;fill:#ffffff">raid (6 headers)</text>
+    <text x="52" y="606" class="font-sans" style="font-size:10.5px;fill:#cbd5e1">VDEV pools · RAID-Z1..Z3 · resilvering</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="380" y="566" width="320" height="52" rx="8" fill="#0f2942"/>
+    <rect x="392" y="576" width="38" height="17" rx="4" fill="#38bdf8"/>
+    <text x="411" y="588" text-anchor="middle" class="font-mono" style="font-size:10px;font-weight:700;fill:#0f2942">002</text>
+    <text x="440" y="589" class="font-mono" style="font-size:12.5px;font-weight:700;fill:#ffffff">security (7 headers)</text>
+    <text x="392" y="606" class="font-sans" style="font-size:10.5px;fill:#cbd5e1">BLAKE3 · ChaCha20-Poly1305 · GF(256) RS</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="720" y="566" width="320" height="52" rx="8" fill="#0f2942"/>
+    <rect x="732" y="576" width="38" height="17" rx="4" fill="#38bdf8"/>
+    <text x="751" y="588" text-anchor="middle" class="font-mono" style="font-size:10px;font-weight:700;fill:#0f2942">001</text>
+    <text x="780" y="589" class="font-mono" style="font-size:12.5px;font-weight:700;fill:#ffffff">disk (7 headers)</text>
+    <text x="732" y="606" class="font-sans" style="font-size:10.5px;fill:#cbd5e1">4096 B geometry · 4-slot superblock ring</text>
+  </g>
+
+  <!-- cow -> raid; raid -> security -> disk -->
+  <path d="M 805 534 L 805 548 L 200 548 L 200 564" class="edge" marker-end="url(#arrow)"/>
+  <path d="M 360 592 L 378 592" class="edge" marker-end="url(#arrow)"/>
+  <path d="M 700 592 L 718 592" class="edge" marker-end="url(#arrow)"/>
+</svg>

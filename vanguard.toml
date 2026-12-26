@@ -19,13 +19,13 @@ inline_req_roots = ["include"]
 inline_req_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 satisfies_id_regex = "\\bREQ-ID-\\d{3}(?:-\\d{2})?\\b"
 module_path_regex = "(?:^|/)include/ironduke/([a-z0-9_]+)/"
-ratcheted_modules = ["disk", "security", "raid", "cow", "posix", "boot", "access", "cas", "workspace"]
+ratcheted_modules = ["disk", "security", "raid", "cow", "posix", "boot", "access", "cas", "workspace", "meta", "ipc", "cli"]
 strict_symbol_component_match = true
 strict_tcb_paths = true
 tcb_files = ["verification/TCB.md"]
 tcb_path_regex = "TCB_FILE:\\s*`([^`]+)`"
 normative_ref_fields = ["standard", "volume", "clause", "normType", "uri"]
-valid_planned_phases = ["Phase 10", "Phase 11", "Phase 12"]
+valid_planned_phases = []
 require_planned_evidence = true
 
 [granularity]
@@ -310,6 +310,82 @@ constexpr = ["kStreamHeaderWireBytes", "kStreamDeltaWireBytes", "kMaxStreamDelta
 kStreamHeaderWireBytes = "StreamHeaderWire"
 kStreamDeltaWireBytes = "StreamDeltaWire"
 
+[[abi.constants]]
+label = "MetaProvenanceWireConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "MetaProvenanceWireConstants"
+cpp_file = "include/ironduke/meta/ProvenanceRecordWire.hpp"
+constexpr = ["kProvenanceWireBytes"]
+
+[abi.constants.sizeof]
+kProvenanceWireBytes = "ProvenanceWire"
+
+[[abi.constants]]
+label = "MetaProvenanceLedgerConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "MetaProvenanceLedgerConstants"
+cpp_file = "include/ironduke/meta/ProvenanceLedger.hpp"
+constexpr = ["kMaxProvenanceRecords"]
+
+[[abi.constants]]
+label = "MetaAttrConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "MetaAttrConstants"
+cpp_file = "include/ironduke/meta/TypedAttributeCodec.hpp"
+constexpr = ["kMaxInlineAttrBytes", "kMaxSpilledAttrBytes", "kMaxAttrNameBytes"]
+
+[[abi.constants]]
+label = "MetaVectorQuantConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "MetaVectorQuantConstants"
+cpp_file = "include/ironduke/meta/VectorQuantiser.hpp"
+constexpr = ["kMinVectorDims", "kMaxVectorDims"]
+
+[[abi.constants]]
+label = "MetaVectorIndexConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "MetaVectorIndexConstants"
+cpp_file = "include/ironduke/meta/VectorSimilarityIndex.hpp"
+constexpr = ["kMaxCentroidBuckets", "kMaxVectorsPerBucket", "kMaxTopKResults"]
+
+[[abi.constants]]
+label = "IpcFrameConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "IpcFrameConstants"
+cpp_file = "include/ironduke/ipc/SharedBufferCodec.hpp"
+constexpr = ["kFrameBytes", "kPathBytes", "kPayloadBytes", "kCredsTailBytes"]
+
+[abi.constants.sizeof]
+kCredsTailBytes = "IpcCredentialsTail"
+
+[[abi.constants]]
+label = "IpcDispatcherConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "IpcDispatcherConstants"
+cpp_file = "include/ironduke/ipc/SmpServerDispatcher.hpp"
+constexpr = ["kMaxWorkers", "kMaxPendingRequests"]
+
+[[abi.constants]]
+label = "CliDiagConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "CliDiagConstants"
+cpp_file = "include/ironduke/cli/AccessibleDiagnostics.hpp"
+constexpr = ["kMaxDiagMessageBytes", "kMaxDiagOutputBytes"]
+
+[[abi.constants]]
+label = "CliFormatConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "CliFormatConstants"
+cpp_file = "include/ironduke/cli/VolumeFormatter.hpp"
+constexpr = ["kTarBlockBytes", "kMaxImportEntries"]
+
+[[abi.constants]]
+label = "CliConformanceConstants"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "CliConformanceConstants"
+cpp_file = "include/ironduke/cli/FaultConformanceRunner.hpp"
+constexpr = ["kConformanceCheckCount"]
+
 [proofs]
 smt_dirs = ["verification/smt"]
 tla_dirs = ["verification/tla"]
@@ -364,7 +440,7 @@ project_roots = ["include"]
 
 [[doxygen.ast_profiles]]
 name = "phase001"
-umbrella_header_dirs = ["include/ironduke/disk", "include/ironduke/security", "include/ironduke/raid", "include/ironduke/cow", "include/ironduke/posix", "include/ironduke/boot", "include/ironduke/access", "include/ironduke/cas", "include/ironduke/workspace"]
+umbrella_header_dirs = ["include/ironduke/disk", "include/ironduke/security", "include/ironduke/raid", "include/ironduke/cow", "include/ironduke/posix", "include/ironduke/boot", "include/ironduke/access", "include/ironduke/cas", "include/ironduke/workspace", "include/ironduke/meta", "include/ironduke/ipc", "include/ironduke/cli"]
 flags = ["-std=c++23", "-I{source_root}/include"]
 
 [ste100]
@@ -491,6 +567,24 @@ sources = ["tests/host/TestPhase009Workspace.cpp"]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 
+[[sanitisers.test_suites]]
+name = "ironduke_phase010_asan"
+sources = ["tests/host/TestPhase010Meta.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+
+[[sanitisers.test_suites]]
+name = "ironduke_phase011_asan"
+sources = ["tests/host/TestPhase011Ipc.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+
+[[sanitisers.test_suites]]
+name = "ironduke_phase012_asan"
+sources = ["tests/host/TestPhase012Cli.cpp"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+flags = ["-std=c++23", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+
 [[sanitisers.fuzz_targets]]
 name = "fuzz_superblock_wire"
 source = "tests/fuzz/FuzzSuperblockWire.cpp"
@@ -544,6 +638,24 @@ name = "fuzz_snapshot_stream"
 source = "tests/fuzz/FuzzSnapshotStream.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=2176", "-seed=61", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_meta_wire_and_vectors"
+source = "tests/fuzz/FuzzMetaWireAndVectors.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=512", "-seed=67", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_ipc_frames"
+source = "tests/fuzz/FuzzIpcFrames.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=8192", "-seed=71", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_cli_args_and_tar"
+source = "tests/fuzz/FuzzCliArgsAndTar.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=2048", "-seed=79", "-timeout=5"]
 
 [testing]
 profile = "full"
@@ -942,17 +1054,175 @@ cmd = ["{build_dir}/ironduke_phase009_tests", "--gtest_filter=*Phase009Fault*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
 tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
-[[testing.waivers]]
+[[testing.gates]]
+id = "unit_meta"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase010_tests", "--gtest_filter=*Phase010Unit*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "integration_meta_lineage"
+category = "integration"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase010_tests", "--gtest_filter=*Phase010Integration*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "system_meta_retrieval"
+category = "system"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase010_tests", "--gtest_filter=*Phase010System*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "perf_meta_topk"
+category = "performance"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase010_tests", "--gtest_filter=*Phase010Perf*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+max_rss_kb = 65536
+
+[[testing.gates]]
+id = "security_meta_acl"
+category = "security"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase010_tests", "--gtest_filter=*Phase010Security*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "resilience_meta_chain"
+category = "resilience"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase010_tests", "--gtest_filter=*Phase010Fault*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "unit_ipc"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase011_tests", "--gtest_filter=*Phase011Unit*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "integration_ipc_loopback"
+category = "integration"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase011_tests", "--gtest_filter=*Phase011Integration*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "system_ipc_restart"
+category = "system"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase011_tests", "--gtest_filter=*Phase011System*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "perf_ipc_smp4"
+category = "performance"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase011_tests", "--gtest_filter=*Phase011Perf*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+max_rss_kb = 65536
+
+[[testing.gates]]
+id = "security_ipc_creds"
+category = "security"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase011_tests", "--gtest_filter=*Phase011Security*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "resilience_ipc_blk_fault"
+category = "resilience"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase011_tests", "--gtest_filter=*Phase011Fault*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "unit_cli"
+category = "unit"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase012_tests", "--gtest_filter=*Phase012Unit*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "smoke_cli_help_version"
 category = "smoke"
-rationale = "Deferred to Phase 012 when irondukectl CLI binary and boot image formatter land."
+driver = "command"
+cmd = ["{build_dir}/irondukectl", "--version"]
+stdout_regex = "MIT License"
 
-[[testing.waivers]]
+[[testing.gates]]
+id = "usability_cli_ux"
 category = "usability"
-rationale = "Deferred to Phase 012 when irondukectl operator diagnostics and exit codes land."
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase012_tests", "--gtest_filter=*Phase012Usability*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
-[[testing.waivers]]
+[[testing.gates]]
+id = "accessibility_cli_monochrome"
 category = "accessibility"
-rationale = "Deferred to Phase 012 when plain-text monochrome CLI diagnostics land."
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase012_tests", "--gtest_filter=*Phase012A11y*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "integration_cli_tar_image"
+category = "integration"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase012_tests", "--gtest_filter=*Phase012Integration*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "system_cli_conformance"
+category = "system"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase012_tests", "--gtest_filter=*Phase012System*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "perf_cli_conformance_rss"
+category = "performance"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase012_tests", "--gtest_filter=*Phase012Perf*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+max_rss_kb = 65536
+
+[[testing.gates]]
+id = "security_cli_tamper"
+category = "security"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase012_tests", "--gtest_filter=*Phase012Security*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
+
+[[testing.gates]]
+id = "resilience_cli_faults"
+category = "resilience"
+driver = "command"
+cmd = ["{build_dir}/ironduke_phase012_tests", "--gtest_filter=*Phase012Fault*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests?"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests?"
 
 [hooks]
 build_dir = "build"

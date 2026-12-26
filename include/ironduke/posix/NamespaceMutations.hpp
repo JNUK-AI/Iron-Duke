@@ -225,7 +225,16 @@ struct MutableNamespace {
     if ((ns.inodes[tSlot].inode.kind == PosixNodeKind::Directory) && (ns.dirs[tSlot].count > 0U)) {
         return MutationStatus::NotEmpty;
     }
-    (void)removeDirEntry(ns.dirs[pSlot], name, nameLen, nullptr);
+    const DirStatus rrc = removeDirEntry(ns.dirs[pSlot], name, nameLen, nullptr);
+    if (rrc != DirStatus::Ok) {
+        if (rrc == DirStatus::NotFound) {
+            return MutationStatus::NotFound;
+        }
+        if (rrc == DirStatus::DirectoryFull) {
+            return MutationStatus::TableFull;
+        }
+        return MutationStatus::InvalidArgs;
+    }
     if (ns.inodes[tSlot].inode.kind == PosixNodeKind::Directory) {
         ns.inodes[tSlot].inode.linkCount = 0ULL;
         ns.inodes[pSlot].inode.linkCount -= (ns.inodes[pSlot].inode.linkCount > 0ULL) ? 1ULL : 0ULL;
@@ -282,11 +291,15 @@ struct MutableNamespace {
     if (lookupDirEntry(ns.dirs[sSlot], srcName, sLen, moved) != DirStatus::Ok) {
         return MutationStatus::NotFound;
     }
+    if (!isValidEntryName(dstName, dLen)) {
+        return MutationStatus::InvalidArgs;
+    }
     if ((moved.kind == PosixNodeKind::Directory) && isDirectoryAncestor(ns, moved.targetInode, dstDir)) {
         return MutationStatus::CycleDetected;
     }
     DirEntry collide { };
     const bool hasDst = (lookupDirEntry(ns.dirs[dSlot], dstName, dLen, collide) == DirStatus::Ok);
+    size_t cSlot      = kMaxMutableNodes;
     if (hasDst) {
         if (collide.targetInode.value == moved.targetInode.value) {
             return MutationStatus::Ok;
@@ -294,37 +307,308 @@ struct MutableNamespace {
         if ((collide.kind == PosixNodeKind::Directory) != (moved.kind == PosixNodeKind::Directory)) {
             return MutationStatus::InvalidArgs;
         }
-        const size_t cSlot = findInodeSlot(ns, collide.targetInode);
+        cSlot = findInodeSlot(ns, collide.targetInode);
         if ((cSlot != kMaxMutableNodes) && (collide.kind == PosixNodeKind::Directory) && (ns.dirs[cSlot].count > 0U)) {
             return MutationStatus::NotEmpty;
         }
-        if (removeDirEntry(ns.dirs[dSlot], dstName, dLen, nullptr) != DirStatus::Ok) {
+    }
+    auto mapDirErr = [](DirStatus drc) constexpr noexcept -> MutationStatus {
+        if (drc == DirStatus::NotFound) {
             return MutationStatus::NotFound;
         }
-        if (cSlot != kMaxMutableNodes) {
-            if (collide.kind == PosixNodeKind::Directory) {
-                ns.inodes[cSlot].inode.linkCount = 0ULL;
-                ns.inodes[dSlot].inode.linkCount -= (ns.inodes[dSlot].inode.linkCount > 0ULL) ? 1ULL : 0ULL;
-            } else if (ns.inodes[cSlot].inode.linkCount > 0ULL) {
-                ns.inodes[cSlot].inode.linkCount -= 1ULL;
-            } else {
-                // Keep zero link count unchanged.
+        if (drc == DirStatus::DirectoryFull) {
+            return MutationStatus::TableFull;
+        }
+        if (drc == DirStatus::AlreadyExists) {
+            return MutationStatus::AlreadyExists;
+        }
+        return MutationStatus::InvalidArgs;
+    };
+    const bool sameDir   = (sSlot == dSlot);
+    const bool sShadow   = (ns.dirs[sSlot].shadowCtx != nullptr);
+    const bool dShadow   = (ns.dirs[dSlot].shadowCtx != nullptr);
+    const bool anyShadow = sShadow || dShadow;
+    if (!dShadow && !hasDst && (!sameDir || sShadow) && (ns.dirs[dSlot].count >= kMaxDirectoryEntries)) {
+        return MutationStatus::TableFull;
+    }
+    cow::ShadowMutationContext* const origDCtx = ns.dirs[dSlot].shadowCtx;
+    cow::ShadowMutationContext* const origSCtx = ns.dirs[sSlot].shadowCtx;
+    cow::ShadowTreeRoot stagedDRoot            = ns.dirs[dSlot].btreeRoot;
+    size_t stagedDCount                        = ns.dirs[dSlot].count;
+    cow::ShadowTreeRoot stagedSRoot            = ns.dirs[sSlot].btreeRoot;
+    size_t stagedSCount                        = ns.dirs[sSlot].count;
+    cow::ShadowMutationContext stagedDCtx { };
+    cow::ShadowMutationContext stagedSCtx { };
+    cow::TransactionBatch batchD { };
+    cow::TransactionBatch batchS { };
+    bool ownsBatchD = false;
+    bool ownsBatchS = false;
+    bool prevOccD[cow::kMaxShadowStoreBlocks] { };
+    bool prevOccS[cow::kMaxShadowStoreBlocks] { };
+    bool snapD = false;
+    bool snapS = false;
+    if (dShadow) {
+        if ((origDCtx->store == nullptr) || (origDCtx->allocator == nullptr)) {
+            return MutationStatus::InvalidArgs;
+        }
+        stagedDCtx = *origDCtx;
+        if (origDCtx->batch == nullptr) {
+            if ((origDCtx->nextGeneration == 0ULL)
+                || (cow::beginBatch(batchD, origDCtx->nextGeneration - 1ULL, stagedDRoot.blockIdx)
+                    != cow::BatchStatus::Ok)) {
+                return MutationStatus::InvalidArgs;
             }
-            if (ns.inodes[cSlot].inode.linkCount == 0ULL) {
-                ns.inodes[cSlot].orphanPending = (ns.inodes[cSlot].openDescriptors > 0U);
-                ns.inodes[cSlot].active        = ns.inodes[cSlot].orphanPending;
+            stagedDCtx.batch = &batchD;
+            ownsBatchD       = true;
+            if (origDCtx->store->deviceWrite == nullptr) {
+                for (size_t i = 0U; i < cow::kMaxShadowStoreBlocks; ++i) {
+                    prevOccD[i] = origDCtx->store->occupied[i];
+                }
+                snapD = true;
             }
         }
     }
-    if (insertDirEntry(ns.dirs[dSlot], dstName, dLen, moved.targetInode, moved.kind) != DirStatus::Ok) {
-        return MutationStatus::InvalidArgs;
+    if (sShadow && !sameDir) {
+        if ((origSCtx->store == nullptr) || (origSCtx->allocator == nullptr)) {
+            if (ownsBatchD) {
+                (void)cow::abortBatch(batchD, *origDCtx->allocator);
+            }
+            return MutationStatus::InvalidArgs;
+        }
+        stagedSCtx = *origSCtx;
+        if (dShadow && ownsBatchD && (origSCtx->allocator == origDCtx->allocator)) {
+            stagedSCtx.batch = &batchD;
+        } else if (origSCtx->batch == nullptr) {
+            if ((origSCtx->nextGeneration == 0ULL)
+                || (cow::beginBatch(batchS, origSCtx->nextGeneration - 1ULL, stagedSRoot.blockIdx)
+                    != cow::BatchStatus::Ok)) {
+                if (ownsBatchD) {
+                    (void)cow::abortBatch(batchD, *origDCtx->allocator);
+                }
+                return MutationStatus::InvalidArgs;
+            }
+            stagedSCtx.batch = &batchS;
+            ownsBatchS       = true;
+        } else {
+            // Reuse caller-supplied batch on source directory.
+        }
+        if ((origSCtx->store->deviceWrite == nullptr) && (!snapD || (origSCtx->store != origDCtx->store))) {
+            for (size_t i = 0U; i < cow::kMaxShadowStoreBlocks; ++i) {
+                prevOccS[i] = origSCtx->store->occupied[i];
+            }
+            snapS = true;
+        }
     }
-    (void)removeDirEntry(ns.dirs[sSlot], srcName, sLen, nullptr);
+    auto makeNameKey = [](const char* name, size_t len, cow::BTreeKey& outKey, security::Digest256& outDig) noexcept {
+        uint8_t buf[kMaxNameBytes] { };
+        for (size_t i = 0U; i < len; ++i) {
+            buf[i] = static_cast<uint8_t>(name[i]);
+        }
+        outDig      = security::hashBytes(buf, len);
+        uint64_t lo = 0ULL;
+        uint64_t hi = 0ULL;
+        for (size_t b = 0U; b < 8U; ++b) {
+            lo = lo | (static_cast<uint64_t>(outDig.bytes[b]) << (b * 8U));
+            hi = hi | (static_cast<uint64_t>(outDig.bytes[8U + b]) << (b * 8U));
+        }
+        outKey = cow::BTreeKey { hi, lo };
+    };
+    auto mapTreeErr = [](cow::TreeStatus trc) constexpr noexcept -> DirStatus {
+        if (trc == cow::TreeStatus::NotFound) {
+            return DirStatus::NotFound;
+        }
+        if (trc == cow::TreeStatus::OutOfSpace) {
+            return DirStatus::DirectoryFull;
+        }
+        return DirStatus::CorruptWire;
+    };
+    auto shadowRemove = [&](cow::ShadowMutationContext& sctx, cow::ShadowTreeRoot& root, size_t& cnt, const char* name,
+                            size_t len) noexcept -> DirStatus {
+        cow::BTreeKey bKey { };
+        security::Digest256 dig { };
+        makeNameKey(name, len, bKey, dig);
+        cow::ShadowTreeRoot nextRoot { };
+        const cow::TreeStatus trc = cow::removeShadow(sctx, root, bKey, nextRoot);
+        if (trc != cow::TreeStatus::Ok) {
+            return mapTreeErr(trc);
+        }
+        root = nextRoot;
+        --cnt;
+        return DirStatus::Ok;
+    };
+    auto shadowInsert = [&](cow::ShadowMutationContext& sctx, cow::ShadowTreeRoot& root, size_t& cnt, const char* name,
+                            size_t len) noexcept -> DirStatus {
+        cow::BTreeKey bKey { };
+        security::Digest256 dig { };
+        makeNameKey(name, len, bKey, dig);
+        cow::BTreeChildPtr existing { };
+        if (cow::lookup(*sctx.store, root, bKey, existing) == cow::TreeStatus::Ok) {
+            return DirStatus::AlreadyExists;
+        }
+        const uint64_t meta = (static_cast<uint64_t>(moved.kind) << 8U) | static_cast<uint64_t>(len);
+        cow::ShadowTreeRoot nextRoot { };
+        const cow::TreeStatus trc
+            = cow::insertShadow(sctx, root, { bKey, { moved.targetInode.value, meta, dig } }, nextRoot);
+        if (trc != cow::TreeStatus::Ok) {
+            return (trc == cow::TreeStatus::CorruptNode) ? DirStatus::CorruptWire : DirStatus::DirectoryFull;
+        }
+        root = nextRoot;
+        ++cnt;
+        return DirStatus::Ok;
+    };
+    auto restoreRam = [](cow::ShadowBlockStore* store, const bool (&prevOcc)[cow::kMaxShadowStoreBlocks]) noexcept {
+        for (size_t i = 0U; i < cow::kMaxShadowStoreBlocks; ++i) {
+            if (!prevOcc[i] && store->occupied[i]) {
+                store->occupied[i]     = false;
+                store->blockIndices[i] = 0ULL;
+                --store->count;
+            }
+        }
+    };
+    auto abortAll = [&]() noexcept {
+        if (snapS) {
+            restoreRam(origSCtx->store, prevOccS);
+        }
+        if (snapD) {
+            restoreRam(origDCtx->store, prevOccD);
+        }
+        if (ownsBatchS) {
+            (void)cow::abortBatch(batchS, *origSCtx->allocator);
+        }
+        if (ownsBatchD) {
+            (void)cow::abortBatch(batchD, *origDCtx->allocator);
+        }
+    };
+    auto reclaimTemp
+        = [](cow::ExtentAllocator& alloc, cow::ShadowBlockStore* store, const cow::ExtentRange& r) noexcept {
+              for (size_t j = 0U; j < alloc.entryCount; ++j) {
+                  const bool match = alloc.entries[j].active && (alloc.entries[j].range.startBlock == r.startBlock)
+                      && (alloc.entries[j].range.blockCount == r.blockCount) && (alloc.entries[j].refCount == 1ULL);
+                  if (!match) {
+                      continue;
+                  }
+                  if ((r.startBlock + r.blockCount) == alloc.nextFreeBlock) {
+                      alloc.nextFreeBlock = r.startBlock;
+                      --alloc.entryCount;
+                      alloc.entries[j]                = alloc.entries[alloc.entryCount];
+                      alloc.entries[alloc.entryCount] = cow::ExtentRefEntry { };
+                  } else {
+                      alloc.entries[j].active           = false;
+                      alloc.entries[j].quarantined      = false;
+                      alloc.entries[j].refCount         = 0ULL;
+                      alloc.entries[j].retireGeneration = 0ULL;
+                  }
+                  break;
+              }
+              if (store->deviceWrite != nullptr) {
+                  return;
+              }
+              for (size_t s = 0U; s < cow::kMaxShadowStoreBlocks; ++s) {
+                  if (store->occupied[s] && (store->blockIndices[s] == r.startBlock)) {
+                      store->occupied[s]     = false;
+                      store->blockIndices[s] = 0ULL;
+                      --store->count;
+                      break;
+                  }
+              }
+          };
+    auto finaliseBatch = [&](cow::TransactionBatch& batch, cow::ShadowMutationContext* origCtx) noexcept {
+        for (size_t i = 0U; i < batch.retireCount; ++i) {
+            const cow::ExtentRange r = batch.stagedRetires[i];
+            bool isTemp              = false;
+            for (size_t k = 0U; k < batch.allocCount; ++k) {
+                if ((batch.stagedAllocs[k].range.startBlock == r.startBlock)
+                    && (batch.stagedAllocs[k].range.blockCount == r.blockCount)) {
+                    isTemp = true;
+                    break;
+                }
+            }
+            if (isTemp) {
+                reclaimTemp(*origCtx->allocator, origCtx->store, r);
+            } else if (origCtx->retireReplacedNodes) {
+                (void)cow::releaseExtent(*origCtx->allocator, r, batch.targetGeneration);
+            } else {
+                // Retain replaced nodes when automatic retirement is disabled.
+            }
+        }
+        batch.state = cow::BatchState::Committed;
+    };
+    if (!anyShadow && sameDir && !hasDst) {
+        const DirStatus rmSrc = removeDirEntry(ns.dirs[sSlot], srcName, sLen, nullptr);
+        if (rmSrc != DirStatus::Ok) {
+            return mapDirErr(rmSrc);
+        }
+        const DirStatus insDst = insertDirEntry(ns.dirs[dSlot], dstName, dLen, moved.targetInode, moved.kind);
+        if (insDst != DirStatus::Ok) {
+            (void)insertDirEntry(ns.dirs[sSlot], srcName, sLen, moved.targetInode, moved.kind);
+            return mapDirErr(insDst);
+        }
+    } else {
+        if (hasDst) {
+            const DirStatus rmDst = dShadow ? shadowRemove(stagedDCtx, stagedDRoot, stagedDCount, dstName, dLen)
+                                            : removeDirEntry(ns.dirs[dSlot], dstName, dLen, nullptr);
+            if (rmDst != DirStatus::Ok) {
+                abortAll();
+                return mapDirErr(rmDst);
+            }
+        }
+        const DirStatus insDst = dShadow ? shadowInsert(stagedDCtx, stagedDRoot, stagedDCount, dstName, dLen)
+                                         : insertDirEntry(ns.dirs[dSlot], dstName, dLen, moved.targetInode, moved.kind);
+        if (insDst != DirStatus::Ok) {
+            if (!dShadow && hasDst) {
+                (void)insertDirEntry(ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind);
+            }
+            abortAll();
+            return mapDirErr(insDst);
+        }
+        const DirStatus rmSrc = !sShadow
+            ? removeDirEntry(ns.dirs[sSlot], srcName, sLen, nullptr)
+            : (sameDir ? shadowRemove(stagedDCtx, stagedDRoot, stagedDCount, srcName, sLen)
+                       : shadowRemove(stagedSCtx, stagedSRoot, stagedSCount, srcName, sLen));
+        if (rmSrc != DirStatus::Ok) {
+            if (!dShadow) {
+                (void)removeDirEntry(ns.dirs[dSlot], dstName, dLen, nullptr);
+                if (hasDst) {
+                    (void)insertDirEntry(ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind);
+                }
+            }
+            abortAll();
+            return mapDirErr(rmSrc);
+        }
+    }
+    if (ownsBatchS) {
+        finaliseBatch(batchS, origSCtx);
+    }
+    if (ownsBatchD) {
+        finaliseBatch(batchD, origDCtx);
+    }
+    if (dShadow) {
+        ns.dirs[dSlot].btreeRoot = stagedDRoot;
+        ns.dirs[dSlot].count     = stagedDCount;
+    }
+    if (sShadow && !sameDir) {
+        ns.dirs[sSlot].btreeRoot = stagedSRoot;
+        ns.dirs[sSlot].count     = stagedSCount;
+    }
+    if (hasDst && (cSlot != kMaxMutableNodes)) {
+        if (collide.kind == PosixNodeKind::Directory) {
+            ns.inodes[cSlot].inode.linkCount = 0ULL;
+            ns.inodes[dSlot].inode.linkCount -= (ns.inodes[dSlot].inode.linkCount > 0ULL) ? 1ULL : 0ULL;
+        } else if (ns.inodes[cSlot].inode.linkCount > 0ULL) {
+            ns.inodes[cSlot].inode.linkCount -= 1ULL;
+        } else {
+            // Keep zero link count unchanged.
+        }
+        if (ns.inodes[cSlot].inode.linkCount == 0ULL) {
+            ns.inodes[cSlot].orphanPending = (ns.inodes[cSlot].openDescriptors > 0U);
+            ns.inodes[cSlot].active        = ns.inodes[cSlot].orphanPending;
+        }
+    }
     const size_t mSlot = findInodeSlot(ns, moved.targetInode);
     if (mSlot != kMaxMutableNodes) {
         ns.inodes[mSlot].parentDir = dstDir;
     }
-    if ((moved.kind == PosixNodeKind::Directory) && (sSlot != dSlot)) {
+    if ((moved.kind == PosixNodeKind::Directory) && !sameDir) {
         ns.inodes[sSlot].inode.linkCount -= (ns.inodes[sSlot].inode.linkCount > 0ULL) ? 1ULL : 0ULL;
         ns.inodes[dSlot].inode.linkCount += 1ULL;
     }

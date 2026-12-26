@@ -1,5 +1,7 @@
 #include "ironduke/cow/ExtentAllocator.hpp"
 #include "ironduke/cow/SubvolumeRootTree.hpp"
+#include "ironduke/disk/CheckpointCommitter.hpp"
+#include "ironduke/disk/MountRecovery.hpp"
 #include "ironduke/posix/DirectoryBTree.hpp"
 #include "ironduke/posix/FileExtentMap.hpp"
 #include "ironduke/posix/FileStreamIo.hpp"
@@ -317,17 +319,19 @@ TEST(Phase005Unit, FileExtentMapInlineSparseHolesAndStreamIo)
     FileExtentMap smap { };
     ASSERT_EQ(pwriteStream(ctx, small, smap, 0ULL, msg, 8U, t1).status, StreamStatus::Ok);
     EXPECT_TRUE(smap.isInline);
-    ASSERT_EQ(truncateStream(small, smap, 4ULL, t2).status, StreamStatus::Ok);
+    ASSERT_EQ(truncateStream(ctx, small, smap, 4ULL, t2).status, StreamStatus::Ok);
     EXPECT_EQ(small.byteLength, 4ULL);
-    ASSERT_EQ(truncateStream(inode, map, 100ULL, t2).status, StreamStatus::Ok);
+    ctx.nextGeneration = 3ULL;
+    ASSERT_EQ(truncateStream(ctx, inode, map, 100ULL, t2).status, StreamStatus::Ok);
     EXPECT_EQ(map.extentCount, 1U);
-    ASSERT_EQ(truncateStream(inode, map, 0ULL, t2).status, StreamStatus::Ok);
+    ctx.nextGeneration = 4ULL;
+    ASSERT_EQ(truncateStream(ctx, inode, map, 0ULL, t2).status, StreamStatus::Ok);
     EXPECT_EQ(map.extentCount, 0U);
 
     // Growing an empty inline file past 256 B switches cleanly out of inline mode.
     InodeRecord emptyFile = makeRegularInode(7ULL, 1ULL);
     FileExtentMap emap { };
-    ASSERT_EQ(truncateStream(emptyFile, emap, 1024ULL, t2).status, StreamStatus::Ok);
+    ASSERT_EQ(truncateStream(ctx, emptyFile, emap, 1024ULL, t2).status, StreamStatus::Ok);
     EXPECT_FALSE(emap.isInline);
     EXPECT_FALSE(emptyFile.hasInlineData);
 
@@ -369,7 +373,7 @@ TEST(Phase005Unit, FileExtentMapInlineSparseHolesAndStreamIo)
     // Reject non-regular inodes and invalid extent binds.
     InodeRecord dirNode = makeRegularInode(9ULL, 1ULL);
     dirNode.kind        = PosixNodeKind::Directory;
-    EXPECT_EQ(truncateStream(dirNode, map, 0ULL, t1).status, StreamStatus::NotRegularFile);
+    EXPECT_EQ(truncateStream(ctx, dirNode, map, 0ULL, t1).status, StreamStatus::NotRegularFile);
     EXPECT_EQ(preadStream(*pool, dirNode, map, 0ULL, out, 1U, t1).status, StreamStatus::NotRegularFile);
     EXPECT_EQ(pwriteStream(ctx, dirNode, map, 0ULL, msg, 1U, t1).status, StreamStatus::NotRegularFile);
     EXPECT_EQ(bindBlockExtent(map, 0ULL, { 18ULL, 0ULL }, false), ExtentMapStatus::InvalidArgs);
@@ -777,6 +781,1104 @@ TEST(Phase005Integration, ShadowBTreeDirectory64BitPortalAndAtomicRename)
     InodeId d3 { };
     ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "d3", 2U, PosixNodeKind::Directory, d3), MutationStatus::Ok);
     EXPECT_EQ(renameEntry(*ns, InodeId { 1ULL }, "d3", InodeId { 1ULL }, "d2"), MutationStatus::NotEmpty);
+}
+
+struct FaultingRamDisk {
+    std::vector<BlockBuffer> blocks;
+    size_t writeCalls { 0U };
+    size_t failOnWriteCall { 0U };
+    size_t faultsFired { 0U };
+
+    bool readBlock(uint64_t idx, BlockBuffer& dst) const noexcept
+    {
+        if (idx >= blocks.size()) {
+            return false;
+        }
+        dst = blocks[idx];
+        return true;
+    }
+
+    bool writeBlock(uint64_t idx, const BlockBuffer& src) noexcept
+    {
+        if (idx >= blocks.size()) {
+            return false;
+        }
+        ++writeCalls;
+        if ((failOnWriteCall != 0U) && (writeCalls == failOnWriteCall)) {
+            ++faultsFired;
+            return false;
+        }
+        blocks[idx] = src;
+        return true;
+    }
+
+    void resetCounters() noexcept
+    {
+        writeCalls      = 0U;
+        failOnWriteCall = 0U;
+        faultsFired     = 0U;
+    }
+};
+
+struct ShadowDirFixture {
+    std::unique_ptr<FaultingRamDisk> ram;
+    std::unique_ptr<ironduke::cow::ShadowBlockStore> store;
+    ExtentAllocator alloc { };
+    ironduke::cow::ShadowMutationContext ctx { };
+    std::unique_ptr<MutableNamespace> ns;
+
+    ShadowDirFixture()
+        : ram(std::make_unique<FaultingRamDisk>())
+        , store(std::make_unique<ironduke::cow::ShadowBlockStore>())
+        , ns(std::make_unique<MutableNamespace>())
+    {
+        ram->blocks.resize(4096U);
+        store->deviceCtx  = ram.get();
+        store->deviceRead = [](void* c, uint64_t idx, BlockBuffer& dst) noexcept -> bool {
+            return static_cast<FaultingRamDisk*>(c)->readBlock(idx, dst);
+        };
+        store->deviceWrite = [](void* c, uint64_t idx, const BlockBuffer& src) noexcept -> bool {
+            return static_cast<FaultingRamDisk*>(c)->writeBlock(idx, src);
+        };
+        EXPECT_EQ(initExtentAllocator(alloc, 4096ULL, 0ULL), AllocStatus::Ok);
+        ctx.store               = store.get();
+        ctx.allocator           = &alloc;
+        ctx.committedGeneration = 0ULL;
+        ctx.nextGeneration      = 1ULL;
+        ctx.batch               = nullptr;
+        ctx.retireReplacedNodes = true;
+        initRootNamespace(*ns, 1ULL);
+        ns->dirs[0].shadowCtx = &ctx;
+    }
+};
+
+TEST(Phase005Fault, FailedUnlinkPreservesInodeAndCounts)
+{
+    enum class CaseKind : uint8_t { LastLink, SecondHardLink, OpenDescriptor, EmptyDirectory };
+    const CaseKind cases[4] = {
+        CaseKind::LastLink,
+        CaseKind::SecondHardLink,
+        CaseKind::OpenDescriptor,
+        CaseKind::EmptyDirectory,
+    };
+
+    for (CaseKind kind : cases) {
+        auto setup = [&](ShadowDirFixture& fx, InodeId& outTarget, const char*& outName, size_t& outLen) {
+            InodeId anchor { };
+            ASSERT_EQ(
+                createNode(*fx.ns, InodeId { 1ULL }, "anchor", 6U, PosixNodeKind::Regular, anchor), MutationStatus::Ok);
+            if (kind == CaseKind::EmptyDirectory) {
+                outName = "emptyDir";
+                outLen  = 8U;
+                ASSERT_EQ(createNode(*fx.ns, InodeId { 1ULL }, outName, outLen, PosixNodeKind::Directory, outTarget),
+                    MutationStatus::Ok);
+                return;
+            }
+            outName = "target";
+            outLen  = 6U;
+            ASSERT_EQ(createNode(*fx.ns, InodeId { 1ULL }, outName, outLen, PosixNodeKind::Regular, outTarget),
+                MutationStatus::Ok);
+            const size_t tSlot = findInodeSlot(*fx.ns, outTarget);
+            ASSERT_LT(tSlot, ironduke::posix::kMaxMutableNodes);
+            if (kind == CaseKind::SecondHardLink) {
+                ASSERT_EQ(linkNode(*fx.ns, InodeId { 1ULL }, "alias", 5U, outTarget), MutationStatus::Ok);
+            } else if (kind == CaseKind::OpenDescriptor) {
+                fx.ns->inodes[tSlot].openDescriptors = 1U;
+            }
+        };
+
+        // Pass 0: count write calls on a clean unlink.
+        size_t totalWrites = 0U;
+        {
+            ShadowDirFixture fx;
+            InodeId target { };
+            const char* name = nullptr;
+            size_t len       = 0U;
+            setup(fx, target, name, len);
+            fx.ram->resetCounters();
+            ASSERT_EQ(unlinkEntry(*fx.ns, InodeId { 1ULL }, name, len), MutationStatus::Ok);
+            totalWrites = fx.ram->writeCalls;
+            ASSERT_GT(totalWrites, 0U);
+        }
+
+        // Fail at each write call N in 1..totalWrites from a fresh fixture.
+        for (size_t failAt = 1U; failAt <= totalWrites; ++failAt) {
+            ShadowDirFixture fx;
+            InodeId target { };
+            const char* name = nullptr;
+            size_t len       = 0U;
+            setup(fx, target, name, len);
+            const size_t tSlot          = findInodeSlot(*fx.ns, target);
+            const uint64_t tLinksBefore = fx.ns->inodes[tSlot].inode.linkCount;
+            const bool tActiveBefore    = fx.ns->inodes[tSlot].active;
+            const bool tOrphanBefore    = fx.ns->inodes[tSlot].orphanPending;
+            const uint64_t pLinksBefore = fx.ns->inodes[0].inode.linkCount;
+            const size_t dirCountBefore = fx.ns->dirs[0].count;
+
+            fx.ram->resetCounters();
+            fx.ram->failOnWriteCall = failAt;
+            const MutationStatus rc = unlinkEntry(*fx.ns, InodeId { 1ULL }, name, len);
+            EXPECT_EQ(fx.ram->faultsFired, 1U);
+            EXPECT_NE(rc, MutationStatus::Ok);
+
+            // Name must still resolve to the same live inode with unchanged counts.
+            DirEntry resolved { };
+            ASSERT_EQ(lookupDirEntry(fx.ns->dirs[0], name, len, resolved), DirStatus::Ok);
+            EXPECT_EQ(resolved.targetInode.value, target.value);
+            EXPECT_EQ(findInodeSlot(*fx.ns, target), tSlot);
+            EXPECT_EQ(fx.ns->inodes[tSlot].active, tActiveBefore);
+            EXPECT_EQ(fx.ns->inodes[tSlot].orphanPending, tOrphanBefore);
+            EXPECT_EQ(fx.ns->inodes[tSlot].inode.linkCount, tLinksBefore);
+            EXPECT_EQ(fx.ns->inodes[0].inode.linkCount, pLinksBefore);
+            EXPECT_EQ(fx.ns->dirs[0].count, dirCountBefore);
+
+            // Retry cleanly and verify exactly one decrement or deferred orphan reclamation.
+            fx.ram->resetCounters();
+            ASSERT_EQ(unlinkEntry(*fx.ns, InodeId { 1ULL }, name, len), MutationStatus::Ok);
+            EXPECT_EQ(lookupDirEntry(fx.ns->dirs[0], name, len, resolved), DirStatus::NotFound);
+            EXPECT_EQ(fx.ns->dirs[0].count, dirCountBefore - 1U);
+            if (kind == CaseKind::LastLink) {
+                EXPECT_EQ(findInodeSlot(*fx.ns, target), ironduke::posix::kMaxMutableNodes);
+                EXPECT_EQ(fx.ns->inodes[0].inode.linkCount, pLinksBefore);
+            } else if (kind == CaseKind::SecondHardLink) {
+                EXPECT_EQ(findInodeSlot(*fx.ns, target), tSlot);
+                EXPECT_EQ(fx.ns->inodes[tSlot].inode.linkCount, 1ULL);
+                EXPECT_FALSE(fx.ns->inodes[tSlot].orphanPending);
+            } else if (kind == CaseKind::OpenDescriptor) {
+                EXPECT_TRUE(fx.ns->inodes[tSlot].active);
+                EXPECT_TRUE(fx.ns->inodes[tSlot].orphanPending);
+                EXPECT_EQ(fx.ns->inodes[tSlot].inode.linkCount, 0ULL);
+            } else {
+                EXPECT_EQ(findInodeSlot(*fx.ns, target), ironduke::posix::kMaxMutableNodes);
+                EXPECT_EQ(fx.ns->inodes[0].inode.linkCount, pLinksBefore - 1ULL);
+            }
+        }
+    }
+}
+
+TEST(Phase005Fault, RenameAtomicStagingAndFaultRollback)
+{
+    enum class RenameCase : uint8_t {
+        SameParentMove,
+        CrossParentMove,
+        ReplaceOpenFile,
+        ReplaceEmptyDir,
+    };
+    const RenameCase cases[4] = {
+        RenameCase::SameParentMove,
+        RenameCase::CrossParentMove,
+        RenameCase::ReplaceOpenFile,
+        RenameCase::ReplaceEmptyDir,
+    };
+
+    auto setupCase = [](ShadowDirFixture& fx, RenameCase kind, InodeId& sDir, const char*& sName, InodeId& dDir,
+                         const char*& dName, InodeId& movedId, InodeId& collideId) {
+        sDir      = InodeId { 1ULL };
+        dDir      = InodeId { 1ULL };
+        sName     = "src";
+        dName     = "dst";
+        movedId   = InodeId { 0ULL };
+        collideId = InodeId { 0ULL };
+        InodeId anchor { };
+        ASSERT_EQ(
+            createNode(*fx.ns, InodeId { 1ULL }, "anchor", 6U, PosixNodeKind::Regular, anchor), MutationStatus::Ok);
+        if (kind == RenameCase::SameParentMove) {
+            ASSERT_EQ(createNode(*fx.ns, sDir, sName, 3U, PosixNodeKind::Regular, movedId), MutationStatus::Ok);
+        } else if (kind == RenameCase::CrossParentMove) {
+            ASSERT_EQ(
+                createNode(*fx.ns, InodeId { 1ULL }, "sub", 3U, PosixNodeKind::Directory, dDir), MutationStatus::Ok);
+            const size_t dSlot           = findInodeSlot(*fx.ns, dDir);
+            fx.ns->dirs[dSlot].shadowCtx = &fx.ctx;
+            InodeId subAnchor { };
+            ASSERT_EQ(createNode(*fx.ns, dDir, "subAnchor", 9U, PosixNodeKind::Regular, subAnchor), MutationStatus::Ok);
+            ASSERT_EQ(createNode(*fx.ns, sDir, sName, 3U, PosixNodeKind::Regular, movedId), MutationStatus::Ok);
+        } else if (kind == RenameCase::ReplaceOpenFile) {
+            ASSERT_EQ(createNode(*fx.ns, sDir, sName, 3U, PosixNodeKind::Regular, movedId), MutationStatus::Ok);
+            ASSERT_EQ(createNode(*fx.ns, dDir, dName, 3U, PosixNodeKind::Regular, collideId), MutationStatus::Ok);
+            const size_t cSlot                   = findInodeSlot(*fx.ns, collideId);
+            fx.ns->inodes[cSlot].openDescriptors = 1U;
+        } else {
+            ASSERT_EQ(
+                createNode(*fx.ns, InodeId { 1ULL }, "sub", 3U, PosixNodeKind::Directory, dDir), MutationStatus::Ok);
+            const size_t dSlot           = findInodeSlot(*fx.ns, dDir);
+            fx.ns->dirs[dSlot].shadowCtx = &fx.ctx;
+            ASSERT_EQ(createNode(*fx.ns, sDir, sName, 3U, PosixNodeKind::Directory, movedId), MutationStatus::Ok);
+            ASSERT_EQ(createNode(*fx.ns, dDir, dName, 3U, PosixNodeKind::Directory, collideId), MutationStatus::Ok);
+        }
+    };
+
+    for (RenameCase kind : cases) {
+        size_t totalWrites = 0U;
+        {
+            ShadowDirFixture fx;
+            InodeId sDir { };
+            InodeId dDir { };
+            InodeId movedId { };
+            InodeId collideId { };
+            const char* sName = nullptr;
+            const char* dName = nullptr;
+            setupCase(fx, kind, sDir, sName, dDir, dName, movedId, collideId);
+            fx.ram->resetCounters();
+            ASSERT_EQ(renameEntry(*fx.ns, sDir, sName, dDir, dName), MutationStatus::Ok);
+            totalWrites = fx.ram->writeCalls;
+            ASSERT_GT(totalWrites, 0U);
+        }
+
+        for (size_t failAt = 1U; failAt <= totalWrites; ++failAt) {
+            ShadowDirFixture fx;
+            InodeId sDir { };
+            InodeId dDir { };
+            InodeId movedId { };
+            InodeId collideId { };
+            const char* sName = nullptr;
+            const char* dName = nullptr;
+            setupCase(fx, kind, sDir, sName, dDir, dName, movedId, collideId);
+
+            const size_t sSlot          = findInodeSlot(*fx.ns, sDir);
+            const size_t dSlot          = findInodeSlot(*fx.ns, dDir);
+            const size_t mSlot          = findInodeSlot(*fx.ns, movedId);
+            const size_t cSlot          = (collideId.value != 0ULL) ? findInodeSlot(*fx.ns, collideId) : 64U;
+            const size_t sCountBefore   = fx.ns->dirs[sSlot].count;
+            const size_t dCountBefore   = fx.ns->dirs[dSlot].count;
+            const uint64_t sLinksBefore = fx.ns->inodes[sSlot].inode.linkCount;
+            const uint64_t dLinksBefore = fx.ns->inodes[dSlot].inode.linkCount;
+            const InodeId mParentBefore = fx.ns->inodes[mSlot].parentDir;
+            const uint64_t mLinksBefore = fx.ns->inodes[mSlot].inode.linkCount;
+            const uint64_t freeBefore   = ironduke::cow::freeBlockCount(fx.alloc);
+            const uint64_t cLinksBefore = (cSlot < 64U) ? fx.ns->inodes[cSlot].inode.linkCount : 0ULL;
+            const bool cActiveBefore    = (cSlot < 64U) ? fx.ns->inodes[cSlot].active : false;
+            const bool cOrphanBefore    = (cSlot < 64U) ? fx.ns->inodes[cSlot].orphanPending : false;
+            const InodeId cParentBefore = (cSlot < 64U) ? fx.ns->inodes[cSlot].parentDir : InodeId { 0ULL };
+
+            fx.ram->resetCounters();
+            fx.ram->failOnWriteCall = failAt;
+            const MutationStatus rc = renameEntry(*fx.ns, sDir, sName, dDir, dName);
+            EXPECT_EQ(fx.ram->faultsFired, 1U);
+            EXPECT_NE(rc, MutationStatus::Ok);
+
+            DirEntry srcHit { };
+            ASSERT_EQ(lookupDirEntry(fx.ns->dirs[sSlot], sName, 3U, srcHit), DirStatus::Ok);
+            EXPECT_EQ(srcHit.targetInode.value, movedId.value);
+            DirEntry dstHit { };
+            if (collideId.value != 0ULL) {
+                ASSERT_EQ(lookupDirEntry(fx.ns->dirs[dSlot], dName, 3U, dstHit), DirStatus::Ok);
+                EXPECT_EQ(dstHit.targetInode.value, collideId.value);
+                EXPECT_EQ(fx.ns->inodes[cSlot].active, cActiveBefore);
+                EXPECT_EQ(fx.ns->inodes[cSlot].orphanPending, cOrphanBefore);
+                EXPECT_EQ(fx.ns->inodes[cSlot].inode.linkCount, cLinksBefore);
+                EXPECT_EQ(fx.ns->inodes[cSlot].parentDir.value, cParentBefore.value);
+            } else {
+                EXPECT_EQ(lookupDirEntry(fx.ns->dirs[dSlot], dName, 3U, dstHit), DirStatus::NotFound);
+            }
+            EXPECT_EQ(fx.ns->dirs[sSlot].count, sCountBefore);
+            EXPECT_EQ(fx.ns->dirs[dSlot].count, dCountBefore);
+            EXPECT_EQ(fx.ns->inodes[sSlot].inode.linkCount, sLinksBefore);
+            EXPECT_EQ(fx.ns->inodes[dSlot].inode.linkCount, dLinksBefore);
+            EXPECT_EQ(fx.ns->inodes[mSlot].parentDir.value, mParentBefore.value);
+            EXPECT_EQ(fx.ns->inodes[mSlot].inode.linkCount, mLinksBefore);
+            EXPECT_EQ(ironduke::cow::freeBlockCount(fx.alloc), freeBefore);
+
+            // Clean retry must succeed with exact intended state.
+            fx.ram->resetCounters();
+            ASSERT_EQ(renameEntry(*fx.ns, sDir, sName, dDir, dName), MutationStatus::Ok);
+            EXPECT_EQ(lookupDirEntry(fx.ns->dirs[sSlot], sName, 3U, srcHit), DirStatus::NotFound);
+            ASSERT_EQ(lookupDirEntry(fx.ns->dirs[dSlot], dName, 3U, dstHit), DirStatus::Ok);
+            EXPECT_EQ(dstHit.targetInode.value, movedId.value);
+            EXPECT_EQ(fx.ns->inodes[mSlot].parentDir.value, dDir.value);
+            if (kind == RenameCase::ReplaceOpenFile) {
+                EXPECT_TRUE(fx.ns->inodes[cSlot].active);
+                EXPECT_TRUE(fx.ns->inodes[cSlot].orphanPending);
+                EXPECT_EQ(fx.ns->inodes[cSlot].inode.linkCount, 0ULL);
+            } else if (kind == RenameCase::ReplaceEmptyDir) {
+                EXPECT_FALSE(fx.ns->inodes[cSlot].active);
+                EXPECT_EQ(fx.ns->inodes[sSlot].inode.linkCount, sLinksBefore - 1ULL);
+                EXPECT_EQ(fx.ns->inodes[dSlot].inode.linkCount, dLinksBefore);
+            }
+        }
+    }
+
+    // Two names for one inode: same-inode no-op performs zero writes and leaves both intact.
+    {
+        ShadowDirFixture fx;
+        InodeId fId { };
+        ASSERT_EQ(createNode(*fx.ns, InodeId { 1ULL }, "orig", 4U, PosixNodeKind::Regular, fId), MutationStatus::Ok);
+        ASSERT_EQ(linkNode(*fx.ns, InodeId { 1ULL }, "alias", 5U, fId), MutationStatus::Ok);
+        const size_t fSlot = findInodeSlot(*fx.ns, fId);
+        fx.ram->resetCounters();
+        ASSERT_EQ(renameEntry(*fx.ns, InodeId { 1ULL }, "orig", InodeId { 1ULL }, "alias"), MutationStatus::Ok);
+        EXPECT_EQ(fx.ram->writeCalls, 0U);
+        EXPECT_EQ(fx.ns->inodes[fSlot].inode.linkCount, 2ULL);
+        DirEntry hit { };
+        EXPECT_EQ(lookupDirEntry(fx.ns->dirs[0], "orig", 4U, hit), DirStatus::Ok);
+        EXPECT_EQ(lookupDirEntry(fx.ns->dirs[0], "alias", 5U, hit), DirStatus::Ok);
+    }
+
+    // Cycle rejection performs zero writes and preserves links.
+    {
+        ShadowDirFixture fx;
+        InodeId dirA { };
+        InodeId dirB { };
+        ASSERT_EQ(createNode(*fx.ns, InodeId { 1ULL }, "dirA", 4U, PosixNodeKind::Directory, dirA), MutationStatus::Ok);
+        const size_t aSlot           = findInodeSlot(*fx.ns, dirA);
+        fx.ns->dirs[aSlot].shadowCtx = &fx.ctx;
+        ASSERT_EQ(createNode(*fx.ns, dirA, "dirB", 4U, PosixNodeKind::Directory, dirB), MutationStatus::Ok);
+        fx.ram->resetCounters();
+        EXPECT_EQ(renameEntry(*fx.ns, InodeId { 1ULL }, "dirA", dirB, "dirA"), MutationStatus::CycleDetected);
+        EXPECT_EQ(fx.ram->writeCalls, 0U);
+        DirEntry hit { };
+        EXPECT_EQ(lookupDirEntry(fx.ns->dirs[0], "dirA", 4U, hit), DirStatus::Ok);
+        EXPECT_EQ(hit.targetInode.value, dirA.value);
+    }
+}
+
+TEST(Phase005Fault, RenameFullBoundedDirectorySameParentNoNetGrowth)
+{
+    auto ns = std::make_unique<MutableNamespace>();
+    initRootNamespace(*ns, 1ULL);
+    InodeId fileId { };
+    ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "f00", 3U, PosixNodeKind::Regular, fileId), MutationStatus::Ok);
+    for (size_t i = 1U; i < kMaxDirectoryEntries; ++i) {
+        char nm[8] { };
+        nm[0] = 'f';
+        nm[1] = static_cast<char>('0' + (i / 10U));
+        nm[2] = static_cast<char>('0' + (i % 10U));
+        ASSERT_EQ(linkNode(*ns, InodeId { 1ULL }, nm, 3U, fileId), MutationStatus::Ok);
+    }
+    EXPECT_EQ(ns->dirs[0].count, kMaxDirectoryEntries);
+    ASSERT_EQ(renameEntry(*ns, InodeId { 1ULL }, "f00", InodeId { 1ULL }, "unusedName"), MutationStatus::Ok);
+    DirEntry hit { };
+    EXPECT_EQ(lookupDirEntry(ns->dirs[0], "f00", 3U, hit), DirStatus::NotFound);
+    ASSERT_EQ(lookupDirEntry(ns->dirs[0], "unusedName", 10U, hit), DirStatus::Ok);
+    EXPECT_EQ(hit.targetInode.value, fileId.value);
+    EXPECT_EQ(ns->dirs[0].count, kMaxDirectoryEntries);
+    EXPECT_EQ(ns->inodes[findInodeSlot(*ns, fileId)].inode.linkCount, static_cast<uint64_t>(kMaxDirectoryEntries));
+}
+
+TEST(Phase005Unit, ZeroLengthWriteLeavesStateUnchanged)
+{
+    auto pool = std::make_unique<StreamDataPool>();
+    ExtentAllocator alloc { };
+    ASSERT_EQ(initExtentAllocator(alloc, 128ULL, 1ULL), AllocStatus::Ok);
+    FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+    const NanoTimestamp t1 { 1000LL, 10U, 0U };
+    const NanoTimestamp t2 { 2000LL, 20U, 0U };
+
+    // 3-byte inline file: zero-length write at 0, EOF (3), 8, and inline boundary (256).
+    const uint64_t offsets[4] = { 0ULL, 3ULL, 8ULL, static_cast<uint64_t>(kMaxInlineBytes) };
+    for (uint64_t off : offsets) {
+        InodeRecord inode = makeRegularInode(10ULL, 1ULL);
+        FileExtentMap map { };
+        const uint8_t abc[3] = { 'A', 'B', 'C' };
+        ASSERT_EQ(storeInlinePayload(inode, map, abc, 3U), ExtentMapStatus::Ok);
+        inode.generation          = 7ULL;
+        inode.modifyTime          = t1;
+        inode.changeTime          = t1;
+        const size_t poolBefore   = pool->count;
+        const uint64_t freeBefore = ironduke::cow::freeBlockCount(alloc);
+        const uint8_t dummy       = 0xFFU;
+        ctx.nextGeneration        = 9ULL;
+        const IoResult res        = pwriteStream(ctx, inode, map, off, &dummy, 0U, t2);
+        EXPECT_EQ(res.status, StreamStatus::Ok);
+        EXPECT_EQ(res.bytesTransferred, 0U);
+        EXPECT_EQ(res.newByteLength, 3ULL);
+        EXPECT_TRUE(map.isInline);
+        EXPECT_EQ(map.byteLength, 3ULL);
+        EXPECT_EQ(inode.byteLength, 3ULL);
+        EXPECT_EQ(inode.inlineLength, 3U);
+        EXPECT_EQ(inode.generation, 7ULL);
+        EXPECT_EQ(inode.modifyTime.seconds, t1.seconds);
+        EXPECT_EQ(inode.modifyTime.nanoseconds, t1.nanoseconds);
+        EXPECT_EQ(inode.changeTime.seconds, t1.seconds);
+        EXPECT_EQ(inode.changeTime.nanoseconds, t1.nanoseconds);
+        EXPECT_EQ(std::memcmp(map.inlineData, abc, 3U), 0);
+        EXPECT_EQ(std::memcmp(inode.inlineBytes, abc, 3U), 0);
+        EXPECT_EQ(pool->count, poolBefore);
+        EXPECT_EQ(ironduke::cow::freeBlockCount(alloc), freeBefore);
+    }
+
+    // Extent-backed file: zero-length write leaves state unchanged.
+    InodeRecord extInode = makeRegularInode(11ULL, 1ULL);
+    FileExtentMap extMap { };
+    uint8_t payload[512] { };
+    std::memset(payload, 0x55, sizeof(payload));
+    ASSERT_EQ(pwriteStream(ctx, extInode, extMap, 0ULL, payload, sizeof(payload), t1).status, StreamStatus::Ok);
+    extInode.generation       = 12ULL;
+    const size_t poolBefore   = pool->count;
+    const uint64_t freeBefore = ironduke::cow::freeBlockCount(alloc);
+    ctx.nextGeneration        = 15ULL;
+    const IoResult extRes     = pwriteStream(ctx, extInode, extMap, 8192ULL, nullptr, 0U, t2);
+    EXPECT_EQ(extRes.status, StreamStatus::Ok);
+    EXPECT_EQ(extRes.bytesTransferred, 0U);
+    EXPECT_EQ(extRes.newByteLength, 512ULL);
+    EXPECT_EQ(extInode.generation, 12ULL);
+    EXPECT_EQ(extInode.modifyTime.seconds, t1.seconds);
+    EXPECT_EQ(extInode.changeTime.seconds, t1.seconds);
+    EXPECT_EQ(pool->count, poolBefore);
+    EXPECT_EQ(ironduke::cow::freeBlockCount(alloc), freeBefore);
+
+    // Invalid timestamp and non-regular inode still fail even when len == 0.
+    const NanoTimestamp badTs { 10LL, 1000000000U, 0U };
+    EXPECT_EQ(pwriteStream(ctx, extInode, extMap, 0ULL, nullptr, 0U, badTs).status, StreamStatus::InvalidArgs);
+    extInode.kind = PosixNodeKind::Directory;
+    EXPECT_EQ(pwriteStream(ctx, extInode, extMap, 0ULL, nullptr, 0U, t2).status, StreamStatus::NotRegularFile);
+}
+
+TEST(Phase005Fault, FailedMultiBlockWritePreservesOriginalState)
+{
+    const NanoTimestamp t1 { 1000LL, 0U, 0U };
+    const NanoTimestamp t2 { 2000LL, 50U, 0U };
+    const uint64_t blkSz = static_cast<uint64_t>(ironduke::disk::kBlockBytes);
+    auto fillPoolExcept  = [](StreamDataPool& pool, size_t leaveFree) {
+        size_t idx = 0U;
+        while ((pool.count + leaveFree) < ironduke::posix::kMaxStreamDataBlocks) {
+            if (!pool.occupied[idx]) {
+                pool.occupied[idx]     = true;
+                pool.blockIndices[idx] = 50000ULL + idx;
+                ++pool.count;
+            }
+            ++idx;
+        }
+    };
+    auto releaseFiller = [](StreamDataPool& pool) {
+        for (size_t i = 0U; i < ironduke::posix::kMaxStreamDataBlocks; ++i) {
+            if (pool.occupied[i] && (pool.blockIndices[i] >= 50000ULL)) {
+                pool.occupied[i]     = false;
+                pool.blockIndices[i] = 0ULL;
+                --pool.count;
+            }
+        }
+    };
+    auto exhaustAllocExcept = [](ExtentAllocator& alloc, uint64_t leaveFree, std::vector<ExtentRange>& held) {
+        while (ironduke::cow::freeBlockCount(alloc) > leaveFree) {
+            ExtentRange r { };
+            const uint64_t take = ironduke::cow::freeBlockCount(alloc) - leaveFree;
+            if (allocateExtent(alloc, take, r) != AllocStatus::Ok) {
+                break;
+            }
+            held.push_back(r);
+        }
+    };
+    auto releaseHeld = [](ExtentAllocator& alloc, std::vector<ExtentRange>& held, uint64_t gen) {
+        for (const ExtentRange& r : held) {
+            EXPECT_EQ(ironduke::cow::releaseExtent(alloc, r, gen), AllocStatus::Ok);
+        }
+        held.clear();
+        uint64_t freed = 0ULL;
+        EXPECT_EQ(ironduke::cow::drainQuarantine(alloc, gen, freed), AllocStatus::Ok);
+    };
+
+    // 1. Overwrite 2 existing blocks with distinct patterns, failing 2nd allocation (allocator & pool).
+    for (int mode = 0; mode < 2; ++mode) {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord inode = makeRegularInode(1ULL, 1ULL);
+        FileExtentMap map { };
+        std::vector<uint8_t> initData(static_cast<size_t>(blkSz * 2ULL), 0U);
+        std::memset(initData.data(), 0x11, static_cast<size_t>(blkSz));
+        std::memset(initData.data() + blkSz, 0x22, static_cast<size_t>(blkSz));
+        ASSERT_EQ(pwriteStream(ctx, inode, map, 0ULL, initData.data(), initData.size(), t1).status, StreamStatus::Ok);
+        inode.generation = 2ULL;
+
+        std::vector<ExtentRange> held;
+        if (mode == 0) {
+            exhaustAllocExcept(alloc, 1ULL, held);
+        } else {
+            fillPoolExcept(*pool, 1U);
+        }
+        const size_t poolBefore   = pool->count;
+        const uint64_t freeBefore = ironduke::cow::freeBlockCount(alloc);
+        const uint64_t blk0Before = lookupLogicalBlock(map, 0ULL).physicalBlock;
+        const uint64_t blk1Before = lookupLogicalBlock(map, 1ULL).physicalBlock;
+
+        std::vector<uint8_t> newData(static_cast<size_t>(blkSz * 2ULL), 0U);
+        std::memset(newData.data(), 0xAA, static_cast<size_t>(blkSz));
+        std::memset(newData.data() + blkSz, 0xBB, static_cast<size_t>(blkSz));
+        ctx.nextGeneration  = 3ULL;
+        const IoResult fail = pwriteStream(ctx, inode, map, 0ULL, newData.data(), newData.size(), t2);
+        EXPECT_EQ(fail.status, StreamStatus::OutOfSpace);
+        EXPECT_EQ(fail.bytesTransferred, 0U);
+        EXPECT_EQ(fail.newByteLength, blkSz * 2ULL);
+        EXPECT_EQ(pool->count, poolBefore);
+        EXPECT_EQ(ironduke::cow::freeBlockCount(alloc), freeBefore);
+        EXPECT_EQ(lookupLogicalBlock(map, 0ULL).physicalBlock, blk0Before);
+        EXPECT_EQ(lookupLogicalBlock(map, 1ULL).physicalBlock, blk1Before);
+        EXPECT_EQ(inode.generation, 2ULL);
+        EXPECT_EQ(inode.modifyTime.seconds, t1.seconds);
+
+        std::vector<uint8_t> readBack(static_cast<size_t>(blkSz * 2ULL), 0U);
+        ASSERT_EQ(preadStream(*pool, inode, map, 0ULL, readBack.data(), readBack.size(), t1).status, StreamStatus::Ok);
+        EXPECT_EQ(std::memcmp(readBack.data(), initData.data(), initData.size()), 0);
+
+        if (mode == 0) {
+            releaseHeld(alloc, held, 3ULL);
+        } else {
+            releaseFiller(*pool);
+        }
+        ctx.nextGeneration = 4ULL;
+        const IoResult ok  = pwriteStream(ctx, inode, map, 0ULL, newData.data(), newData.size(), t2);
+        EXPECT_EQ(ok.status, StreamStatus::Ok);
+        EXPECT_EQ(ok.bytesTransferred, newData.size());
+        ASSERT_EQ(preadStream(*pool, inode, map, 0ULL, readBack.data(), readBack.size(), t2).status, StreamStatus::Ok);
+        EXPECT_EQ(std::memcmp(readBack.data(), newData.data(), newData.size()), 0);
+    }
+
+    // 2. Append across 2 blocks failing on 2nd allocation.
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord inode = makeRegularInode(2ULL, 1ULL);
+        FileExtentMap map { };
+        std::vector<uint8_t> initData(static_cast<size_t>(blkSz), 0x33U);
+        ASSERT_EQ(pwriteStream(ctx, inode, map, 0ULL, initData.data(), initData.size(), t1).status, StreamStatus::Ok);
+        std::vector<ExtentRange> held;
+        exhaustAllocExcept(alloc, 1ULL, held);
+        const uint64_t freeBefore = ironduke::cow::freeBlockCount(alloc);
+        const size_t poolBefore   = pool->count;
+        std::vector<uint8_t> appData(static_cast<size_t>(blkSz + 64ULL), 0x44U);
+        ctx.nextGeneration = 3ULL;
+        const IoResult res = appendStream(ctx, inode, map, appData.data(), appData.size(), t2);
+        EXPECT_EQ(res.status, StreamStatus::OutOfSpace);
+        EXPECT_EQ(res.bytesTransferred, 0U);
+        EXPECT_EQ(inode.byteLength, blkSz);
+        EXPECT_EQ(map.byteLength, blkSz);
+        EXPECT_EQ(pool->count, poolBefore);
+        EXPECT_EQ(ironduke::cow::freeBlockCount(alloc), freeBefore);
+    }
+
+    // 3. Sparse write across 2 blocks failing on 2nd allocation.
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord inode = makeRegularInode(3ULL, 1ULL);
+        FileExtentMap map { };
+        std::vector<ExtentRange> held;
+        exhaustAllocExcept(alloc, 1ULL, held);
+        const uint64_t freeBefore = ironduke::cow::freeBlockCount(alloc);
+        const size_t poolBefore   = pool->count;
+        std::vector<uint8_t> spData(static_cast<size_t>(blkSz + 16ULL), 0x66U);
+        const IoResult res = pwriteStream(ctx, inode, map, blkSz * 2ULL, spData.data(), spData.size(), t2);
+        EXPECT_EQ(res.status, StreamStatus::OutOfSpace);
+        EXPECT_EQ(res.bytesTransferred, 0U);
+        EXPECT_EQ(inode.byteLength, 0ULL);
+        EXPECT_TRUE(map.isInline);
+        EXPECT_EQ(pool->count, poolBefore);
+        EXPECT_EQ(ironduke::cow::freeBlockCount(alloc), freeBefore);
+    }
+
+    // 4. Inline promotion (firstBlk > 0) failing on 2nd allocation leaves file inline and intact.
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord inode = makeRegularInode(4ULL, 1ULL);
+        FileExtentMap map { };
+        const uint8_t hi[5] = { 'H', 'e', 'l', 'l', 'o' };
+        ASSERT_EQ(storeInlinePayload(inode, map, hi, 5U), ExtentMapStatus::Ok);
+        std::vector<ExtentRange> held;
+        exhaustAllocExcept(alloc, 1ULL, held);
+        const uint64_t freeBefore = ironduke::cow::freeBlockCount(alloc);
+        const size_t poolBefore   = pool->count;
+        const uint8_t tail[4]     = { 'T', 'A', 'I', 'L' };
+        const IoResult res        = pwriteStream(ctx, inode, map, blkSz, tail, 4U, t2);
+        EXPECT_EQ(res.status, StreamStatus::OutOfSpace);
+        EXPECT_EQ(res.bytesTransferred, 0U);
+        EXPECT_TRUE(map.isInline);
+        EXPECT_EQ(inode.byteLength, 5ULL);
+        EXPECT_EQ(map.byteLength, 5ULL);
+        EXPECT_EQ(std::memcmp(map.inlineData, hi, 5U), 0);
+        EXPECT_EQ(pool->count, poolBefore);
+        EXPECT_EQ(ironduke::cow::freeBlockCount(alloc), freeBefore);
+    }
+
+    // 5. Shared extent (reflink clone) overwrite failing on 2nd block keeps both owners intact.
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord src = makeRegularInode(5ULL, 1ULL);
+        InodeRecord dst = makeRegularInode(6ULL, 2ULL);
+        FileExtentMap srcMap { };
+        FileExtentMap dstMap { };
+        std::vector<uint8_t> initData(static_cast<size_t>(blkSz * 2ULL), 0x77U);
+        ASSERT_EQ(pwriteStream(ctx, src, srcMap, 0ULL, initData.data(), initData.size(), t1).status, StreamStatus::Ok);
+        ASSERT_EQ(cloneFileExtents(alloc, src, srcMap, dst, dstMap).status, ReflinkStatus::Ok);
+        std::vector<ExtentRange> held;
+        exhaustAllocExcept(alloc, 1ULL, held);
+        const uint64_t freeBefore = ironduke::cow::freeBlockCount(alloc);
+        const size_t poolBefore   = pool->count;
+        std::vector<uint8_t> patch(static_cast<size_t>(blkSz * 2ULL), 0x99U);
+        ctx.nextGeneration = 3ULL;
+        const IoResult res = pwriteStream(ctx, src, srcMap, 0ULL, patch.data(), patch.size(), t2);
+        EXPECT_EQ(res.status, StreamStatus::OutOfSpace);
+        EXPECT_EQ(res.bytesTransferred, 0U);
+        EXPECT_EQ(pool->count, poolBefore);
+        EXPECT_EQ(ironduke::cow::freeBlockCount(alloc), freeBefore);
+        std::vector<uint8_t> srcOut(static_cast<size_t>(blkSz * 2ULL), 0U);
+        std::vector<uint8_t> dstOut(static_cast<size_t>(blkSz * 2ULL), 0U);
+        ASSERT_EQ(preadStream(*pool, src, srcMap, 0ULL, srcOut.data(), srcOut.size(), t1).status, StreamStatus::Ok);
+        ASSERT_EQ(preadStream(*pool, dst, dstMap, 0ULL, dstOut.data(), dstOut.size(), t1).status, StreamStatus::Ok);
+        EXPECT_EQ(std::memcmp(srcOut.data(), initData.data(), initData.size()), 0);
+        EXPECT_EQ(std::memcmp(dstOut.data(), initData.data(), initData.size()), 0);
+    }
+}
+
+TEST(Phase005Fault, TruncateShrinkThenGrowReturnsZerosAndPreservesClones)
+{
+    const NanoTimestamp t1 { 1000LL, 0U, 0U };
+    const NanoTimestamp t2 { 2000LL, 0U, 0U };
+    const uint64_t blkSz = static_cast<uint64_t>(ironduke::disk::kBlockBytes);
+
+    // 1. Single block: fill 4096 B with 0xAA, shrink to 100, grow to 4096 via truncateStream and sparse pwriteStream.
+    for (int growViaSparse = 0; growViaSparse < 2; ++growViaSparse) {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord inode = makeRegularInode(1ULL, 1ULL);
+        FileExtentMap map { };
+        std::vector<uint8_t> fill(static_cast<size_t>(blkSz), 0xAAU);
+        ASSERT_EQ(pwriteStream(ctx, inode, map, 0ULL, fill.data(), fill.size(), t1).status, StreamStatus::Ok);
+        ctx.nextGeneration = 3ULL;
+        ASSERT_EQ(truncateStream(ctx, inode, map, 100ULL, t2).status, StreamStatus::Ok);
+        ctx.nextGeneration = 4ULL;
+        if (growViaSparse == 0) {
+            ASSERT_EQ(truncateStream(ctx, inode, map, blkSz, t2).status, StreamStatus::Ok);
+        } else {
+            const uint8_t one = 0x5AU;
+            ASSERT_EQ(pwriteStream(ctx, inode, map, blkSz - 1ULL, &one, 1U, t2).status, StreamStatus::Ok);
+        }
+        std::vector<uint8_t> got(static_cast<size_t>(blkSz), 0xFFU);
+        ASSERT_EQ(preadStream(*pool, inode, map, 0ULL, got.data(), got.size(), t2).status, StreamStatus::Ok);
+        for (size_t i = 0U; i < 100U; ++i) {
+            EXPECT_EQ(got[i], 0xAAU);
+        }
+        const size_t zeroEnd = (growViaSparse == 0) ? got.size() : (got.size() - 1U);
+        for (size_t i = 100U; i < zeroEnd; ++i) {
+            EXPECT_EQ(got[i], 0x00U);
+        }
+        if (growViaSparse == 1) {
+            EXPECT_EQ(got[got.size() - 1U], 0x5AU);
+        }
+    }
+
+    // 2. Boundary sizes 0, 1, 4095, 4096, 4097 across two blocks plus inline promotion on grow.
+    const uint64_t sizes[5] = { 0ULL, 1ULL, 4095ULL, 4096ULL, 4097ULL };
+    for (uint64_t sz : sizes) {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord inode = makeRegularInode(2ULL, 1ULL);
+        FileExtentMap map { };
+        std::vector<uint8_t> fill(static_cast<size_t>(blkSz * 2ULL), 0xBBU);
+        ASSERT_EQ(pwriteStream(ctx, inode, map, 0ULL, fill.data(), fill.size(), t1).status, StreamStatus::Ok);
+        ctx.nextGeneration = 3ULL;
+        ASSERT_EQ(truncateStream(ctx, inode, map, sz, t2).status, StreamStatus::Ok);
+        ctx.nextGeneration = 4ULL;
+        ASSERT_EQ(truncateStream(ctx, inode, map, blkSz * 2ULL, t2).status, StreamStatus::Ok);
+        std::vector<uint8_t> got(static_cast<size_t>(blkSz * 2ULL), 0xFFU);
+        ASSERT_EQ(preadStream(*pool, inode, map, 0ULL, got.data(), got.size(), t2).status, StreamStatus::Ok);
+        for (size_t i = 0U; i < static_cast<size_t>(sz); ++i) {
+            EXPECT_EQ(got[i], 0xBBU);
+        }
+        for (size_t i = static_cast<size_t>(sz); i < got.size(); ++i) {
+            EXPECT_EQ(got[i], 0x00U);
+        }
+    }
+
+    // 3. Reflink clone preserves original bytes when source shrinks and regrows.
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord src = makeRegularInode(3ULL, 1ULL);
+        InodeRecord dst = makeRegularInode(4ULL, 2ULL);
+        FileExtentMap srcMap { };
+        FileExtentMap dstMap { };
+        std::vector<uint8_t> fill(static_cast<size_t>(blkSz), 0xCCU);
+        ASSERT_EQ(pwriteStream(ctx, src, srcMap, 0ULL, fill.data(), fill.size(), t1).status, StreamStatus::Ok);
+        ASSERT_EQ(cloneFileExtents(alloc, src, srcMap, dst, dstMap).status, ReflinkStatus::Ok);
+        ctx.nextGeneration = 3ULL;
+        ASSERT_EQ(truncateStream(ctx, src, srcMap, 100ULL, t2).status, StreamStatus::Ok);
+        ctx.nextGeneration = 4ULL;
+        ASSERT_EQ(truncateStream(ctx, src, srcMap, blkSz, t2).status, StreamStatus::Ok);
+        std::vector<uint8_t> srcOut(static_cast<size_t>(blkSz), 0xFFU);
+        std::vector<uint8_t> dstOut(static_cast<size_t>(blkSz), 0xFFU);
+        ASSERT_EQ(preadStream(*pool, src, srcMap, 0ULL, srcOut.data(), srcOut.size(), t2).status, StreamStatus::Ok);
+        ASSERT_EQ(preadStream(*pool, dst, dstMap, 0ULL, dstOut.data(), dstOut.size(), t2).status, StreamStatus::Ok);
+        for (size_t i = 0U; i < 100U; ++i) {
+            EXPECT_EQ(srcOut[i], 0xCCU);
+        }
+        for (size_t i = 100U; i < srcOut.size(); ++i) {
+            EXPECT_EQ(srcOut[i], 0x00U);
+        }
+        for (uint8_t b : dstOut) {
+            EXPECT_EQ(b, 0xCCU);
+        }
+    }
+
+    // 4. OutOfSpace during tail CoW shrink leaves original file completely intact.
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord inode = makeRegularInode(5ULL, 1ULL);
+        FileExtentMap map { };
+        std::vector<uint8_t> fill(static_cast<size_t>(blkSz), 0xDDU);
+        ASSERT_EQ(pwriteStream(ctx, inode, map, 0ULL, fill.data(), fill.size(), t1).status, StreamStatus::Ok);
+        ExtentRange hold { };
+        ASSERT_EQ(allocateExtent(alloc, ironduke::cow::freeBlockCount(alloc), hold), AllocStatus::Ok);
+        ctx.nextGeneration = 3ULL;
+        const IoResult res = truncateStream(ctx, inode, map, 100ULL, t2);
+        EXPECT_EQ(res.status, StreamStatus::OutOfSpace);
+        EXPECT_EQ(inode.byteLength, blkSz);
+        EXPECT_EQ(map.byteLength, blkSz);
+        std::vector<uint8_t> got(static_cast<size_t>(blkSz), 0x00U);
+        ASSERT_EQ(preadStream(*pool, inode, map, 0ULL, got.data(), got.size(), t1).status, StreamStatus::Ok);
+        for (uint8_t b : got) {
+            EXPECT_EQ(b, 0xDDU);
+        }
+    }
+
+    // 5. Inline promotion via truncateStream preserves inline bytes and zero-fills past oldLen.
+    {
+        auto pool = std::make_unique<StreamDataPool>();
+        ExtentAllocator alloc { };
+        ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+        FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+        InodeRecord inode = makeRegularInode(6ULL, 1ULL);
+        FileExtentMap map { };
+        const uint8_t tiny[4] = { 'I', 'R', 'O', 'N' };
+        ASSERT_EQ(storeInlinePayload(inode, map, tiny, 4U), ExtentMapStatus::Ok);
+        ASSERT_EQ(truncateStream(ctx, inode, map, 1024ULL, t2).status, StreamStatus::Ok);
+        EXPECT_FALSE(map.isInline);
+        std::vector<uint8_t> got(1024U, 0xFFU);
+        ASSERT_EQ(preadStream(*pool, inode, map, 0ULL, got.data(), got.size(), t2).status, StreamStatus::Ok);
+        EXPECT_EQ(std::memcmp(got.data(), tiny, 4U), 0);
+        for (size_t i = 4U; i < got.size(); ++i) {
+            EXPECT_EQ(got[i], 0x00U);
+        }
+    }
+}
+
+TEST(Phase005System, TruncateReclaimsExtentsExactlyOnceAcrossCycles)
+{
+    const NanoTimestamp t1 { 1000LL, 0U, 0U };
+    const uint64_t blkSz = static_cast<uint64_t>(ironduke::disk::kBlockBytes);
+
+    // 1. Repeated write-shrink-truncate-to-zero cycles past pool & allocator capacity.
+    auto pool = std::make_unique<StreamDataPool>();
+    ExtentAllocator alloc { };
+    ASSERT_EQ(initExtentAllocator(alloc, 64ULL, 1ULL), AllocStatus::Ok);
+    const uint64_t baselineFree = ironduke::cow::freeBlockCount(alloc);
+    FileStreamContext ctx { pool.get(), &alloc, 2ULL };
+    InodeRecord inode = makeRegularInode(1ULL, 1ULL);
+    FileExtentMap map { };
+    std::vector<uint8_t> twoBlocks(static_cast<size_t>(blkSz * 2ULL), 0x42U);
+
+    uint64_t gen = 2ULL;
+    for (uint64_t cycle = 0ULL; cycle < 160ULL; ++cycle) {
+        ctx.nextGeneration = gen++;
+        ASSERT_EQ(pwriteStream(ctx, inode, map, 0ULL, twoBlocks.data(), twoBlocks.size(), t1).status, StreamStatus::Ok);
+        ctx.nextGeneration = gen++;
+        ASSERT_EQ(truncateStream(ctx, inode, map, 100ULL, t1).status, StreamStatus::Ok);
+        ctx.nextGeneration = gen++;
+        ASSERT_EQ(truncateStream(ctx, inode, map, 0ULL, t1).status, StreamStatus::Ok);
+        uint64_t freed = 0ULL;
+        ASSERT_EQ(ironduke::cow::drainQuarantine(alloc, gen - 1ULL, freed), AllocStatus::Ok);
+        EXPECT_EQ(pool->count, 0U);
+        EXPECT_EQ(ironduke::cow::freeBlockCount(alloc), baselineFree);
+    }
+
+    // 2. Split multi-block extent shared via reflink: owner A shrinks and truncates, owner B keeps full data.
+    auto sPool = std::make_unique<StreamDataPool>();
+    ExtentAllocator sAlloc { };
+    ASSERT_EQ(initExtentAllocator(sAlloc, 64ULL, 1ULL), AllocStatus::Ok);
+    const uint64_t sBaseFree = ironduke::cow::freeBlockCount(sAlloc);
+    FileStreamContext sCtx { sPool.get(), &sAlloc, 2ULL };
+    ExtentRange multi { };
+    ASSERT_EQ(allocateExtent(sAlloc, 4ULL, multi), AllocStatus::Ok);
+    for (uint64_t b = 0ULL; b < 4ULL; ++b) {
+        size_t slot               = static_cast<size_t>(b);
+        sPool->blockIndices[slot] = multi.startBlock + b;
+        sPool->occupied[slot]     = true;
+        std::memset(sPool->blocks[slot].bytes, static_cast<int>(0x10U + b), static_cast<size_t>(blkSz));
+        ++sPool->count;
+    }
+    InodeRecord ownerA = makeRegularInode(10ULL, 1ULL);
+    InodeRecord ownerB = makeRegularInode(11ULL, 2ULL);
+    FileExtentMap mapA { };
+    FileExtentMap mapB { };
+    mapA.isInline     = false;
+    mapA.byteLength   = blkSz * 4ULL;
+    ownerA.byteLength = blkSz * 4ULL;
+    ASSERT_EQ(bindBlockExtent(mapA, 0ULL, multi, false), ExtentMapStatus::Ok);
+    ASSERT_EQ(cloneFileExtents(sAlloc, ownerA, mapA, ownerB, mapB).status, ReflinkStatus::Ok);
+
+    sCtx.nextGeneration = 2ULL;
+    ASSERT_EQ(truncateStream(sCtx, ownerA, mapA, blkSz * 2ULL, t1).status, StreamStatus::Ok);
+    uint64_t sFreed = 0ULL;
+    ASSERT_EQ(ironduke::cow::drainQuarantine(sAlloc, 2ULL, sFreed), AllocStatus::Ok);
+    // Owner B still owns all 4 blocks; pool must still hold all 4.
+    EXPECT_EQ(sPool->count, 4U);
+    for (uint64_t b = 0ULL; b < 4ULL; ++b) {
+        uint8_t byte = 0U;
+        ASSERT_EQ(preadStream(*sPool, ownerB, mapB, b * blkSz, &byte, 1U, t1).status, StreamStatus::Ok);
+        EXPECT_EQ(byte, static_cast<uint8_t>(0x10U + b));
+    }
+    sCtx.nextGeneration = 3ULL;
+    ASSERT_EQ(truncateStream(sCtx, ownerA, mapA, 0ULL, t1).status, StreamStatus::Ok);
+    sCtx.nextGeneration = 4ULL;
+    ASSERT_EQ(truncateStream(sCtx, ownerB, mapB, 0ULL, t1).status, StreamStatus::Ok);
+    ASSERT_EQ(ironduke::cow::drainQuarantine(sAlloc, 4ULL, sFreed), AllocStatus::Ok);
+    EXPECT_EQ(sPool->count, 0U);
+    EXPECT_EQ(ironduke::cow::freeBlockCount(sAlloc), sBaseFree);
+    EXPECT_EQ(sAlloc.entryCount, 0U);
+}
+
+TEST(Phase005System, ShadowDirectoryCheckpointCrashRecovery)
+{
+    struct CrashRamDevice {
+        std::vector<uint8_t> bytes;
+        uint64_t sectors { 0ULL };
+        size_t writeCount { 0U };
+        size_t flushCount { 0U };
+        size_t failOnWrite { 0U };
+        size_t failOnFlush { 0U };
+
+        explicit CrashRamDevice(uint64_t totalBlocks)
+            : bytes(static_cast<size_t>(totalBlocks * ironduke::disk::kBlockBytes), 0U)
+            , sectors(totalBlocks * ironduke::disk::kSectorsPerBlockU64)
+        {
+        }
+
+        bool isInitialised() const noexcept
+        {
+            return true;
+        }
+        uint64_t sectorCount() const noexcept
+        {
+            return sectors;
+        }
+        uint32_t sectorBytes() const noexcept
+        {
+            return ironduke::disk::kSectorBytes;
+        }
+
+        uint32_t readSectors(uint64_t lba, uint32_t count, uint8_t* dst, size_t len) noexcept
+        {
+            const uint64_t off = lba * ironduke::disk::kSectorBytes;
+            const size_t need  = static_cast<size_t>(count) * ironduke::disk::kSectorBytes;
+            if ((len < need) || ((off + need) > bytes.size())) {
+                return 0U;
+            }
+            std::memcpy(dst, bytes.data() + off, need);
+            return count;
+        }
+
+        uint32_t writeSectors(uint64_t lba, uint32_t count, const uint8_t* src, size_t len) noexcept
+        {
+            ++writeCount;
+            if ((failOnWrite != 0U) && (writeCount == failOnWrite)) {
+                return 0U;
+            }
+            const uint64_t off = lba * ironduke::disk::kSectorBytes;
+            const size_t need  = static_cast<size_t>(count) * ironduke::disk::kSectorBytes;
+            if ((len < need) || ((off + need) > bytes.size())) {
+                return 0U;
+            }
+            std::memcpy(bytes.data() + off, src, need);
+            return count;
+        }
+
+        bool flush() noexcept
+        {
+            ++flushCount;
+            return (failOnFlush == 0U) || (flushCount != failOnFlush);
+        }
+    };
+
+    constexpr uint64_t kTotalBlocks = 256ULL;
+    auto makeSb                     = [](uint64_t gen, const ironduke::cow::ShadowTreeRoot& root) {
+        ironduke::disk::SuperblockHeader sb { };
+        sb.generation        = gen;
+        sb.totalBlocks       = kTotalBlocks;
+        sb.subvolumeTreeRoot = root.blockIdx;
+        return sb;
+    };
+    auto setupGen1
+        = [&](CrashRamDevice& dev, ironduke::cow::ShadowBlockStore& store, ExtentAllocator& alloc,
+              ironduke::cow::ShadowMutationContext& ctx, DirectoryBTree& dir, ironduke::cow::ShadowTreeRoot& gen1Root) {
+              store.deviceCtx  = &dev;
+              store.deviceRead = [](void* c, uint64_t idx, BlockBuffer& dst) noexcept -> bool {
+                  CrashRamDevice* d = static_cast<CrashRamDevice*>(c);
+                  return ironduke::disk::readBlock(*d, { idx }, dst) == ironduke::disk::TransferStatus::Ok;
+              };
+              store.deviceWrite = [](void* c, uint64_t idx, const BlockBuffer& src) noexcept -> bool {
+                  CrashRamDevice* d = static_cast<CrashRamDevice*>(c);
+                  return ironduke::disk::writeBlock(*d, { idx }, src) == ironduke::disk::TransferStatus::Ok;
+              };
+              ASSERT_EQ(initExtentAllocator(alloc, kTotalBlocks, 0ULL), AllocStatus::Ok);
+              ctx.store               = &store;
+              ctx.allocator           = &alloc;
+              ctx.committedGeneration = 0ULL;
+              ctx.nextGeneration      = 1ULL;
+              dir.shadowCtx           = &ctx;
+              ASSERT_EQ(insertDirEntry(dir, "old.txt", 7U, InodeId { 10ULL }, PosixNodeKind::Regular), DirStatus::Ok);
+              gen1Root = dir.btreeRoot;
+              const ironduke::disk::CommitOutcome c1
+                  = ironduke::disk::commitCheckpoint(dev, 0ULL, makeSb(1ULL, gen1Root), nullptr, 0U);
+              ASSERT_EQ(c1.status, ironduke::disk::CommitStatus::Ok);
+          };
+
+    // Interrupt generation 2 checkpoint at: shadow write, barrier 1, superblock write, and barrier 2.
+    for (int faultMode = 0; faultMode < 4; ++faultMode) {
+        CrashRamDevice dev(kTotalBlocks);
+        auto store = std::make_unique<ironduke::cow::ShadowBlockStore>();
+        ExtentAllocator alloc { };
+        ironduke::cow::ShadowMutationContext ctx { };
+        DirectoryBTree dir { };
+        ironduke::cow::ShadowTreeRoot gen1Root { };
+        setupGen1(dev, *store, alloc, ctx, dir, gen1Root);
+
+        // Stage gen 2 shadow directory root (replaces old.txt with new.txt via CoW).
+        ctx.committedGeneration = 1ULL;
+        ctx.nextGeneration      = 2ULL;
+        ASSERT_EQ(insertDirEntry(dir, "new.txt", 7U, InodeId { 20ULL }, PosixNodeKind::Regular), DirStatus::Ok);
+        const ironduke::cow::ShadowTreeRoot gen2Root = dir.btreeRoot;
+        BlockBuffer gen2Block { };
+        ASSERT_EQ(ironduke::disk::readBlock(dev, { gen2Root.blockIdx }, gen2Block), ironduke::disk::TransferStatus::Ok);
+        const ironduke::disk::ShadowBlockWrite sw { { gen2Root.blockIdx }, &gen2Block };
+
+        dev.writeCount  = 0U;
+        dev.flushCount  = 0U;
+        dev.failOnWrite = (faultMode == 0) ? 1U : ((faultMode == 2) ? 2U : 0U);
+        dev.failOnFlush = (faultMode == 1) ? 1U : ((faultMode == 3) ? 2U : 0U);
+        const ironduke::disk::CommitOutcome c2
+            = ironduke::disk::commitCheckpoint(dev, 1ULL, makeSb(2ULL, gen2Root), &sw, 1U);
+        EXPECT_NE(c2.status, ironduke::disk::CommitStatus::Ok);
+
+        // Reopen with zero cached state and verify recovered root is intact gen 1 or intact gen 2.
+        auto freshStore        = std::make_unique<ironduke::cow::ShadowBlockStore>();
+        freshStore->deviceCtx  = &dev;
+        freshStore->deviceRead = [](void* c, uint64_t idx, BlockBuffer& dst) noexcept -> bool {
+            CrashRamDevice* d = static_cast<CrashRamDevice*>(c);
+            return ironduke::disk::readBlock(*d, { idx }, dst) == ironduke::disk::TransferStatus::Ok;
+        };
+        const ironduke::disk::RecoveryChoice rec = ironduke::disk::selectLatestValidSuperblock(dev);
+        ASSERT_EQ(rec.status, ironduke::disk::RecoveryStatus::Ok);
+        BlockBuffer rawRoot { };
+        ASSERT_EQ(ironduke::disk::readBlock(dev, { rec.header.subvolumeTreeRoot }, rawRoot),
+            ironduke::disk::TransferStatus::Ok);
+        ironduke::cow::BTreeNode decodedRoot { };
+        ASSERT_TRUE(ironduke::cow::decodeNode(rawRoot, decodedRoot));
+        EXPECT_EQ(decodedRoot.header.nodeBlockIdx, rec.header.subvolumeTreeRoot);
+        ironduke::cow::ShadowMutationContext roCtx { freshStore.get(), nullptr, rec.header.generation,
+            rec.header.generation + 1ULL };
+        DirectoryBTree reopened { };
+        reopened.shadowCtx            = &roCtx;
+        reopened.btreeRoot.blockIdx   = rec.header.subvolumeTreeRoot;
+        reopened.btreeRoot.level      = decodedRoot.header.level;
+        reopened.btreeRoot.rootDigest = decodedRoot.nodeDigest;
+        reopened.btreeRoot.generation = decodedRoot.header.generation;
+        DirEntry hit { };
+        if (rec.header.generation == 1ULL) {
+            EXPECT_EQ(rec.header.subvolumeTreeRoot, gen1Root.blockIdx);
+            EXPECT_EQ(ironduke::security::constantTimeDigestEqual(decodedRoot.nodeDigest, gen1Root.rootDigest), true);
+            ASSERT_EQ(lookupDirEntry(reopened, "old.txt", 7U, hit), DirStatus::Ok);
+            EXPECT_EQ(hit.targetInode.value, 10ULL);
+            EXPECT_EQ(lookupDirEntry(reopened, "new.txt", 7U, hit), DirStatus::NotFound);
+        } else {
+            EXPECT_EQ(rec.header.generation, 2ULL);
+            EXPECT_EQ(rec.header.subvolumeTreeRoot, gen2Root.blockIdx);
+            EXPECT_EQ(ironduke::security::constantTimeDigestEqual(decodedRoot.nodeDigest, gen2Root.rootDigest), true);
+            ASSERT_EQ(lookupDirEntry(reopened, "old.txt", 7U, hit), DirStatus::Ok);
+            ASSERT_EQ(lookupDirEntry(reopened, "new.txt", 7U, hit), DirStatus::Ok);
+            EXPECT_EQ(hit.targetInode.value, 20ULL);
+        }
+    }
+}
+
+TEST(Phase005Fault, RenameRamShadowRollbackAndInvalidDst)
+{
+    // 1. RAM-mode shadow directory rename exercises intermediate node reclaim and abort snapshot restore.
+    auto ramStore = std::make_unique<ironduke::cow::ShadowBlockStore>();
+    ExtentAllocator rAlloc { };
+    ASSERT_EQ(initExtentAllocator(rAlloc, 256ULL, 0ULL), AllocStatus::Ok);
+    ironduke::cow::ShadowMutationContext rCtx { ramStore.get(), &rAlloc, 0ULL, 1ULL, nullptr, true };
+    auto ns = std::make_unique<MutableNamespace>();
+    initRootNamespace(*ns, 1ULL);
+    ns->dirs[0].shadowCtx = &rCtx;
+    InodeId a { };
+    InodeId b { };
+    InodeId anchor { };
+    ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "anchor", 6U, PosixNodeKind::Regular, anchor), MutationStatus::Ok);
+    ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "a", 1U, PosixNodeKind::Regular, a), MutationStatus::Ok);
+    ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "b", 1U, PosixNodeKind::Regular, b), MutationStatus::Ok);
+    EXPECT_EQ(renameEntry(*ns, InodeId { 1ULL }, "a", InodeId { 1ULL }, "bad/dst"), MutationStatus::InvalidArgs);
+    // Replace existing entry in RAM-mode shadow tree (creates intermediate node and reclaims it).
+    ASSERT_EQ(renameEntry(*ns, InodeId { 1ULL }, "a", InodeId { 1ULL }, "b"), MutationStatus::Ok);
+    // Trigger OutOfSpace during RAM-mode shadow rename and verify RAM store slots and directory restore cleanly.
+    const size_t storeBefore = ramStore->count;
+    std::vector<ExtentRange> held;
+    while (ironduke::cow::freeBlockCount(rAlloc) > 0ULL) {
+        ExtentRange tmp { };
+        if (allocateExtent(rAlloc, 1ULL, tmp) != AllocStatus::Ok) {
+            break;
+        }
+        held.push_back(tmp);
+    }
+    EXPECT_NE(renameEntry(*ns, InodeId { 1ULL }, "b", InodeId { 1ULL }, "c"), MutationStatus::Ok);
+    EXPECT_EQ(ramStore->count, storeBefore);
+    DirEntry hit { };
+    EXPECT_EQ(lookupDirEntry(ns->dirs[0], "b", 1U, hit), DirStatus::Ok);
+    EXPECT_EQ(lookupDirEntry(ns->dirs[0], "c", 1U, hit), DirStatus::NotFound);
+
+    // 2. Cross-parent rename with two distinct RAM-mode shadow directories and distinct allocators.
+    auto ramStore2 = std::make_unique<ironduke::cow::ShadowBlockStore>();
+    ExtentAllocator rAlloc2 { };
+    ASSERT_EQ(initExtentAllocator(rAlloc2, 256ULL, 0ULL), AllocStatus::Ok);
+    ironduke::cow::ShadowMutationContext rCtx2 { ramStore2.get(), &rAlloc2, 0ULL, 1ULL, nullptr, true };
+    for (const ExtentRange& r : held) {
+        ASSERT_EQ(ironduke::cow::releaseExtent(rAlloc, r, 1ULL), AllocStatus::Ok);
+    }
+    uint64_t freed = 0ULL;
+    ASSERT_EQ(ironduke::cow::drainQuarantine(rAlloc, 1ULL, freed), AllocStatus::Ok);
+    rCtx.committedGeneration = 1ULL;
+    rCtx.nextGeneration      = 2ULL;
+    InodeId sub { };
+    ASSERT_EQ(createNode(*ns, InodeId { 1ULL }, "sub", 3U, PosixNodeKind::Directory, sub), MutationStatus::Ok);
+    const size_t subSlot        = findInodeSlot(*ns, sub);
+    ns->dirs[subSlot].shadowCtx = &rCtx2;
+    ASSERT_EQ(renameEntry(*ns, InodeId { 1ULL }, "b", sub, "moved"), MutationStatus::Ok);
+    EXPECT_EQ(lookupDirEntry(ns->dirs[subSlot], "moved", 5U, hit), DirStatus::Ok);
+
+    // 3. Standalone cross-parent rename into full destination directory returns TableFull.
+    auto fullNs = std::make_unique<MutableNamespace>();
+    initRootNamespace(*fullNs, 1ULL);
+    InodeId dFull { };
+    InodeId srcFile { };
+    ASSERT_EQ(createNode(*fullNs, InodeId { 1ULL }, "dFull", 5U, PosixNodeKind::Directory, dFull), MutationStatus::Ok);
+    ASSERT_EQ(
+        createNode(*fullNs, InodeId { 1ULL }, "srcFile", 7U, PosixNodeKind::Regular, srcFile), MutationStatus::Ok);
+    for (size_t i = 0U; i < kMaxDirectoryEntries; ++i) {
+        char nm[8] { };
+        nm[0] = 'x';
+        nm[1] = static_cast<char>('0' + (i / 10U));
+        nm[2] = static_cast<char>('0' + (i % 10U));
+        ASSERT_EQ(linkNode(*fullNs, dFull, nm, 3U, srcFile), MutationStatus::Ok);
+    }
+    EXPECT_EQ(renameEntry(*fullNs, InodeId { 1ULL }, "srcFile", dFull, "overflow"), MutationStatus::TableFull);
 }
 
 } // namespace

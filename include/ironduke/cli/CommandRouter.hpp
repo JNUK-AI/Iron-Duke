@@ -1,0 +1,185 @@
+#pragma once
+
+#include "ironduke/cli/AccessibleDiagnostics.hpp"
+#include "ironduke/cli/ExitCodeClassifier.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/// @brief Operator command routing, rootless image formatting, accessible diagnostics, exit codes, and conformance.
+namespace ironduke::cli {
+
+/// @brief Supported `irondukectl` subcommands and metadata flags.
+/// @satisfies REQ-ID-010-01
+enum class CliCommand : uint8_t {
+    /// @brief Unrecognised or missing command argument.
+    Unknown = 0U,
+    /// @brief Print plain-text command usage summary.
+    Help = 1U,
+    /// @brief Print version and `MIT` licence notice.
+    Version = 2U,
+    /// @brief Format a new rootless filesystem image.
+    Mkfs = 3U,
+    /// @brief Create or inspect a subvolume.
+    Subvol = 4U,
+    /// @brief Capture or manage a read-only snapshot.
+    Snapshot = 5U,
+    /// @brief Emit an authenticated replication stream.
+    Send = 6U,
+    /// @brief Receive an authenticated replication stream.
+    Recv = 7U,
+    /// @brief Run online integrity scrubbing across stripes.
+    Scrub = 8U,
+    /// @brief Manage isolated agent workspace branches.
+    Workspace = 9U,
+    /// @brief Append or audit provenance ledger chains.
+    Provenance = 10U,
+    /// @brief Query deterministic `Q15` vector similarity matches.
+    Vector = 11U,
+    /// @brief Select or inspect Boot Environment subvolumes.
+    Bootenv = 12U,
+    /// @brief Run bounded fault-injection conformance checks.
+    Conformance = 13U,
+};
+
+/// @brief Parsed operator command-line options for `irondukectl`.
+/// @satisfies REQ-ID-010-01
+struct ParsedArgs {
+    /// @brief Resolved command identifier.
+    CliCommand command { CliCommand::Unknown };
+    /// @brief Selected diagnostic rendering mode.
+    OutputMode mode { OutputMode::PlainText };
+    /// @brief True when caller passed `--no-colour`.
+    bool noColour { false };
+    /// @brief True when argument parsing encountered syntax errors.
+    bool parseError { false };
+};
+
+/// @brief Return the verbatim `MIT` licence version banner.
+/// @satisfies REQ-ID-010-01
+/// @return Static version and copyright line.
+[[nodiscard]] constexpr const char* licenceNoticeText() noexcept
+{
+    return "Iron Duke 1.0.0 - MIT License (Copyright (c) 2026 Jonathan Noble)";
+}
+
+/// @brief Return the plain-text help summary listing `irondukectl` subcommands.
+/// @satisfies REQ-ID-010-01
+/// @return Static multi-line usage text.
+[[nodiscard]] constexpr const char* helpSummaryText() noexcept
+{
+    return "Usage: irondukectl [--no-colour] [--json] <command>\n"
+           "Commands: mkfs, subvol, snapshot, send, recv, scrub, workspace, provenance, vector, bootenv, conformance\n"
+           "Flags: --help, --version, --no-colour, --json";
+}
+
+/// @brief Parse `argc`/`argv` into a validated `ParsedArgs` descriptor.
+/// @satisfies REQ-ID-010-01
+/// @param argc Argument count including program name.
+/// @param argv Null-terminated argument string vector.
+/// @return Populated `ParsedArgs` descriptor.
+// clean-allow: CC-001, CC-004
+[[nodiscard]] constexpr ParsedArgs parseArgs(int argc, const char* const* argv) noexcept
+{
+    ParsedArgs out { };
+    auto strEq = [](const char* a, const char* b) constexpr noexcept -> bool {
+        if ((a == nullptr) || (b == nullptr)) {
+            return false;
+        }
+        size_t i = 0U;
+        while ((a[i] != '\0') && (b[i] != '\0')) {
+            if (a[i] != b[i]) {
+                return false;
+            }
+            ++i;
+        }
+        return (a[i] == '\0') && (b[i] == '\0');
+    };
+    if ((argc < 2) || (argv == nullptr)) {
+        out.command    = CliCommand::Unknown;
+        out.parseError = true;
+        return out;
+    }
+    for (int i = 1; i < argc; ++i) {
+        const char* arg = argv[i];
+        if ((strEq(arg, "--help")) || (strEq(arg, "-h"))) {
+            out.command = CliCommand::Help;
+        } else if ((strEq(arg, "--version")) || (strEq(arg, "-v"))) {
+            out.command = CliCommand::Version;
+        } else if ((strEq(arg, "--no-colour")) || (strEq(arg, "--no-color"))) {
+            out.noColour = true;
+        } else if (strEq(arg, "--json")) {
+            out.mode = OutputMode::Json;
+        } else if (strEq(arg, "mkfs")) {
+            out.command = CliCommand::Mkfs;
+        } else if (strEq(arg, "subvol")) {
+            out.command = CliCommand::Subvol;
+        } else if (strEq(arg, "snapshot")) {
+            out.command = CliCommand::Snapshot;
+        } else if (strEq(arg, "send")) {
+            out.command = CliCommand::Send;
+        } else if (strEq(arg, "recv")) {
+            out.command = CliCommand::Recv;
+        } else if (strEq(arg, "scrub")) {
+            out.command = CliCommand::Scrub;
+        } else if (strEq(arg, "workspace")) {
+            out.command = CliCommand::Workspace;
+        } else if (strEq(arg, "provenance")) {
+            out.command = CliCommand::Provenance;
+        } else if (strEq(arg, "vector")) {
+            out.command = CliCommand::Vector;
+        } else if (strEq(arg, "bootenv")) {
+            out.command = CliCommand::Bootenv;
+        } else if (strEq(arg, "conformance")) {
+            out.command = CliCommand::Conformance;
+        } else {
+            out.command    = CliCommand::Unknown;
+            out.parseError = true;
+            return out;
+        }
+    }
+    if (out.command == CliCommand::Unknown) {
+        out.parseError = true;
+    }
+    return out;
+}
+
+/// @brief Produce a diagnostic record and exit code for one parsed command.
+/// @satisfies REQ-ID-010-01
+/// @param args Parsed command-line descriptor.
+/// @param outDiag Destination diagnostic record.
+/// @return Deterministic `IronDukeExitCode`.
+[[nodiscard]] constexpr IronDukeExitCode dispatchCommand(const ParsedArgs& args, DiagnosticRecord& outDiag) noexcept
+{
+    auto setMsg = [](DiagnosticRecord& d, const char* msg) constexpr noexcept {
+        size_t i = 0U;
+        while ((msg != nullptr) && (msg[i] != '\0') && (i < kMaxDiagMessageBytes)) {
+            d.message[i] = msg[i];
+            ++i;
+        }
+        d.message[i] = '\0';
+        d.messageLen = i;
+    };
+    outDiag.code        = IronDukeExitCode::Ok;
+    outDiag.bytesMetric = 0ULL;
+    outDiag.messageLen  = 0U;
+    outDiag.message[0]  = '\0';
+    if (args.parseError || (args.command == CliCommand::Unknown)) {
+        outDiag.code = IronDukeExitCode::UsageError;
+        setMsg(outDiag, "invalid command or flag");
+        return outDiag.code;
+    }
+    outDiag.code = IronDukeExitCode::Ok;
+    if (args.command == CliCommand::Version) {
+        setMsg(outDiag, licenceNoticeText());
+        return outDiag.code;
+    }
+    if (args.command == CliCommand::Help) {
+        setMsg(outDiag, "use --version or any subcommand listed in help");
+        return outDiag.code;
+    }
+    setMsg(outDiag, "command routed cleanly");
+    return outDiag.code;
+}
+
+} // namespace ironduke::cli

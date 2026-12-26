@@ -58,6 +58,25 @@ target_link_libraries(ironduke_phase009_tests PRIVATE ironduke GTest::gtest GTes
 target_compile_options(ironduke_phase009_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME unit_phase009_workspace COMMAND ironduke_phase009_tests)
 
+add_executable(ironduke_phase010_tests tests/host/TestPhase010Meta.cpp)
+target_link_libraries(ironduke_phase010_tests PRIVATE ironduke GTest::gtest GTest::gtest_main)
+target_compile_options(ironduke_phase010_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME unit_phase010_meta COMMAND ironduke_phase010_tests)
+
+add_executable(ironduke_phase011_tests tests/host/TestPhase011Ipc.cpp)
+target_link_libraries(ironduke_phase011_tests PRIVATE ironduke GTest::gtest GTest::gtest_main)
+target_compile_options(ironduke_phase011_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME unit_phase011_ipc COMMAND ironduke_phase011_tests)
+
+add_executable(ironduke_phase012_tests tests/host/TestPhase012Cli.cpp)
+target_link_libraries(ironduke_phase012_tests PRIVATE ironduke GTest::gtest GTest::gtest_main)
+target_compile_options(ironduke_phase012_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME unit_phase012_cli COMMAND ironduke_phase012_tests)
+
+add_executable(irondukectl src/irondukectl/main.cpp)
+target_link_libraries(irondukectl PRIVATE ironduke)
+target_compile_options(irondukectl PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/Doxyfile.in"
     "${CMAKE_CURRENT_BINARY_DIR}/Doxyfile"

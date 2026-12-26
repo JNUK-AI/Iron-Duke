@@ -15,11 +15,14 @@ extern "C" unsigned int __VERIFIER_nondet_uint(void);
 extern "C" unsigned char __VERIFIER_nondet_uchar(void);
 
 using ironduke::cow::ExtentAllocator;
+using ironduke::cow::initExtentAllocator;
 using ironduke::posix::BlockLookupResult;
 using ironduke::posix::cloneFileExtents;
 using ironduke::posix::FileExtentMap;
+using ironduke::posix::FileStreamContext;
 using ironduke::posix::InodeId;
 using ironduke::posix::InodeRecord;
+using ironduke::posix::IoResult;
 using ironduke::posix::isValidEntryName;
 using ironduke::posix::isValidInodeRecord;
 using ironduke::posix::isValidNanoTimestamp;
@@ -34,10 +37,12 @@ using ironduke::posix::normalisePath;
 using ironduke::posix::PathStatus;
 using ironduke::posix::PosixNodeKind;
 using ironduke::posix::preadStream;
+using ironduke::posix::pwriteStream;
 using ironduke::posix::ReflinkResult;
 using ironduke::posix::ReflinkStatus;
 using ironduke::posix::StreamDataPool;
 using ironduke::posix::StreamStatus;
+using ironduke::posix::truncateStream;
 
 int main()
 {
@@ -66,7 +71,7 @@ int main()
 
     // 3. Sparse hole lookup returns isHole == true for unmapped blocks.
     FileExtentMap extMap { };
-    extMap.isInline = false;
+    extMap.isInline              = false;
     const BlockLookupResult hole = lookupLogicalBlock(extMap, 5ULL);
     assert(hole.isHole);
     assert(!hole.isInline);
@@ -75,8 +80,8 @@ int main()
     StreamDataPool pool { };
     InodeRecord dirNode { };
     dirNode.kind = PosixNodeKind::Directory;
-    assert(preadStream(pool, dirNode, extMap, 0ULL, nullptr, 0U, { 0LL, 0U, 0U }).status
-        == StreamStatus::NotRegularFile);
+    assert(
+        preadStream(pool, dirNode, extMap, 0ULL, nullptr, 0U, { 0LL, 0U, 0U }).status == StreamStatus::NotRegularFile);
 
     // 5. Path normalisation clamps parent escapes at chroot root "/".
     char norm[kMaxPathBytes] { };
@@ -101,14 +106,60 @@ int main()
     src.inlineLength  = 4U;
     FileExtentMap srcMap { };
     FileExtentMap dstMap { };
-    srcMap.isInline      = true;
-    srcMap.byteLength    = 4ULL;
-    srcMap.inlineData[0] = __VERIFIER_nondet_uchar();
+    srcMap.isInline        = true;
+    srcMap.byteLength      = 4ULL;
+    srcMap.inlineData[0]   = __VERIFIER_nondet_uchar();
     const ReflinkResult rr = cloneFileExtents(alloc, src, srcMap, dst, dstMap);
     assert(rr.status == ReflinkStatus::Ok);
     assert(rr.blocksCopied == 0ULL);
     assert(dstMap.inlineData[0] == srcMap.inlineData[0]);
     assert(kMaxInlineBytes == 256U);
+
+    // 7. Zero-length write leaves inline length, generation, and timestamps unchanged.
+    ExtentAllocator zAlloc { };
+    const ironduke::cow::AllocStatus zInit = initExtentAllocator(zAlloc, 64ULL, 1ULL);
+    assert(zInit == ironduke::cow::AllocStatus::Ok);
+    FileStreamContext zCtx { &pool, &zAlloc, 9ULL };
+    InodeRecord zInode { };
+    zInode.id            = InodeId { 4ULL };
+    zInode.kind          = PosixNodeKind::Regular;
+    zInode.byteLength    = 3ULL;
+    zInode.hasInlineData = true;
+    zInode.inlineLength  = 3U;
+    zInode.generation    = 5ULL;
+    zInode.modifyTime    = { 10LL, 20U, 0U };
+    zInode.changeTime    = { 10LL, 20U, 0U };
+    FileExtentMap zMap { };
+    zMap.isInline        = true;
+    zMap.byteLength      = 3ULL;
+    zMap.inlineData[0]   = __VERIFIER_nondet_uchar();
+    const uint8_t saved0 = zMap.inlineData[0];
+    const IoResult zRes  = pwriteStream(zCtx, zInode, zMap, 8ULL, nullptr, 0U, { 99LL, 0U, 0U });
+    assert(zRes.status == StreamStatus::Ok);
+    assert(zRes.bytesTransferred == 0U);
+    assert(zRes.newByteLength == 3ULL);
+    assert(zInode.byteLength == 3ULL);
+    assert(zInode.generation == 5ULL);
+    assert(zInode.modifyTime.seconds == 10LL);
+    assert(zMap.inlineData[0] == saved0);
+
+    // 8. Inline shrink followed by grow clears tail bytes to zero.
+    const unsigned char fill = __VERIFIER_nondet_uchar();
+    zMap.inlineData[0]       = fill;
+    zMap.inlineData[1]       = fill;
+    zMap.inlineData[2]       = fill;
+    zMap.inlineData[3]       = fill;
+    zMap.byteLength          = 4ULL;
+    zInode.byteLength        = 4ULL;
+    zInode.inlineLength      = 4U;
+    const IoResult sRes      = truncateStream(zCtx, zInode, zMap, 1ULL, { 12LL, 0U, 0U });
+    assert(sRes.status == StreamStatus::Ok);
+    const IoResult gRes = truncateStream(zCtx, zInode, zMap, 4ULL, { 13LL, 0U, 0U });
+    assert(gRes.status == StreamStatus::Ok);
+    assert(zMap.inlineData[0] == fill);
+    assert(zMap.inlineData[1] == 0U);
+    assert(zMap.inlineData[2] == 0U);
+    assert(zMap.inlineData[3] == 0U);
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");

@@ -767,4 +767,34 @@ TEST(Phase004Integration, AdaptiveArcCoalescingAllocatorAtomicBatchAndBTreeRootT
     EXPECT_EQ(writeShadowTreeNode(fullCtx, fullNode, fullPtr), TreeStatus::OutOfSpace);
 }
 
+TEST(Phase004Unit, ExtentAllocatorSubRangeSplitAndMultiEntryRelease)
+{
+    ExtentAllocator alloc { };
+    ASSERT_EQ(initExtentAllocator(alloc, 128ULL, 0ULL), AllocStatus::Ok);
+    const uint64_t baselineFree = freeBlockCount(alloc);
+    ExtentRange ext { };
+    ASSERT_EQ(allocateExtent(alloc, 6ULL, ext), AllocStatus::Ok); // [18, 24)
+    ASSERT_EQ(incrementExtentRef(alloc, { ext.startBlock + 2ULL, 2ULL }), AllocStatus::Ok); // [20, 22) ref=2
+    // Middle split leaves [18, 20) ref=1, [22, 24) ref=1, [20, 22) ref=2.
+    EXPECT_EQ(releaseExtent(alloc, { ext.startBlock + 2ULL, 2ULL }, 1ULL), AllocStatus::Ok); // [20, 22) ref=1
+    EXPECT_EQ(releaseExtent(alloc, ext, 1ULL), AllocStatus::Ok); // Multi-entry release across all 3 slices
+    uint64_t freed = 0ULL;
+    ASSERT_EQ(drainQuarantine(alloc, 1ULL, freed), AllocStatus::Ok);
+    EXPECT_EQ(freed, 6ULL);
+    EXPECT_EQ(freeBlockCount(alloc), baselineFree);
+    EXPECT_EQ(alloc.entryCount, 0U);
+
+    // TableFull when splitting a middle slice would exceed kMaxTrackedExtents.
+    ExtentAllocator fullAlloc { };
+    ASSERT_EQ(initExtentAllocator(fullAlloc, 512ULL, 0ULL), AllocStatus::Ok);
+    ExtentRange big { };
+    ASSERT_EQ(allocateExtent(fullAlloc, 4ULL, big), AllocStatus::Ok);
+    while (fullAlloc.entryCount < ironduke::cow::kMaxTrackedExtents) {
+        ExtentRange tmp { };
+        ASSERT_EQ(allocateExtent(fullAlloc, 1ULL, tmp), AllocStatus::Ok);
+    }
+    EXPECT_EQ(releaseExtent(fullAlloc, { big.startBlock + 1ULL, 1ULL }, 1ULL), AllocStatus::TableFull);
+    EXPECT_EQ(incrementExtentRef(fullAlloc, { big.startBlock + 1ULL, 1ULL }), AllocStatus::TableFull);
+}
+
 } // namespace

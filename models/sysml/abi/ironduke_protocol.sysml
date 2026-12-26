@@ -231,6 +231,67 @@ package IronDukeAbiProtocol {
         attribute kMaxStreamDeltas : Integer = 32;
     }
 
+    part def MetaProvenanceWireConstants {
+        doc /* Fixed provenance record wire width matching ProvenanceRecordWire.hpp. */
+        attribute kProvenanceWireBytes : Integer = 200;
+    }
+
+    part def MetaProvenanceLedgerConstants {
+        doc /* Fixed provenance ledger capacity matching ProvenanceLedger.hpp. */
+        attribute kMaxProvenanceRecords : Integer = 64;
+    }
+
+    part def MetaAttrConstants {
+        doc /* Fixed inline, spilled, and attribute name size bounds matching TypedAttributeCodec.hpp. */
+        attribute kMaxInlineAttrBytes : Integer = 256;
+        attribute kMaxSpilledAttrBytes : Integer = 65536;
+        attribute kMaxAttrNameBytes : Integer = 128;
+    }
+
+    part def MetaVectorQuantConstants {
+        doc /* Fixed Q15 vector dimension bounds matching VectorQuantiser.hpp. */
+        attribute kMinVectorDims : Integer = 64;
+        attribute kMaxVectorDims : Integer = 1536;
+    }
+
+    part def MetaVectorIndexConstants {
+        doc /* Fixed centroid bucket and top-K result limits matching VectorSimilarityIndex.hpp. */
+        attribute kMaxCentroidBuckets : Integer = 8;
+        attribute kMaxVectorsPerBucket : Integer = 16;
+        attribute kMaxTopKResults : Integer = 16;
+    }
+
+    part def IpcFrameConstants {
+        doc /* Fixed 8192 B SharedIpcFrame layout constants matching SharedBufferCodec.hpp. */
+        attribute kFrameBytes : Integer = 8192;
+        attribute kPathBytes : Integer = 256;
+        attribute kPayloadBytes : Integer = 7848;
+        attribute kCredsTailBytes : Integer = 88;
+    }
+
+    part def IpcDispatcherConstants {
+        doc /* Fixed SMP worker and queue bounds matching SmpServerDispatcher.hpp. */
+        attribute kMaxWorkers : Integer = 4;
+        attribute kMaxPendingRequests : Integer = 16;
+    }
+
+    part def CliDiagConstants {
+        doc /* Fixed diagnostic message and output buffer bounds matching AccessibleDiagnostics.hpp. */
+        attribute kMaxDiagMessageBytes : Integer = 128;
+        attribute kMaxDiagOutputBytes : Integer = 512;
+    }
+
+    part def CliFormatConstants {
+        doc /* Fixed TAR block and import entry limits matching VolumeFormatter.hpp. */
+        attribute kTarBlockBytes : Integer = 512;
+        attribute kMaxImportEntries : Integer = 32;
+    }
+
+    part def CliConformanceConstants {
+        doc /* Fixed conformance check count matching FaultConformanceRunner.hpp. */
+        attribute kConformanceCheckCount : Integer = 5;
+    }
+
     part def IronDukeAbiBundle {
         doc /* Wired ABI container uniting opcodes, disk, security, RAID, CoW, POSIX, boot, access, CAS, and workspace constants. */
         part ops : IronDukeOps;
@@ -267,6 +328,16 @@ package IronDukeAbiProtocol {
         part workspaceSandbox : WorkspaceSandboxConstants;
         part workspaceCommit : WorkspaceCommitConstants;
         part workspaceStream : WorkspaceStreamConstants;
+        part metaProvenanceWire : MetaProvenanceWireConstants;
+        part metaProvenanceLedger : MetaProvenanceLedgerConstants;
+        part metaAttr : MetaAttrConstants;
+        part metaVectorQuant : MetaVectorQuantConstants;
+        part metaVectorIndex : MetaVectorIndexConstants;
+        part ipcFrame : IpcFrameConstants;
+        part ipcDispatcher : IpcDispatcherConstants;
+        part cliDiag : CliDiagConstants;
+        part cliFormat : CliFormatConstants;
+        part cliConformance : CliConformanceConstants;
     }
 
     part ironDukeAbi : IronDukeAbiBundle;

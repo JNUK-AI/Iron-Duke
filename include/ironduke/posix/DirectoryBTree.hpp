@@ -226,9 +226,10 @@ struct DirectoryBTree {
         }
         const uint64_t meta = (static_cast<uint64_t>(kind) << 8U) | static_cast<uint64_t>(len);
         cow::ShadowTreeRoot nextRoot { };
-        if (cow::insertShadow(*dir.shadowCtx, dir.btreeRoot, { bKey, { target.value, meta, dig } }, nextRoot)
-            != cow::TreeStatus::Ok) {
-            return DirStatus::DirectoryFull;
+        const cow::TreeStatus trc
+            = cow::insertShadow(*dir.shadowCtx, dir.btreeRoot, { bKey, { target.value, meta, dig } }, nextRoot);
+        if (trc != cow::TreeStatus::Ok) {
+            return (trc == cow::TreeStatus::CorruptNode) ? DirStatus::CorruptWire : DirStatus::DirectoryFull;
         }
         dir.btreeRoot = nextRoot;
         ++dir.count;
@@ -374,8 +375,15 @@ struct DirectoryBTree {
             hi = hi | (static_cast<uint64_t>(dig.bytes[8U + b]) << (b * 8U));
         }
         cow::ShadowTreeRoot nextRoot { };
-        if (cow::removeShadow(*dir.shadowCtx, dir.btreeRoot, { hi, lo }, nextRoot) != cow::TreeStatus::Ok) {
-            return DirStatus::NotFound;
+        const cow::TreeStatus trc = cow::removeShadow(*dir.shadowCtx, dir.btreeRoot, { hi, lo }, nextRoot);
+        if (trc != cow::TreeStatus::Ok) {
+            if (trc == cow::TreeStatus::NotFound) {
+                return DirStatus::NotFound;
+            }
+            if (trc == cow::TreeStatus::OutOfSpace) {
+                return DirStatus::DirectoryFull;
+            }
+            return DirStatus::CorruptWire;
         }
         if (outRemoved != nullptr) {
             *outRemoved = found;

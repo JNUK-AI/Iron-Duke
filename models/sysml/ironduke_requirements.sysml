@@ -727,4 +727,213 @@ package IronDukeRequirements {
             uri = "docs/ironduke-standard.md";
         }
     }
+
+    requirement def <'REQ-ID-008'> ProvenanceAttributesAndVectorIndex {
+        doc /* The metadata module shall maintain hash-chained provenance ledgers, schema-typed extended attributes, and deterministic fixed-point vector similarity indexes. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 8: Provenance, Attributes, and Vector Index";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-008-01'> ProvenanceRecordWireCodec :> ProvenanceAttributesAndVectorIndex {
+        doc /* The provenance codec shall serialise the previous record digest, actor badge, model digest, input digests, run identifier, and output artefact digest. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 8: Provenance Record Codec";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-008-02'> MonotonicProvenanceLedger :> ProvenanceAttributesAndVectorIndex {
+        doc /* The provenance ledger shall append lineage records monotonically per subvolume and verify unbroken 256-bit BLAKE3 hash chains from genesis. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 8: Provenance Ledger";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-008-03'> SchemaTypedAttributeCodec :> ProvenanceAttributesAndVectorIndex {
+        doc /* The attribute codec shall validate typed byte, UTF-8, integer, finite float, and digest values up to 256 B inline or 64 kB spilled. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 8: Typed Attribute Codec";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-008-04'> AttributeNamespaceGuardPolicy :> ProvenanceAttributesAndVectorIndex {
+        doc /* The attribute guard shall enforce namespace permissions across user, AI, and security prefixes while denying unprivileged writes to security attributes. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 8: Attribute Namespace Guard";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-008-05'> NormalisedQ15VectorQuantiser :> ProvenanceAttributesAndVectorIndex {
+        doc /* The vector quantiser shall convert finite embeddings of 64 to 1536 dimensions into normalised Q15 fixed-point vectors and reject non-finite inputs. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 8: Vector Quantiser";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-008-06'> CentroidVectorSimilarityIndex :> ProvenanceAttributesAndVectorIndex {
+        doc /* The vector index shall store fixed-point vectors inside centroid-partitioned 4096 B blocks and rank top-K matches deterministically using integer dot products. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 8: Vector Similarity Index";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-009'> Ring3ServerAndIpcProtocol {
+        doc /* The inter-process communication module shall define IronDukeOp wire bindings, 8192 B shared-buffer framing, SMP worker concurrency, and supervised server recovery. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 9: Ring-3 Server and IPC Protocol";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-009-01'> IronDukeOpcodeWireProtocol :> Ring3ServerAndIpcProtocol {
+        doc /* The wire protocol shall assign IronDukeOp opcodes within 0x701 to 0x7FF covering POSIX, subvolume, snapshot, reflink, tensor, provenance, and vector operations. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 9: IronDukeOp Wire Protocol";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-009-02'> SharedIpcBufferFrameCodec :> Ring3ServerAndIpcProtocol {
+        doc /* The shared buffer codec shall validate 8192 B frames containing 256 B paths, 7848 B payloads, and 88 B credential tails. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 9: Shared Buffer Codec";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-009-03'> BlockIpcSectorAdapter :> Ring3ServerAndIpcProtocol {
+        doc /* The block adapter shall issue eight-sector 4096 B transfers within 7680 B limits and propagate explicit flush barriers to blk.elf. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 9: Block IPC Adapter";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-009-04'> SmpLockOrderedServerDispatcher :> Ring3ServerAndIpcProtocol {
+        doc /* The server dispatcher shall serve up to four SMP worker endpoints with concurrent verified reads and lock-ordered copy-on-write transaction commits. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 9: SMP Server Dispatcher";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-009-05'> SupervisedServerLifecycle :> Ring3ServerAndIpcProtocol {
+        doc /* The lifecycle controller shall commit a final checkpoint on shutdown and remount the highest valid superblock generation after supervised restarts. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 9: Server Lifecycle";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-010'> OperatorToolingAccessibilityAndConformance {
+        doc /* The operator tooling module shall provide rootless boot-image formatting, unified administration commands, accessible monochrome diagnostics, and fault-injection conformance checks. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 10: Operator Tooling, Accessibility, and Conformance";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-010-01'> IronDukeCliCommandRouter :> OperatorToolingAccessibilityAndConformance {
+        doc /* The command router shall dispatch irondukectl administration subcommands alongside help and version flags printing the MIT licence notice. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 10: Command Router";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-010-02'> RootlessVolumeImageFormatter :> OperatorToolingAccessibilityAndConformance {
+        doc /* The volume formatter shall initialise new Iron Duke images and populate bootable root subvolumes offline from directories or TAR archives without root privileges. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 10: Rootless Volume Formatter";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-010-03'> AccessibleMonochromeDiagnostics :> OperatorToolingAccessibilityAndConformance {
+        doc /* The diagnostic formatter shall emit plain-text British English metric SI messages respecting NO_COLOR and --no-colour flags alongside deterministic JSON output. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 10: Accessible Diagnostics";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-010-04'> DeterministicExitCodeClassifier :> OperatorToolingAccessibilityAndConformance {
+        doc /* The exit classifier shall map success, usage, integrity, conflict, and storage fault outcomes deterministically onto exit codes 0 through 4. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 10: Exit Code Taxonomy";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-010-05'> BoundedFaultConformanceRunner :> OperatorToolingAccessibilityAndConformance {
+        doc /* The conformance runner shall verify torn-write recovery, Reed-Solomon repair, tamper rejection, snapshot replication, and boot fallback within 64 MB RSS. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 10: Fault-Injection Conformance";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
 }

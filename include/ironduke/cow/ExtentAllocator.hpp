@@ -180,9 +180,10 @@ struct ExtentAllocator {
 /// @param alloc Allocator state containing the tracked extent.
 /// @param range Exact active extent range whose count increments.
 /// @return `AllocStatus::Ok`, `InvalidArgs`, `NotFound`, or `RefOverflow`.
+// clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr AllocStatus incrementExtentRef(ExtentAllocator& alloc, const ExtentRange& range) noexcept
 {
-    if (range.blockCount == 0ULL) {
+    if ((range.blockCount == 0ULL) || (range.startBlock > (UINT64_MAX - range.blockCount))) {
         return AllocStatus::InvalidArgs;
     }
     for (size_t i = 0U; i < alloc.entryCount; ++i) {
@@ -196,7 +197,76 @@ struct ExtentAllocator {
             return AllocStatus::Ok;
         }
     }
-    return AllocStatus::NotFound;
+    const uint64_t rStart = range.startBlock;
+    const uint64_t rEnd   = rStart + range.blockCount;
+    uint64_t covered      = 0ULL;
+    size_t extraSlots     = 0U;
+    for (size_t i = 0U; i < alloc.entryCount; ++i) {
+        const ExtentRefEntry& e = alloc.entries[i];
+        if (!e.active) {
+            continue;
+        }
+        const uint64_t eStart = e.range.startBlock;
+        const uint64_t eEnd   = eStart + e.range.blockCount;
+        if ((eEnd <= rStart) || (eStart >= rEnd)) {
+            continue;
+        }
+        if (e.refCount == UINT64_MAX) {
+            return AllocStatus::RefOverflow;
+        }
+        const uint64_t oStart = (eStart > rStart) ? eStart : rStart;
+        const uint64_t oEnd   = (eEnd < rEnd) ? eEnd : rEnd;
+        covered += (oEnd - oStart);
+        if (eStart < rStart) {
+            ++extraSlots;
+        }
+        if (eEnd > rEnd) {
+            ++extraSlots;
+        }
+    }
+    if (covered != range.blockCount) {
+        return AllocStatus::NotFound;
+    }
+    if ((alloc.entryCount + extraSlots) > kMaxTrackedExtents) {
+        return AllocStatus::TableFull;
+    }
+    const size_t origCount = alloc.entryCount;
+    for (size_t i = 0U; i < origCount; ++i) {
+        const ExtentRefEntry orig = alloc.entries[i];
+        if (!orig.active) {
+            continue;
+        }
+        const uint64_t eStart = orig.range.startBlock;
+        const uint64_t eEnd   = eStart + orig.range.blockCount;
+        if ((eEnd <= rStart) || (eStart >= rEnd)) {
+            continue;
+        }
+        const uint64_t oStart = (eStart > rStart) ? eStart : rStart;
+        const uint64_t oEnd   = (eEnd < rEnd) ? eEnd : rEnd;
+        if (eStart < rStart) {
+            alloc.entries[alloc.entryCount] = ExtentRefEntry {
+                { eStart, rStart - eStart },
+                orig.refCount,
+                0ULL,
+                true,
+                false,
+            };
+            ++alloc.entryCount;
+        }
+        if (eEnd > rEnd) {
+            alloc.entries[alloc.entryCount] = ExtentRefEntry {
+                { rEnd, eEnd - rEnd },
+                orig.refCount,
+                0ULL,
+                true,
+                false,
+            };
+            ++alloc.entryCount;
+        }
+        alloc.entries[i].range    = { oStart, oEnd - oStart };
+        alloc.entries[i].refCount = orig.refCount + 1ULL;
+    }
+    return AllocStatus::Ok;
 }
 
 /// @brief Decrement an extent reference count and quarantine it at zero references.
@@ -205,11 +275,12 @@ struct ExtentAllocator {
 /// @param range Exact extent range being released.
 /// @param retireGeneration Checkpoint generation protecting the extent until commit.
 /// @return `AllocStatus::Ok`, `InvalidArgs`, `AlreadyQuarantined`, or `NotFound`.
+// clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr AllocStatus releaseExtent(
     ExtentAllocator& alloc, const ExtentRange& range, uint64_t retireGeneration) noexcept
 {
     if ((range.startBlock < alloc.allocStart) || (range.blockCount == 0ULL)
-        || (retireGeneration <= alloc.committedGeneration)) {
+        || (range.startBlock > (UINT64_MAX - range.blockCount)) || (retireGeneration <= alloc.committedGeneration)) {
         return AllocStatus::InvalidArgs;
     }
     for (size_t i = 0U; i < alloc.entryCount; ++i) {
@@ -233,7 +304,80 @@ struct ExtentAllocator {
             return AllocStatus::Ok;
         }
     }
-    return AllocStatus::NotFound;
+    const uint64_t rStart = range.startBlock;
+    const uint64_t rEnd   = rStart + range.blockCount;
+    uint64_t covered      = 0ULL;
+    size_t extraSlots     = 0U;
+    for (size_t i = 0U; i < alloc.entryCount; ++i) {
+        const ExtentRefEntry& e = alloc.entries[i];
+        const uint64_t eStart   = e.range.startBlock;
+        const uint64_t eEnd     = eStart + e.range.blockCount;
+        if ((eEnd <= rStart) || (eStart >= rEnd)) {
+            continue;
+        }
+        if (e.quarantined) {
+            return AllocStatus::AlreadyQuarantined;
+        }
+        if (!e.active) {
+            return AllocStatus::NotFound;
+        }
+        const uint64_t oStart = (eStart > rStart) ? eStart : rStart;
+        const uint64_t oEnd   = (eEnd < rEnd) ? eEnd : rEnd;
+        covered += (oEnd - oStart);
+        if (eStart < rStart) {
+            ++extraSlots;
+        }
+        if (eEnd > rEnd) {
+            ++extraSlots;
+        }
+    }
+    if (covered != range.blockCount) {
+        return AllocStatus::NotFound;
+    }
+    if ((alloc.entryCount + extraSlots) > kMaxTrackedExtents) {
+        return AllocStatus::TableFull;
+    }
+    const size_t origCount = alloc.entryCount;
+    for (size_t i = 0U; i < origCount; ++i) {
+        const ExtentRefEntry orig = alloc.entries[i];
+        const uint64_t eStart     = orig.range.startBlock;
+        const uint64_t eEnd       = eStart + orig.range.blockCount;
+        if ((eEnd <= rStart) || (eStart >= rEnd)) {
+            continue;
+        }
+        const uint64_t oStart = (eStart > rStart) ? eStart : rStart;
+        const uint64_t oEnd   = (eEnd < rEnd) ? eEnd : rEnd;
+        if (eStart < rStart) {
+            alloc.entries[alloc.entryCount] = ExtentRefEntry {
+                { eStart, rStart - eStart },
+                orig.refCount,
+                0ULL,
+                true,
+                false,
+            };
+            ++alloc.entryCount;
+        }
+        if (eEnd > rEnd) {
+            alloc.entries[alloc.entryCount] = ExtentRefEntry {
+                { rEnd, eEnd - rEnd },
+                orig.refCount,
+                0ULL,
+                true,
+                false,
+            };
+            ++alloc.entryCount;
+        }
+        alloc.entries[i].range = { oStart, oEnd - oStart };
+        if (orig.refCount > 1ULL) {
+            alloc.entries[i].refCount = orig.refCount - 1ULL;
+        } else {
+            alloc.entries[i].refCount         = 0ULL;
+            alloc.entries[i].active           = false;
+            alloc.entries[i].quarantined      = true;
+            alloc.entries[i].retireGeneration = retireGeneration;
+        }
+    }
+    return AllocStatus::Ok;
 }
 
 /// @brief Release quarantined extents, coalesce adjacent free runs, and compact tail slots.

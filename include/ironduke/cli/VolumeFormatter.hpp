@@ -1,0 +1,176 @@
+#pragma once
+
+#include "ironduke/disk/CheckpointCommitter.hpp"
+#include "ironduke/ipc/BlkIpcAdapter.hpp"
+#include "ironduke/posix/NamespaceMutations.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/// @brief Operator command routing, rootless image formatting, accessible diagnostics, exit codes, and conformance.
+namespace ironduke::cli {
+
+/// @brief Fixed `TAR` header block size in bytes (`512 B`).
+inline constexpr size_t kTarBlockBytes = 512U;
+
+/// @brief Maximum files imported into one rootless image population batch.
+inline constexpr size_t kMaxImportEntries = 32U;
+
+/// @brief Status codes emitted by rootless volume formatting and import routines.
+/// @satisfies REQ-ID-010-02
+enum class FormatStatus : uint8_t {
+    /// @brief Image format or import completed cleanly.
+    Ok = 0U,
+    /// @brief Caller supplied invalid block count, path, or buffer bounds.
+    InvalidArgs = 1U,
+    /// @brief Backing `blk.elf` adapter rejected checkpoint commit.
+    DeviceFault = 2U,
+    /// @brief Archive exceeded `kMaxImportEntries` or namespace table capacity.
+    TableFull = 3U,
+    /// @brief `TAR` header contained invalid size or name fields.
+    CorruptArchive = 4U,
+};
+
+/// @brief Options configuring rootless creation of an `Iron Duke` bootable image.
+/// @satisfies REQ-ID-010-02
+struct FormatOptions {
+    /// @brief Total logical `4096 B` blocks in the target image (`>= 256`).
+    uint64_t totalBlocks { 0ULL };
+    /// @brief Identifier assigned to the initial bootable root subvolume.
+    uint64_t bootSubvolumeId { 1ULL };
+    /// @brief Initial root tree block index (`>= 18`).
+    uint64_t rootTreeBlock { 18ULL };
+};
+
+/// @brief Summary describing files imported from a `TAR` archive or directory list.
+/// @satisfies REQ-ID-010-02
+struct ImportEntrySummary {
+    /// @brief Number of regular files or directories created.
+    size_t entriesImported { 0U };
+    /// @brief Sum of logical file byte sizes parsed from the input.
+    uint64_t totalBytes { 0ULL };
+};
+
+/// @brief Initialise an `Iron Duke` image rootlessly by committing generation `1`.
+/// @satisfies REQ-ID-010-02
+/// @param adapter Connected `ipc::BlkIpcAdapter` fronting the target image.
+/// @param opts Volume geometry and initial boot subvolume options.
+/// @return `FormatStatus::Ok`, `InvalidArgs`, or `DeviceFault`.
+[[nodiscard]] inline FormatStatus formatImage(ipc::BlkIpcAdapter& adapter, const FormatOptions& opts) noexcept
+{
+    if ((opts.totalBlocks < disk::kMinVolumeBlocks) || (opts.totalBlocks > disk::kMaxVolumeBlocks)
+        || (opts.bootSubvolumeId == 0ULL) || (opts.rootTreeBlock < 18ULL)) {
+        return FormatStatus::InvalidArgs;
+    }
+    if (!adapter.isInitialised()) {
+        return FormatStatus::DeviceFault;
+    }
+    disk::SuperblockHeader sb { };
+    sb.generation                 = 1ULL;
+    sb.totalBlocks                = opts.totalBlocks;
+    sb.subvolumeTreeRoot          = opts.rootTreeBlock;
+    sb.activeBootSubvolId         = opts.bootSubvolumeId;
+    const disk::CommitOutcome res = disk::commitCheckpoint(adapter, 0ULL, sb, nullptr, 0U);
+    return (res.status == disk::CommitStatus::Ok) ? FormatStatus::Ok : FormatStatus::DeviceFault;
+}
+
+/// @brief Populate a root namespace rootlessly from a raw `512 B`-block `TAR` buffer.
+/// @satisfies REQ-ID-010-02
+/// @param ns Target mutable namespace initialised with root inode `1`.
+/// @param tarData Pointer to `TAR` archive bytes.
+/// @param tarLen Byte length of `tarData`.
+/// @param outSummary Output imported entry count and total byte size.
+/// @return `FormatStatus::Ok`, `InvalidArgs`, `CorruptArchive`, or `TableFull`.
+// clean-allow: CC-001, CC-004
+[[nodiscard]] constexpr FormatStatus populateFromTar(
+    posix::MutableNamespace& ns, const uint8_t* tarData, size_t tarLen, ImportEntrySummary& outSummary) noexcept
+{
+    outSummary = ImportEntrySummary { };
+    if ((tarData == nullptr) || (tarLen < kTarBlockBytes)) {
+        return FormatStatus::InvalidArgs;
+    }
+    size_t offset = 0U;
+    while ((offset + kTarBlockBytes) <= tarLen) {
+        const uint8_t* hdr = tarData + offset;
+        if (hdr[0] == 0U) {
+            break;
+        }
+        if (outSummary.entriesImported >= kMaxImportEntries) {
+            return FormatStatus::TableFull;
+        }
+        size_t nameLen = 0U;
+        while ((nameLen < 100U) && (hdr[nameLen] != 0U)) {
+            ++nameLen;
+        }
+        if (nameLen == 0U) {
+            return FormatStatus::CorruptArchive;
+        }
+        uint64_t fileSize = 0ULL;
+        for (size_t i = 0U; i < 12U; ++i) {
+            const uint8_t ch = hdr[124U + i];
+            if ((ch == 0U) || (ch == ' ')) {
+                break;
+            }
+            if ((ch < '0') || (ch > '7')) {
+                return FormatStatus::CorruptArchive;
+            }
+            fileSize = (fileSize * 8ULL) + static_cast<uint64_t>(ch - '0');
+        }
+        char nameBuf[101] { };
+        for (size_t i = 0U; i < nameLen; ++i) {
+            nameBuf[i] = static_cast<char>(hdr[i]);
+        }
+        const uint8_t typeFlag = hdr[156U];
+        const posix::PosixNodeKind kind
+            = (typeFlag == '5') ? posix::PosixNodeKind::Directory : posix::PosixNodeKind::Regular;
+        posix::InodeId created { };
+        if (posix::createNode(ns, posix::InodeId { 1ULL }, nameBuf, nameLen, kind, created)
+            != posix::MutationStatus::Ok) {
+            return FormatStatus::CorruptArchive;
+        }
+        ++outSummary.entriesImported;
+        outSummary.totalBytes += fileSize;
+        const size_t dataBlocks = static_cast<size_t>((fileSize + kTarBlockBytes - 1ULL) / kTarBlockBytes);
+        const size_t step       = kTarBlockBytes + (dataBlocks * kTarBlockBytes);
+        if (step > (tarLen - offset)) {
+            return FormatStatus::CorruptArchive;
+        }
+        offset += step;
+    }
+    return FormatStatus::Ok;
+}
+
+/// @brief Populate a root namespace rootlessly from an explicit list of entry names.
+/// @satisfies REQ-ID-010-02
+/// @param ns Target mutable namespace initialised with root inode `1`.
+/// @param names Array of null-terminated entry names to create.
+/// @param count Number of names in `names`.
+/// @param outSummary Output imported entry count.
+/// @return `FormatStatus::Ok`, `InvalidArgs`, or `TableFull`.
+[[nodiscard]] constexpr FormatStatus populateFromDirectory(
+    posix::MutableNamespace& ns, const char* const* names, size_t count, ImportEntrySummary& outSummary) noexcept
+{
+    outSummary = ImportEntrySummary { };
+    if ((count > 0U) && (names == nullptr)) {
+        return FormatStatus::InvalidArgs;
+    }
+    if (count > kMaxImportEntries) {
+        return FormatStatus::TableFull;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        const char* nm = names[i];
+        size_t len     = 0U;
+        while ((nm != nullptr) && (nm[len] != '\0') && (len <= posix::kMaxNameBytes)) {
+            ++len;
+        }
+        posix::InodeId created { };
+        if (posix::createNode(ns, posix::InodeId { 1ULL }, nm, len, posix::PosixNodeKind::Regular, created)
+            != posix::MutationStatus::Ok) {
+            return FormatStatus::InvalidArgs;
+        }
+        ++outSummary.entriesImported;
+    }
+    return FormatStatus::Ok;
+}
+
+} // namespace ironduke::cli

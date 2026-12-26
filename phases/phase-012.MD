@@ -12,7 +12,7 @@
 | Module | `cli` (`include/ironduke/cli/`) |
 | Prerequisite Phases | `011` |
 | Assigned Leaf Requirements | `REQ-ID-010-01`, `REQ-ID-010-02`, `REQ-ID-010-03`, `REQ-ID-010-04`, `REQ-ID-010-05` |
-| Status | `PLANNED` |
+| Status | `COMPLETED` |
 
 ## Objective
 

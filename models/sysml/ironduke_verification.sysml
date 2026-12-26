@@ -1095,4 +1095,313 @@ package IronDukeVerification {
             testTargets = "unit_workspace, fuzz_sanitisers, resilience_workspace_conflicts, system_workspace_send_recv, coverage_gcov";
         }
     }
+
+    verification def VerifyProvenanceAttributesAndVectorIndex {
+        doc /* Parent trace covering hash-chained provenance ledgers, typed attributes, namespace guards, and Q15 vector search. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-008";
+            subsystem = "Meta";
+            status = "verified";
+            targetPhase = "Phase 10";
+            component = "include/ironduke/meta/ProvenanceRecordWire.hpp, include/ironduke/meta/ProvenanceLedger.hpp, include/ironduke/meta/TypedAttributeCodec.hpp, include/ironduke/meta/AttributeNamespaceGuard.hpp, include/ironduke/meta/VectorQuantiser.hpp, include/ironduke/meta/VectorSimilarityIndex.hpp";
+            tlaModel = "verification/tla/ProvenanceChain.tla";
+            runtimeTest = "tests/host/TestPhase010Meta.cpp";
+            testCategories = "unit, integration, system, fuzz, performance, security, resilience, coverage";
+            testTargets = "unit_meta, integration_meta_lineage, system_meta_retrieval, fuzz_sanitisers, perf_meta_topk, security_static, security_meta_acl, resilience_meta_chain, coverage_gcov";
+        }
+    }
+
+    verification def VerifyProvenanceRecordWireCodec {
+        doc /* Verifies 200 B provenance record encoding binding prev digest, actor badge, model, inputs, run ID, and output digest. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-008-01";
+            parentRequirementId = "REQ-ID-008";
+            subsystem = "Meta";
+            status = "verified";
+            targetPhase = "Phase 10";
+            component = "include/ironduke/meta/ProvenanceRecordWire.hpp";
+            smtProof = "verification/smt/REQ-ID-008-01.py";
+            bmcProof = "verification/bmc/MetaIndexBmc.cpp";
+            runtimeTest = "tests/host/TestPhase010Meta.cpp";
+            testCategories = "unit, fuzz, security, coverage";
+            testTargets = "unit_meta, fuzz_sanitisers, security_static, security_meta_acl, coverage_gcov";
+        }
+    }
+
+    verification def VerifyMonotonicProvenanceLedger {
+        doc /* Verifies monotonic append-only provenance sequencing and unbroken BLAKE3 hash chain verification from genesis. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-008-02";
+            parentRequirementId = "REQ-ID-008";
+            subsystem = "Meta";
+            status = "verified";
+            targetPhase = "Phase 10";
+            component = "include/ironduke/meta/ProvenanceLedger.hpp";
+            smtProof = "verification/smt/REQ-ID-008-02.py";
+            tlaModel = "verification/tla/ProvenanceChain.tla";
+            runtimeTest = "tests/host/TestPhase010Meta.cpp";
+            testCategories = "unit, security, resilience, integration, coverage";
+            testTargets = "unit_meta, security_static, security_meta_acl, resilience_meta_chain, integration_meta_lineage, coverage_gcov";
+        }
+    }
+
+    verification def VerifySchemaTypedAttributeCodec {
+        doc /* Verifies typed bytes, UTF-8, integer, finite float, and digest validation up to 256 B inline or 64 kB spilled. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-008-03";
+            parentRequirementId = "REQ-ID-008";
+            subsystem = "Meta";
+            status = "verified";
+            targetPhase = "Phase 10";
+            component = "include/ironduke/meta/TypedAttributeCodec.hpp";
+            smtProof = "verification/smt/REQ-ID-008-03.py";
+            bmcProof = "verification/bmc/MetaIndexBmc.cpp";
+            runtimeTest = "tests/host/TestPhase010Meta.cpp";
+            testCategories = "unit, fuzz, coverage";
+            testTargets = "unit_meta, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifyAttributeNamespaceGuardPolicy {
+        doc /* Verifies user, AI, and security attribute prefix separation and denial of unprivileged security writes. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-008-04";
+            parentRequirementId = "REQ-ID-008";
+            subsystem = "Meta";
+            status = "verified";
+            targetPhase = "Phase 10";
+            component = "include/ironduke/meta/AttributeNamespaceGuard.hpp";
+            smtProof = "verification/smt/REQ-ID-008-04.py";
+            runtimeTest = "tests/host/TestPhase010Meta.cpp";
+            testCategories = "unit, security, integration, coverage";
+            testTargets = "unit_meta, security_static, security_meta_acl, integration_meta_lineage, coverage_gcov";
+        }
+    }
+
+    verification def VerifyNormalisedQ15VectorQuantiser {
+        doc /* Verifies 64 to 1536 dimension finite embedding normalisation into Q15 fixed-point vectors. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-008-05";
+            parentRequirementId = "REQ-ID-008";
+            subsystem = "Meta";
+            status = "verified";
+            targetPhase = "Phase 10";
+            component = "include/ironduke/meta/VectorQuantiser.hpp";
+            smtProof = "verification/smt/REQ-ID-008-05.py";
+            bmcProof = "verification/bmc/MetaIndexBmc.cpp";
+            runtimeTest = "tests/host/TestPhase010Meta.cpp";
+            testCategories = "unit, fuzz, coverage";
+            testTargets = "unit_meta, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifyCentroidVectorSimilarityIndex {
+        doc /* Verifies centroid-partitioned vector storage and deterministic top-K integer dot-product ranking. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-008-06";
+            parentRequirementId = "REQ-ID-008";
+            subsystem = "Meta";
+            status = "verified";
+            targetPhase = "Phase 10";
+            component = "include/ironduke/meta/VectorSimilarityIndex.hpp";
+            smtProof = "verification/smt/REQ-ID-008-06.py";
+            bmcProof = "verification/bmc/MetaIndexBmc.cpp";
+            runtimeTest = "tests/host/TestPhase010Meta.cpp";
+            testCategories = "unit, integration, performance, system, coverage";
+            testTargets = "unit_meta, integration_meta_lineage, perf_meta_topk, system_meta_retrieval, coverage_gcov";
+        }
+    }
+
+    verification def VerifyRing3ServerAndIpcProtocol {
+        doc /* Parent trace covering IronDukeOp bindings, 8192 B framing, blk.elf adapters, 4-worker SMP dispatch, and lifecycle recovery. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-009";
+            subsystem = "Ipc";
+            status = "verified";
+            targetPhase = "Phase 11";
+            component = "include/ironduke/ipc/IronDukeProtocol.hpp, include/ironduke/ipc/SharedBufferCodec.hpp, include/ironduke/ipc/BlkIpcAdapter.hpp, include/ironduke/ipc/SmpServerDispatcher.hpp, include/ironduke/ipc/ServerLifecycle.hpp";
+            tlaModel = "verification/tla/SmpServerLifecycle.tla";
+            runtimeTest = "tests/host/TestPhase011Ipc.cpp";
+            testCategories = "unit, integration, system, fuzz, performance, security, resilience, coverage";
+            testTargets = "unit_ipc, integration_ipc_loopback, system_ipc_restart, fuzz_sanitisers, perf_ipc_smp4, security_static, security_ipc_creds, resilience_ipc_blk_fault, coverage_gcov";
+        }
+    }
+
+    verification def VerifyIronDukeOpcodeWireProtocol {
+        doc /* Verifies IronDukeOp wire opcodes stay strictly within 0x701 to 0x7FF across all server operations. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-009-01";
+            parentRequirementId = "REQ-ID-009";
+            subsystem = "Ipc";
+            status = "verified";
+            targetPhase = "Phase 11";
+            component = "include/ironduke/ipc/IronDukeProtocol.hpp";
+            smtProof = "verification/smt/REQ-ID-009-01.py";
+            bmcProof = "verification/bmc/IpcProtocolBmc.cpp";
+            runtimeTest = "tests/host/TestPhase011Ipc.cpp";
+            testCategories = "unit, integration, fuzz, coverage";
+            testTargets = "unit_ipc, integration_ipc_loopback, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifySharedIpcBufferFrameCodec {
+        doc /* Verifies 8192 B SharedIpcFrame encoding and decoding with 256 B paths, 7848 B payloads, and 88 B credential tails. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-009-02";
+            parentRequirementId = "REQ-ID-009";
+            subsystem = "Ipc";
+            status = "verified";
+            targetPhase = "Phase 11";
+            component = "include/ironduke/ipc/SharedBufferCodec.hpp";
+            smtProof = "verification/smt/REQ-ID-009-02.py";
+            bmcProof = "verification/bmc/IpcProtocolBmc.cpp";
+            runtimeTest = "tests/host/TestPhase011Ipc.cpp";
+            testCategories = "unit, fuzz, security, coverage";
+            testTargets = "unit_ipc, fuzz_sanitisers, security_static, security_ipc_creds, coverage_gcov";
+        }
+    }
+
+    verification def VerifyBlockIpcSectorAdapter {
+        doc /* Verifies eight-sector 4096 B blk.elf transfers within 7680 B limits and explicit flush barrier propagation. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-009-03";
+            parentRequirementId = "REQ-ID-009";
+            subsystem = "Ipc";
+            status = "verified";
+            targetPhase = "Phase 11";
+            component = "include/ironduke/ipc/BlkIpcAdapter.hpp";
+            bmcProof = "verification/bmc/IpcProtocolBmc.cpp";
+            runtimeTest = "tests/host/TestPhase011Ipc.cpp";
+            testCategories = "unit, integration, resilience, coverage";
+            testTargets = "unit_ipc, integration_ipc_loopback, resilience_ipc_blk_fault, coverage_gcov";
+        }
+    }
+
+    verification def VerifySmpLockOrderedServerDispatcher {
+        doc /* Verifies 4-worker SMP dispatch with concurrent verified reads and strict monotonic lock-ordered commits. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-009-04";
+            parentRequirementId = "REQ-ID-009";
+            subsystem = "Ipc";
+            status = "verified";
+            targetPhase = "Phase 11";
+            component = "include/ironduke/ipc/SmpServerDispatcher.hpp";
+            smtProof = "verification/smt/REQ-ID-009-04.py";
+            tlaModel = "verification/tla/SmpServerLifecycle.tla";
+            runtimeTest = "tests/host/TestPhase011Ipc.cpp";
+            testCategories = "unit, integration, performance, coverage";
+            testTargets = "unit_ipc, integration_ipc_loopback, perf_ipc_smp4, coverage_gcov";
+        }
+    }
+
+    verification def VerifySupervisedServerLifecycle {
+        doc /* Verifies final checkpoint commit on clean shutdown and highest-generation recovery after restarts. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-009-05";
+            parentRequirementId = "REQ-ID-009";
+            subsystem = "Ipc";
+            status = "verified";
+            targetPhase = "Phase 11";
+            component = "include/ironduke/ipc/ServerLifecycle.hpp";
+            tlaModel = "verification/tla/SmpServerLifecycle.tla";
+            runtimeTest = "tests/host/TestPhase011Ipc.cpp";
+            testCategories = "unit, resilience, system, security, coverage";
+            testTargets = "unit_ipc, resilience_ipc_blk_fault, system_ipc_restart, security_static, security_ipc_creds, coverage_gcov";
+        }
+    }
+
+    verification def VerifyOperatorToolingAccessibilityAndConformance {
+        doc /* Parent trace covering irondukectl routing, rootless formatting, accessible diagnostics, exit codes, and fault conformance. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-010";
+            subsystem = "Cli";
+            status = "verified";
+            targetPhase = "Phase 12";
+            component = "include/ironduke/cli/CommandRouter.hpp, include/ironduke/cli/VolumeFormatter.hpp, include/ironduke/cli/AccessibleDiagnostics.hpp, include/ironduke/cli/ExitCodeClassifier.hpp, include/ironduke/cli/FaultConformanceRunner.hpp";
+            bmcProof = "verification/bmc/CliRouterBmc.cpp";
+            runtimeTest = "tests/host/TestPhase012Cli.cpp";
+            testCategories = "unit, smoke, usability, accessibility, integration, system, performance, security, resilience, fuzz, coverage";
+            testTargets = "unit_cli, smoke_cli_help_version, usability_cli_ux, accessibility_cli_monochrome, integration_cli_tar_image, system_cli_conformance, perf_cli_conformance_rss, security_static, security_cli_tamper, resilience_cli_faults, fuzz_sanitisers, coverage_gcov";
+        }
+    }
+
+    verification def VerifyIronDukeCliCommandRouter {
+        doc /* Verifies irondukectl subcommand parsing, help output, and MIT licence version notice. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-010-01";
+            parentRequirementId = "REQ-ID-010";
+            subsystem = "Cli";
+            status = "verified";
+            targetPhase = "Phase 12";
+            component = "include/ironduke/cli/CommandRouter.hpp";
+            bmcProof = "verification/bmc/CliRouterBmc.cpp";
+            runtimeTest = "tests/host/TestPhase012Cli.cpp";
+            testCategories = "usability, smoke, unit, coverage";
+            testTargets = "usability_cli_ux, smoke_cli_help_version, unit_cli, coverage_gcov";
+        }
+    }
+
+    verification def VerifyRootlessVolumeImageFormatter {
+        doc /* Verifies rootless volume formatting and TAR or directory import into bootable root subvolumes. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-010-02";
+            parentRequirementId = "REQ-ID-010";
+            subsystem = "Cli";
+            status = "verified";
+            targetPhase = "Phase 12";
+            component = "include/ironduke/cli/VolumeFormatter.hpp";
+            bmcProof = "verification/bmc/CliRouterBmc.cpp";
+            runtimeTest = "tests/host/TestPhase012Cli.cpp";
+            testCategories = "system, integration, smoke, unit, coverage";
+            testTargets = "system_cli_conformance, integration_cli_tar_image, smoke_cli_help_version, unit_cli, coverage_gcov";
+        }
+    }
+
+    verification def VerifyAccessibleMonochromeDiagnostics {
+        doc /* Verifies monochrome plain-text British English SI diagnostics and deterministic JSON output. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-010-03";
+            parentRequirementId = "REQ-ID-010";
+            subsystem = "Cli";
+            status = "verified";
+            targetPhase = "Phase 12";
+            component = "include/ironduke/cli/AccessibleDiagnostics.hpp";
+            smtProof = "verification/smt/REQ-ID-010-03.py";
+            runtimeTest = "tests/host/TestPhase012Cli.cpp";
+            testCategories = "accessibility, usability, unit, coverage";
+            testTargets = "accessibility_cli_monochrome, usability_cli_ux, unit_cli, coverage_gcov";
+        }
+    }
+
+    verification def VerifyDeterministicExitCodeClassifier {
+        doc /* Verifies deterministic mapping of command outcomes onto exit codes 0 through 4. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-010-04";
+            parentRequirementId = "REQ-ID-010";
+            subsystem = "Cli";
+            status = "verified";
+            targetPhase = "Phase 12";
+            component = "include/ironduke/cli/ExitCodeClassifier.hpp";
+            smtProof = "verification/smt/REQ-ID-010-04.py";
+            runtimeTest = "tests/host/TestPhase012Cli.cpp";
+            testCategories = "usability, smoke, unit, coverage";
+            testTargets = "usability_cli_ux, smoke_cli_help_version, unit_cli, coverage_gcov";
+        }
+    }
+
+    verification def VerifyBoundedFaultConformanceRunner {
+        doc /* Verifies torn-write, Reed-Solomon, tamper, replication, and boot fallback checks within 64 MB RSS. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-010-05";
+            parentRequirementId = "REQ-ID-010";
+            subsystem = "Cli";
+            status = "verified";
+            targetPhase = "Phase 12";
+            component = "include/ironduke/cli/FaultConformanceRunner.hpp";
+            bmcProof = "verification/bmc/CliRouterBmc.cpp";
+            runtimeTest = "tests/host/TestPhase012Cli.cpp";
+            testCategories = "system, resilience, security, performance, integration, coverage";
+            testTargets = "system_cli_conformance, resilience_cli_faults, security_static, security_cli_tamper, perf_cli_conformance_rss, integration_cli_tar_image, coverage_gcov";
+        }
+    }
 }

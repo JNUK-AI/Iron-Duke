@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 320" width="1080" height="320" role="img" aria-label="Vanguard model-first verification pipeline for Iron Duke">
+  <defs>
+    <marker id="arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#15803d"/>
+    </marker>
+    <filter id="shadow3" x="-2%" y="-4%" width="104%" height="110%">
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <style>
+    .font-sans { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .title { font-size: 20px; font-weight: 700; fill: #ffffff; }
+    .subtitle { font-size: 12.5px; fill: #cbd5e1; }
+    .stage-label { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; fill: #ffffff; }
+    .card-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+    .metric-big { font-size: 22px; font-weight: 800; fill: #0f2942; }
+    .card-line { font-size: 11px; fill: #334155; }
+  </style>
+
+  <!-- Outer card -->
+  <rect x="0" y="0" width="1080" height="320" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="0" y="0" width="1080" height="62" rx="14" fill="#0f2942"/>
+  <rect x="0" y="48" width="1080" height="14" fill="#0f2942"/>
+  <text x="28" y="29" class="font-sans title">Vanguard Model-First Verification Pipeline</text>
+  <text x="28" y="48" class="font-sans subtitle">End-to-end traceability from normative SysML v2 requirements through formal proofs, fuzzing, and zero-waiver release gates</text>
+
+  <!-- Stage 1 -->
+  <g filter="url(#shadow3)">
+    <rect x="28" y="88" width="184" height="176" rx="10" fill="#ffffff" stroke="#1e4d7b" stroke-width="1.5"/>
+    <rect x="28" y="88" width="184" height="28" rx="10" fill="#1e4d7b"/>
+    <rect x="28" y="106" width="184" height="10" fill="#1e4d7b"/>
+    <text x="120" y="107" text-anchor="middle" class="font-sans stage-label">STAGE 1 · MODEL</text>
+    <text x="120" y="138" text-anchor="middle" class="font-sans card-title">SysML v2 Specs</text>
+    <text x="120" y="168" text-anchor="middle" class="font-sans metric-big">85</text>
+    <text x="120" y="186" text-anchor="middle" class="font-sans card-line">cited requirements</text>
+    <text x="120" y="208" text-anchor="middle" class="font-sans card-line">100% @NormativeRef</text>
+    <text x="120" y="226" text-anchor="middle" class="font-sans card-line">98 ABI constants</text>
+    <text x="120" y="244" text-anchor="middle" class="font-sans card-line">12-module DAG spec</text>
+  </g>
+  <path d="M 212 176 L 236 176" stroke="#15803d" stroke-width="2" fill="none" marker-end="url(#arrow3)"/>
+
+  <!-- Stage 2 -->
+  <g filter="url(#shadow3)">
+    <rect x="238" y="88" width="184" height="176" rx="10" fill="#ffffff" stroke="#1e4d7b" stroke-width="1.5"/>
+    <rect x="238" y="88" width="184" height="28" rx="10" fill="#1e4d7b"/>
+    <rect x="238" y="106" width="184" height="10" fill="#1e4d7b"/>
+    <text x="330" y="107" text-anchor="middle" class="font-sans stage-label">STAGE 2 · CODE</text>
+    <text x="330" y="138" text-anchor="middle" class="font-sans card-title">Freestanding C++23</text>
+    <text x="330" y="168" text-anchor="middle" class="font-sans metric-big">73</text>
+    <text x="330" y="186" text-anchor="middle" class="font-sans card-line">traced header files</text>
+    <text x="330" y="208" text-anchor="middle" class="font-sans card-line">606 @satisfies symbols</text>
+    <text x="330" y="226" text-anchor="middle" class="font-sans card-line">MISRA C++:2023 clean</text>
+    <text x="330" y="244" text-anchor="middle" class="font-sans card-line">100% Doxygen + STE100</text>
+  </g>
+  <path d="M 422 176 L 446 176" stroke="#15803d" stroke-width="2" fill="none" marker-end="url(#arrow3)"/>
+
+  <!-- Stage 3 -->
+  <g filter="url(#shadow3)">
+    <rect x="448" y="88" width="184" height="176" rx="10" fill="#ffffff" stroke="#0e7490" stroke-width="1.5"/>
+    <rect x="448" y="88" width="184" height="28" rx="10" fill="#0e7490"/>
+    <rect x="448" y="106" width="184" height="10" fill="#0e7490"/>
+    <text x="540" y="107" text-anchor="middle" class="font-sans stage-label">STAGE 3 · PROOFS</text>
+    <text x="540" y="138" text-anchor="middle" class="font-sans card-title">Formal Verification</text>
+    <text x="540" y="168" text-anchor="middle" class="font-sans metric-big" style="fill:#0e7490">83</text>
+    <text x="540" y="186" text-anchor="middle" class="font-sans card-line">formal proof artefacts</text>
+    <text x="540" y="208" text-anchor="middle" class="font-sans card-line">60 Z3 SMT (mutant sat)</text>
+    <text x="540" y="226" text-anchor="middle" class="font-sans card-line">11 TLA+ / TLC models</text>
+    <text x="540" y="244" text-anchor="middle" class="font-sans card-line">12 ESBMC + vacuity</text>
+  </g>
+  <path d="M 632 176 L 656 176" stroke="#15803d" stroke-width="2" fill="none" marker-end="url(#arrow3)"/>
+
+  <!-- Stage 4 -->
+  <g filter="url(#shadow3)">
+    <rect x="658" y="88" width="184" height="176" rx="10" fill="#ffffff" stroke="#0e7490" stroke-width="1.5"/>
+    <rect x="658" y="88" width="184" height="28" rx="10" fill="#0e7490"/>
+    <rect x="658" y="106" width="184" height="10" fill="#0e7490"/>
+    <text x="750" y="107" text-anchor="middle" class="font-sans stage-label">STAGE 4 · DYNAMIC</text>
+    <text x="750" y="138" text-anchor="middle" class="font-sans card-title">Tests &amp; Fuzzing</text>
+    <text x="750" y="168" text-anchor="middle" class="font-sans metric-big" style="fill:#0e7490">93.1%</text>
+    <text x="750" y="186" text-anchor="middle" class="font-sans card-line">line coverage (gcov)</text>
+    <text x="750" y="208" text-anchor="middle" class="font-sans card-line">99.8% func · 80.0% branch</text>
+    <text x="750" y="226" text-anchor="middle" class="font-sans card-line">12 ASan / UBSan suites</text>
+    <text x="750" y="244" text-anchor="middle" class="font-sans card-line">12 libFuzzer targets</text>
+  </g>
+  <path d="M 842 176 L 866 176" stroke="#15803d" stroke-width="2" fill="none" marker-end="url(#arrow3)"/>
+
+  <!-- Stage 5 -->
+  <g filter="url(#shadow3)">
+    <rect x="868" y="88" width="184" height="176" rx="10" fill="#f0fdf4" stroke="#15803d" stroke-width="1.8"/>
+    <rect x="868" y="88" width="184" height="28" rx="10" fill="#15803d"/>
+    <rect x="868" y="106" width="184" height="10" fill="#15803d"/>
+    <text x="960" y="107" text-anchor="middle" class="font-sans stage-label">STAGE 5 · GATE</text>
+    <text x="960" y="138" text-anchor="middle" class="font-sans card-title" style="fill:#14532d">Zero-Waiver Release</text>
+    <text x="960" y="168" text-anchor="middle" class="font-sans metric-big" style="fill:#15803d">11 / 11</text>
+    <text x="960" y="186" text-anchor="middle" class="font-sans card-line" style="fill:#166534">testing disciplines pass</text>
+    <text x="960" y="208" text-anchor="middle" class="font-sans card-line" style="fill:#166534">0 active waivers</text>
+    <text x="960" y="226" text-anchor="middle" class="font-sans card-line" style="fill:#166534">0 code-standard findings</text>
+    <text x="960" y="244" text-anchor="middle" class="font-sans card-line" style="fill:#166534">0 B Ring-0 TCB growth</text>
+  </g>
+
+  <!-- Footer bar -->
+  <rect x="28" y="278" width="1024" height="28" rx="6" fill="#e2e8f0"/>
+  <text x="540" y="296" text-anchor="middle" class="font-sans" style="font-size:11px;font-weight:600;fill:#1e2942">Host builds verify all 12 phases  ·  QEMU + OVMF VictoriOS VM boot and Ring-3 static PIE linking sit outside host CMake</text>
+</svg>

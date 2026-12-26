@@ -134,8 +134,50 @@ package IronDukeArchitecture {
         port streamPort : AgentStreamReplicationPort;
     }
 
+    port def ProvenanceLedgerPort {
+        doc /* Port appending monotonic BLAKE3 hash-chained AI provenance records per subvolume. */
+    }
+
+    port def TypedVectorIndexPort {
+        doc /* Port validating schema-typed attributes and serving deterministic Q15 vector top-K queries. */
+    }
+
+    part def MetaModule {
+        doc /* Provenance ledger, typed attributes, namespace guard, Q15 vector quantiser, and similarity index. */
+        port provenancePort : ProvenanceLedgerPort;
+        port vectorPort : TypedVectorIndexPort;
+    }
+
+    port def VfsIpcPort {
+        doc /* Port receiving 8192 B SharedIpcFrame requests and credential tails from vfs.elf. */
+    }
+
+    port def BlkIpcPort {
+        doc /* Port issuing eight-sector 4096 B transfers and flush barriers to blk.elf. */
+    }
+
+    part def IpcServerModule {
+        doc /* IronDukeOp wire bindings, 8192 B frame codec, blk.elf adapter, 4-worker SMP dispatcher, and lifecycle recovery. */
+        port vfsPort : VfsIpcPort;
+        port blkPort : BlkIpcPort;
+    }
+
+    port def OperatorCliPort {
+        doc /* Port exposing irondukectl subcommands, accessible diagnostics, and exit codes. */
+    }
+
+    port def ConformancePort {
+        doc /* Port executing torn-write, parity, tamper, replication, and boot fallback conformance checks. */
+    }
+
+    part def CliToolingModule {
+        doc /* Command router, rootless formatter, accessible diagnostics, exit classifier, and conformance runner. */
+        port cliPort : OperatorCliPort;
+        port confPort : ConformancePort;
+    }
+
     part def IronDukePhase001System {
-        doc /* Top-level composition wiring the architecture DAG, disk, security, RAID, CoW, POSIX, boot, access, CAS, and workspace modules. */
+        doc /* Top-level composition wiring all twelve Iron Duke modules across the acyclic DAG. */
         part dag : ModuleDagSpec;
         part disk : DiskModule;
         part security : SecurityModule;
@@ -146,6 +188,9 @@ package IronDukeArchitecture {
         part access : AccessControlModule;
         part cas : CasTensorModule;
         part workspace : WorkspaceModule;
+        part metaMod : MetaModule;
+        part ipc : IpcServerModule;
+        part cli : CliToolingModule;
     }
 
     part ironDukePhase001 : IronDukePhase001System;
