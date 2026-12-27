@@ -13,6 +13,7 @@ This guide defines mandatory rules for contributors and automated agents working
 - **Acyclic `DAG`:** Keep all `include/ironduke/<module>/` headers strictly inside the `ModuleDagSpec` topological order.
 - **Doxygen and Style:** Add `///` Doxygen comments to every declaration. Write active British English `ASD-STE100` prose of `<= 25` words (`<= 20` procedural) with metric `SI` units (`B`, `kB`, `MB`, `TB`, `ms`, `s`, `Hz`).
 - **Coverage and Sanitisers:** Maintain `gcov` at `>= 90%` lines, `>= 95%` functions, and `>= 70%` branches (`>= 80%` lines and `>= 60%` branches per file). Keep `ASan`/`UBSan` and `libFuzzer` suites green.
+- **Mutation and Assurance Governance:** Enable `strict_mutation_match = true` with `expected_failure_regex` matchers on source mutants. Run `environment-check`, `escape-check`, `assurance-history`, and `assurance-debt` to audit governance and debt.
 - **Commit Reports:** Include a `docs/reports/commits/YYYY-MM-DD-<slug>.md` report with an Executive Summary, Mermaid and `SVG` visuals, and LaTeX maths for substantive commits.
 
 ## Mandatory Verification Commands
@@ -27,4 +28,15 @@ python3 tools/vanguard/vanguard.py coverage . build
 python3 tools/vanguard/vanguard.py sanitisers . build
 python3 tools/vanguard/vanguard.py test-matrix . build
 python3 tools/vanguard/vanguard.py sysml-verify . build
+python3 tools/vanguard/vanguard.py environment-check .
+python3 tools/vanguard/vanguard.py escape-check .
+python3 tools/vanguard/vanguard.py assurance-history . build
+python3 tools/vanguard/vanguard.py assurance-debt .
 ```
+
+## Agent Skills
+
+Discover Vanguard skills under `tools/vanguard/.agents/skills/*/SKILL.md`:
+
+- **Requirements Capture:** Read `greenfield-requirements-capture` or `feature-requirements-capture` when scoping plans or requirement deltas.
+- **Assurance Skills (Git Submodule Paths):** Discover additional Vanguard skills under `tools/vanguard/.agents/skills/`. These cover environment provisioning, diagnosis, upgrades, reproducibility, escapes, and rule governance. They also cover corpus maintenance, post-release review, portfolio checks, impact, debt, and releases.

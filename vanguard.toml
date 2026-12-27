@@ -1405,6 +1405,7 @@ id = "resilience_stream_mutation"
 category = "resilience"
 driver = "source_mutation"
 fault_injection = true
+strict_mutation_match = true
 min_tests = 8
 timeout_s = 60
 
@@ -1415,6 +1416,7 @@ target = "    case cow::AllocStatus::TableFull:\n    case cow::AllocStatus::RefO
 replacement = "    case cow::AllocStatus::TableFull:\n        return StreamStatus::CorruptExtent;\n    case cow::AllocStatus::RefOverflow:\n        return StreamStatus::OutOfSpace;"
 build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamErrorTranslation.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_err"]
 check_cmd = ["{build_dir}/mut_err"]
+expected_failure_regex = "\\[  FAILED  \\] StreamErrorTranslation\\.ExhaustiveStatusMapping"
 
 [[testing.gates.mutants]]
 id = "skip_final_extent_release"
@@ -1423,6 +1425,7 @@ target = "    for (size_t d = 0U; d < droppedCount; ++d) {\n        const cow::A
 replacement = "    for (size_t d = 0U; (d + 1U) < droppedCount; ++d) {\n        const cow::AllocStatus drc = cow::releaseExtent(pool.stagingAlloc, dropped[d], ctx.nextGeneration);"
 build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamRollbackAtomicity.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_rel"]
 check_cmd = ["{build_dir}/mut_rel"]
+expected_failure_regex = "\\[  FAILED  \\] StreamRollbackAtomicity\\."
 
 [[testing.gates.mutants]]
 id = "remove_pool_rollback_pwrite"
@@ -1431,6 +1434,7 @@ target = "        if (rrc != cow::AllocStatus::Ok) {\n            releaseStagedP
 replacement = "        if (rrc != cow::AllocStatus::Ok) {\n            // mutant: omit pool rollback"
 build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamRollbackAtomicity.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_rb"]
 check_cmd = ["{build_dir}/mut_rb"]
+expected_failure_regex = "\\[  FAILED  \\] StreamRollbackAtomicity\\."
 
 [[testing.gates.mutants]]
 id = "skip_final_byte_pwrite"
@@ -1439,6 +1443,7 @@ target = "    for (uint64_t r = relBeg; r < relEnd; ++r) {\n        pool.staging
 replacement = "    for (uint64_t r = relBeg; (r + 1ULL) < relEnd; ++r) {\n        pool.stagingBlock.bytes[r] = data[(blkBase + r) - offset];\n    }"
 build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamRollbackAtomicity.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_byte"]
 check_cmd = ["{build_dir}/mut_byte"]
+expected_failure_regex = "\\[  FAILED  \\] StreamRollbackAtomicity\\."
 
 [[testing.gates.mutants]]
 id = "skip_inline_promo_rollback"
@@ -1447,6 +1452,7 @@ target = "    if (pr != StreamStatus::Ok) {\n        releaseStagedPoolSlots(pool
 replacement = "    if (pr != StreamStatus::Ok) {\n        return { pr, 0U, oldLen };\n    }"
 build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamInlinePromotion.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_promo"]
 check_cmd = ["{build_dir}/mut_promo"]
+expected_failure_regex = "\\[  FAILED  \\] StreamInlinePromotion\\."
 
 [[testing.gates.mutants]]
 id = "reject_exact_fit_pool"
@@ -1455,6 +1461,7 @@ target = "    if ((promoSlots > freeSlots) || (blkSpan > (freeSlots - promoSlots
 replacement = "    if ((promoSlots >= freeSlots) || (blkSpan >= (freeSlots - promoSlots))) {"
 build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase005Posix.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_fit"]
 check_cmd = ["{build_dir}/mut_fit", "--gtest_filter=*StageR5StreamBoundariesAtomicityAndExactFit*"]
+expected_failure_regex = "\\[  FAILED  \\] Phase005Fault\\.StageR5StreamBoundariesAtomicityAndExactFit"
 
 [[testing.gates.mutants]]
 id = "preserve_stale_inline_tail"
@@ -1463,6 +1470,7 @@ target = "            if (static_cast<uint64_t>(i) >= zeroFrom) {\n             
 replacement = "            if (static_cast<uint64_t>(i) >= oldLen) {\n                map.inlineData[i] = 0U;\n            }"
 build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamInlinePromotion.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_tail"]
 check_cmd = ["{build_dir}/mut_tail"]
+expected_failure_regex = "\\[  FAILED  \\] StreamInlinePromotion\\.SuccessfulPromotionPreservesBytesAndZeroFillsTail"
 
 [[testing.gates.mutants]]
 id = "drop_inclusive_span_guard"
@@ -1471,6 +1479,7 @@ target = "    if (diff == UINT64_MAX) {\n        out = 0ULL;\n        return fal
 replacement = "    // mutant: omit wraparound guard"
 build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestStreamResourceAccounting.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_span"]
 check_cmd = ["{build_dir}/mut_span"]
+expected_failure_regex = "\\[  FAILED  \\] StreamResourceAccounting\\.CheckedArithmeticAllBranches"
 
 [[testing.gates]]
 id = "accessibility_svg_diagrams"
