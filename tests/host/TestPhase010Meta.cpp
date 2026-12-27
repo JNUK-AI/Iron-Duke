@@ -434,4 +434,36 @@ TEST(Phase010Fault, TruncatedOrTamperedProvenanceChainFailsAtExactIndex)
     EXPECT_EQ(appendRecord(*full, overflow, dummy), LedgerVerifyStatus::LedgerFull);
 }
 
+TEST(Phase010Security, TypedAttributeLengthAndVectorScaling)
+{
+    uint8_t wireInt[16] { };
+    wireInt[0] = static_cast<uint8_t>(AttrKind::Int64);
+    wireInt[2] = 1U;
+    wireInt[8] = 'k';
+    TypedAttribute out { };
+    EXPECT_EQ(decodeAttribute(wireInt, 9U, out), AttrStatus::CorruptWire);
+
+    uint8_t wireDig[16] { };
+    wireDig[0] = static_cast<uint8_t>(AttrKind::Digest256);
+    wireDig[2] = 1U;
+    wireDig[4] = 1U;
+    wireDig[8] = 'd';
+    EXPECT_EQ(decodeAttribute(wireDig, 10U, out), AttrStatus::CorruptWire);
+
+    TypedAttribute badSpill { };
+    badSpill.kind     = AttrKind::Float64;
+    badSpill.spilled  = true;
+    badSpill.nameLen  = 1U;
+    badSpill.name[0]  = 'f';
+    badSpill.valueLen = 8U;
+    uint8_t buf[32] { };
+    EXPECT_EQ(encodeAttribute(badSpill, buf, sizeof(buf)), AttrStatus::InvalidArgs);
+
+    double bigVec[kMinVectorDims] { };
+    bigVec[0] = 1.0e20;
+    Q15Vector q { };
+    ASSERT_EQ(quantiseNormalised(bigVec, kMinVectorDims, q), QuantStatus::Ok);
+    EXPECT_EQ(q.values[0], 32767);
+}
+
 } // namespace

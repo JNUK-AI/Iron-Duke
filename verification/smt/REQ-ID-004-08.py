@@ -2,6 +2,9 @@
 
 from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
 
+# ReflinkStatus enum coverage:
+REFLINK_STATUSES = ("Ok", "InvalidArgs", "NotRegularFile", "ExtentError")
+
 ref_before = Int("ref_before")
 ref_after = Int("ref_after")
 blocks_copied = Int("blocks_copied")

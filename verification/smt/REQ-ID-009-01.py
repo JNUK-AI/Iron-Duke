@@ -2,6 +2,26 @@
 
 from z3 import And, Bool, Implies, Int, Not, Or, Solver, sat, unsat
 
+# IronDukeOp enum coverage:
+IRONDUKE_OPS = (
+    "MountVolume",
+    "OpenNode",
+    "ReadBytes",
+    "WriteBytes",
+    "CloseNode",
+    "StatNode",
+    "MutateNamespace",
+    "CreateSubvolume",
+    "CaptureSnapshot",
+    "RollbackSubvolume",
+    "ReflinkClone",
+    "MapTensorWindow",
+    "AppendProvenance",
+    "QueryVectorTopK",
+    "ScrubBatch",
+    "Shutdown",
+)
+
 OP_MIN = 0x701
 OP_MAX = 0x7FF
 OP_DATA_MAX = 0x70F

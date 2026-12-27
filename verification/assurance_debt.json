@@ -1,0 +1,573 @@
+{
+  "schema_version": 1,
+  "exceptions": [
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/disk/SectorTransport.hpp:readBlock",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/disk/SectorTransport.hpp:writeBlock",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/security/ChaChaPolyAead.hpp:openBlock",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/security/ChaChaPolyAead.hpp:sealBlock",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/security/VolatileZeroiser.hpp:volatileZero",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/raid/MirrorStripeRouter.hpp:routePolicyExtent",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/raid/MirrorStripeRouter.hpp:writeMirrored",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/raid/RaidZParityEngine.hpp:bindRaidZView",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/raid/RaidZParityEngine.hpp:hashBlock",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/raid/RaidZParityEngine.hpp:verifyBlock",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/raid/RaidZParityEngine.hpp:verifyRaidZShards",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cow/BTreeNodeWire.hpp:encodeEntryWire",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cow/BTreeNodeWire.hpp:encodeNode",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cow/ShadowBTree.hpp:insertShadow",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cow/ShadowBTree.hpp:readVerifiedTreeNode",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cow/ShadowBTree.hpp:removeShadow",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cow/ShadowBTree.hpp:writeShadowTreeNode",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cow/ArcBlockCache.hpp:getCachedBlock",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cow/SubvolumeRootTree.hpp:findRoot",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cow/SubvolumeRootTree.hpp:removeRoot",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/InodeRecord.hpp:decodeInode",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/DirectoryBTree.hpp:insertShadow",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/DirectoryBTree.hpp:lookupDirEntry",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/DirectoryBTree.hpp:removeDirEntry",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/DirectoryBTree.hpp:removeShadow",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/FileExtentMap.hpp:bindBlockExtent",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/FileExtentMap.hpp:promoteInlineToBlock",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/FileExtentMap.hpp:readInlineOrExtent",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/FileExtentMap.hpp:truncateExtentMap",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/FileStreamIo.hpp:stageInlinePromotion",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/FileStreamIo.hpp:stageOneWriteBlock",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/PathResolver.hpp:resolvePath",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/posix/ReflinkCloner.hpp:rollbackClonedRefs",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/boot/UefiBlockAdapter.hpp:readPartitionBlock",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/boot/VerifiedBootLoader.hpp:resolveBootSuperblockAndRoot",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/boot/VerifiedBootLoader.hpp:verifyBootBlockMerkle",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/boot/RootfsHandoffWire.hpp:encodeHandoff",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/access/CapabilityBadge.hpp:decodeBadgeWire",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/access/CapabilityBadge.hpp:encodeBadgeWire",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/access/AdvisoryLockTable.hpp:coalesceScratchLocks",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/access/AdvisoryLockTable.hpp:releaseProcessLocks",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/access/SubvolumeQuotaTracker.hpp:releaseQuota",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cas/CasDigestIndex.hpp:findDigest",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cas/CasDigestIndex.hpp:insertDigest",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cas/CasDigestIndex.hpp:lookup",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cas/CasDigestIndex.hpp:removeDigest",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorExtentAligner.hpp:alignUpToBlockBoundary",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorExtentAligner.hpp:planGgufTensorLayout",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorExtentAligner.hpp:prevalidateTensorPlan",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorExtentAligner.hpp:validateGgufPrefix",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorSharedWindow.hpp:authoriseOperation",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorSharedWindow.hpp:clientMappedBytes",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/workspace/MerkleTreeDiff.hpp:collectSubtreeLeaves",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/workspace/MerkleTreeDiff.hpp:insertSortedLeaf",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/workspace/SnapshotSendReceive.hpp:deleteSubvolumeBatch",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/workspace/SnapshotSendReceive.hpp:emitSnapshotStream",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/workspace/SnapshotSendReceive.hpp:putCleanBlock",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/workspace/SnapshotSendReceive.hpp:takeSnapshot",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/meta/TypedAttributeCodec.hpp:decodeAttribute",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/meta/VectorSimilarityIndex.hpp:insertVector",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/ipc/SharedBufferCodec.hpp:decodeFrame",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/ipc/BlkIpcAdapter.hpp:readSectors",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cli/VolumeFormatter.hpp:populateFromDirectory",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_SYM_WAIVER:include/ironduke/cli/VolumeFormatter.hpp:populateFromTar",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "BMC_WAIVER:include/ironduke/security/MerkleVerifier.hpp",
+      "kind": "proof_waiver",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "CLEAN_ALLOW_CAP:MISRA-M23-039=45",
+      "kind": "suppression_cap",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "OVERFLOW_IGNORE:*Blake3Hasher.hpp",
+      "kind": "sanitiser_ignorelist",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "OVERFLOW_IGNORE:*ChaChaPolyAead.hpp",
+      "kind": "sanitiser_ignorelist",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "OVERFLOW_IGNORE:*SuperblockWire.hpp",
+      "kind": "sanitiser_ignorelist",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "OVERFLOW_IGNORE:*GptPartitionLocator.hpp",
+      "kind": "sanitiser_ignorelist",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    },
+    {
+      "id": "OVERFLOW_IGNORE:*ReedSolomonParity.hpp",
+      "kind": "sanitiser_ignorelist",
+      "owner": "ironduke-maintainers",
+      "review_date": "2027-06-30",
+      "disposition": "tracked-waiver",
+      "mandatory": true
+    }
+  ]
+}

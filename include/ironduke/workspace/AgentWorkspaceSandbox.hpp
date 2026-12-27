@@ -148,11 +148,22 @@ struct AgentWorkspaceSandbox {
     if (branchId == 0ULL) {
         return false;
     }
+    size_t fallback = kMaxAgentBranches;
     for (size_t i = 0U; i < kMaxAgentBranches; ++i) {
-        if ((sandbox.branches[i].state != BranchState::Unused) && (sandbox.branches[i].branchId == branchId)) {
+        if ((sandbox.branches[i].state == BranchState::Unused) || (sandbox.branches[i].branchId != branchId)) {
+            continue;
+        }
+        if (sandbox.branches[i].state == BranchState::Active) {
             outSlot = i;
             return true;
         }
+        if (fallback == kMaxAgentBranches) {
+            fallback = i;
+        }
+    }
+    if (fallback < kMaxAgentBranches) {
+        outSlot = fallback;
+        return true;
     }
     return false;
 }
@@ -180,11 +191,14 @@ struct AgentWorkspaceSandbox {
         return SandboxStatus::BadgeDenied;
     }
     size_t existing = 0U;
-    if (findBranchSlot(sandbox, spec.branchId, existing) && (sandbox.branches[existing].state == BranchState::Active)) {
-        return SandboxStatus::BranchExists;
-    }
     size_t freeSlot = kMaxAgentBranches;
-    for (size_t i = 0U; i < kMaxAgentBranches; ++i) {
+    if (findBranchSlot(sandbox, spec.branchId, existing)) {
+        if (sandbox.branches[existing].state == BranchState::Active) {
+            return SandboxStatus::BranchExists;
+        }
+        freeSlot = existing;
+    }
+    for (size_t i = 0U; (freeSlot == kMaxAgentBranches) && (i < kMaxAgentBranches); ++i) {
         if (sandbox.branches[i].state == BranchState::Unused) {
             freeSlot = i;
             break;

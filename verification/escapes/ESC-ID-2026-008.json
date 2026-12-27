@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-008",
+  "project": "ironduke",
+  "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
+  "vanguard_revision": "0dc51acb09390617df8c3b097675cfb3684324bf",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "POSIX path, directory, orphan, reflink, and workspace sandbox operations reject invalid non-directory traversals, accept valid 64-bit inode IDs, reject child creation inside unlinked orphan directories, preserve refcount conservation on reflink, and allow reusing discarded branch identifiers.",
+  "actual_behaviour": "PathResolver::resolvePath returns PathStatus::Ok (0) for '/file/' and '/file/../file' on a regular file. DirectoryBTree::insertDirEntry in ShadowBTree mode rejects valid 64-bit InodeId (1<<37) with DirStatus::DirectoryFull (4). NamespaceMutations::createNode returns Ok (0) inside an unlinked orphanPending directory. ReflinkCloner::cloneFileExtents increments src refCount to 2 on self-reflink and overwrites dstMap leaving its prior extent leaked at refCount=1. AgentWorkspaceSandbox::spawnAgentBranch reusing branchId=1 after discard creates a duplicate slot so stageBranchEdit hits the earlier Discarded slot and returns BranchNotActive (7).",
+  "reproduction": "Run repro checks against unmodified headers: resolvePath('/file/')=0, resolvePath('/file/../file')=0, insertDirEntry(InodeId{1ULL<<37})=4, createNode(orphanDir, 'zombie')=0, selfRef refCount=2, overwrite dstMap prior extent refCount=1, and spawnAgentBranch(id=1) -> discardAgentBranch(1) -> spawnAgentBranch(id=1) -> stageBranchEdit(1) returns BranchNotActive (7).",
+  "severity": "high",
+  "violated_obligation": "REQ-ID-004-05",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-BOUND",
+    "ESC-PROOF"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase005Posix.cpp",
+  "evidence_refs": [
+    "include/ironduke/posix/PathResolver.hpp",
+    "include/ironduke/posix/DirectoryBTree.hpp",
+    "include/ironduke/posix/NamespaceMutations.hpp",
+    "include/ironduke/posix/ReflinkCloner.hpp",
+    "include/ironduke/workspace/AgentWorkspaceSandbox.hpp",
+    "tests/fuzz/FuzzPosixStatefulDiff.cpp"
+  ],
+  "prevention_proposal": "Extend stateful differential fuzzing and BMC coverage (STATEFUL_MUTATOR_DIFF_COVERAGE) from FileStreamIo to PathResolver, DirectoryBTree, NamespaceMutations, ReflinkCloner, and AgentWorkspaceSandbox. Fix ENOTDIR checks, ShadowBTree inode storage, orphanPending child guard, ReflinkCloner self/overwrite handling, and findBranchSlot reuse semantics."
+}

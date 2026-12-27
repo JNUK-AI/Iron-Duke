@@ -523,7 +523,7 @@ package IronDukeVerification {
             status = "verified";
             targetPhase = "Phase 4";
             component = "include/ironduke/cow/ExtentAllocator.hpp";
-            smtProof = "verification/smt/REQ-ID-003-03.py";
+            smtProof = "verification/smt/REQ-ID-003-07.py";
             runtimeTest = "tests/host/TestPhase004Cow.cpp";
             testCategories = "unit, resilience, coverage";
             testTargets = "unit_cow, resilience_cow_quarantine, coverage_gcov";
@@ -690,7 +690,7 @@ package IronDukeVerification {
             status = "verified";
             targetPhase = "Phase 5";
             component = "include/ironduke/posix/FileStreamIo.hpp";
-            smtProof = "verification/smt/REQ-ID-004-04.py";
+            smtProof = "verification/smt/REQ-ID-004-09.py";
             tlaModel = "verification/tla/StreamTransaction.tla";
             bmcProof = "verification/bmc/StreamRollbackBmc.cpp";
             runtimeTest = "tests/host/TestStreamErrorTranslation.cpp";

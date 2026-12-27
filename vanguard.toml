@@ -42,6 +42,16 @@ forbid_directory_components = true
 max_components_per_leaf = 1
 max_symbols_per_leaf = 10
 
+[abi]
+forbid_unbound_abi_parts = true
+
+[[abi.enums]]
+label = "IronDukeOps"
+sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
+sysml_part = "IronDukeOps"
+cpp_file = "include/ironduke/ipc/IronDukeProtocol.hpp"
+cpp_enum = "IronDukeOp"
+
 [[abi.constants]]
 label = "DiskGeometryConstants"
 sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
@@ -484,14 +494,19 @@ bmc_mutator_waivers = ["include/ironduke/security/MerkleVerifier.hpp"]
 max_bmc_mutator_waivers = 1
 require_bmc_symbolic_inputs = true
 forbid_bmc_silent_assume_return = true
+forbid_shared_leaf_smt_proof = true
+require_formal_enum_coverage = true
+require_owned_proof_waivers = true
 
 [dag]
 sysml_file = "models/sysml/ironduke_architecture.sysml"
 spec_name = "ModuleDagSpec"
-scan_roots = ["include/ironduke"]
-include_regex = '^\\s*#\\s*include\\s+"ironduke/([^/]+)/[^"]+"'
-module_path_regex = '(?:^|/)include/ironduke/([a-z0-9_]+)/'
-extensions = [".hpp"]
+scan_roots = ["include/ironduke", "src"]
+include_regex = '^\s*#\s*include\s+"ironduke/([^/]+)/[^"]+"'
+module_path_regex = '(?:^|/)(?:include/ironduke|src)/([a-z0-9_]+)/'
+extensions = [".hpp", ".cpp"]
+forbid_unused_dag_edges = true
+forbid_unconnected_ports = true
 
 [format]
 style = "file"
@@ -531,7 +546,7 @@ dir = "include"
 extensions = [".hpp"]
 
 [code_standards]
-cpp_roots = ["include"]
+cpp_roots = ["include", "src"]
 python_roots = ["verification/smt"]
 include_dirs = ["include"]
 exclude_globs = ["**/build/**", "**/__pycache__/**", "**/.cache/**", "tools/vanguard/**", "**/verification/bmc/**", "**/tests/**"]
@@ -546,6 +561,7 @@ status_collapse_enums = ["AllocStatus"]
 forbid_inclusive_span_overflow = true
 forbid_cross_module_field_mutation = true
 encapsulated_types = ["ExtentAllocator"]
+forbid_unscanned_src_entrypoints = true
 max_clean_allow_per_rule = { "MISRA-M23-039" = 45 }
 use_clang_ast = true
 enforce_namespace_matches_directory = true
@@ -599,6 +615,7 @@ require_stateful_differential_fuzz = true
 require_stateful_observer_readback = true
 forbid_unconditional_fuzz_error_accept = true
 min_stateful_fuzz_runs = 5000
+required_stateful_fuzz_modules = ["security", "raid", "cow", "posix", "workspace", "ipc"]
 include_dirs = ["include"]
 
 [[sanitisers.test_suites]]
@@ -784,6 +801,38 @@ observer_symbols = ["preadStream"]
 source = "tests/fuzz/FuzzPosixBoundary64.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=256", "-seed=89", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_security_stateful_diff"
+kind = "stateful_differential"
+observer_symbols = ["loadSubvolumeKey"]
+source = "tests/fuzz/FuzzSecurityStatefulDiff.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=256", "-seed=97", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_raid_stateful_diff"
+kind = "stateful_differential"
+observer_symbols = ["evaluatePoolMode"]
+source = "tests/fuzz/FuzzRaidStatefulDiff.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=256", "-seed=101", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_workspace_stateful_diff"
+kind = "stateful_differential"
+observer_symbols = ["findBranchSlot", "findSubvolumeSlot"]
+source = "tests/fuzz/FuzzWorkspaceStatefulDiff.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=256", "-seed=103", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_ipc_stateful_diff"
+kind = "stateful_differential"
+observer_symbols = ["dispatchRequest"]
+source = "tests/fuzz/FuzzIpcStatefulDiff.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=256", "-seed=107", "-timeout=5"]
 
 [testing]
 profile = "full"

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-001",
+  "project": "ironduke",
+  "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
+  "vanguard_revision": "0dc51acb09390617df8c3b097675cfb3684324bf",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Assurance debt audits inventory every proof waiver, clean-allow cap, and overflow ignorelist entry with mandatory owner and review date, and unwaived BMC checks catch schema and archive parser defects.",
+  "actual_behaviour": "assurance-debt reports 0 item(s) and blockers=0 while vanguard.toml carries 64 bmc_mutator_symbol_waivers, 1 bmc_mutator_waivers entry, max_clean_allow_per_rule MISRA-M23-039=45, and 6 unsigned_overflow_ignorelist entries. Waived mutators include TypedAttributeCodec::decodeAttribute (accepts Int64 with valueLen=0, Digest256 with valueLen=1, and bypasses NaN and UTF-8 checks when spilled=true) and VolumeFormatter::populateFromTar (rejects 'boot/kernel.elf' as CorruptArchive and creates a 0 B inode for a 5 B 'hello.txt' payload).",
+  "reproduction": "Run 'python3 tools/vanguard/vanguard.py assurance-debt .' (prints 0 item(s), blockers=0) while counting waiver tables in vanguard.toml (sym_waivers=64, mod_waivers=1, MISRA-M23-039_cap=45, ovf_ignore=6). Invoke meta::decodeAttribute with Int64(valueLen=0), Digest256(valueLen=1), and spilled=true Float64(NaN)/invalid UTF-8 (all return AttrStatus::Ok); invoke cli::populateFromTar with 'boot/kernel.elf' (returns CorruptArchive) and 5 B 'hello.txt' (returns Ok with stored byteLength=0).",
+  "severity": "critical",
+  "violated_obligation": "REQ-ID-008-03",
+  "primary_cause": "ESC-WAIVER",
+  "secondary_causes": [
+    "ESC-ENFORCE",
+    "ESC-BOUND"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase010Meta.cpp",
+  "evidence_refs": [
+    "vanguard.toml",
+    "include/ironduke/meta/TypedAttributeCodec.hpp",
+    "include/ironduke/cli/VolumeFormatter.hpp",
+    "verification/bmc/MetaIndexBmc.cpp",
+    "verification/bmc/CliRouterBmc.cpp"
+  ],
+  "prevention_proposal": "Extend Vanguard assurance-debt (candidate rule UNTRACKED_PROOF_WAIVER_DEBT) to inventory bmc_mutator_symbol_waivers, bmc_mutator_waivers, max_clean_allow_per_rule, and unsigned_overflow_ignorelist entries with mandatory owner and ISO review_date. Fix TypedAttributeCodec length and spilled validation and VolumeFormatter TAR path and payload handling, then remove their BMC waivers."
+}

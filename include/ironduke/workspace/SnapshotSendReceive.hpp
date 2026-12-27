@@ -483,7 +483,16 @@ struct StreamReceiveContext {
     size_t allocExtCount = 0U;
     uint64_t writtenRamBlocks[kMaxStreamDeltas] { };
     size_t writtenRamCount = 0U;
-    auto rollbackPayloads  = [&]() noexcept {
+    auto drainStaging      = [&]() noexcept {
+        for (size_t pass = 0U; pass <= kMaxSubvolOwnedExtents; ++pass) {
+            const DeleteBatchResult del = deleteSubvolumeBatch(
+                dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, targetGen);
+            if ((del.status != SubvolMgrStatus::Ok) || del.completed) {
+                break;
+            }
+        }
+    };
+    auto rollbackPayloads = [&]() noexcept {
         for (size_t w = 0U; w < writtenRamCount; ++w) {
             for (size_t s = 0U; s < cow::kMaxShadowStoreBlocks; ++s) {
                 if (!dstCtx.store->occupied[s] || (dstCtx.store->blockIndices[s] != writtenRamBlocks[w])) {
@@ -500,32 +509,8 @@ struct StreamReceiveContext {
         }
         while (allocExtCount > 0U) {
             --allocExtCount;
-            const cow::ExtentRange ext = allocExts[allocExtCount];
-            const bool isTail          = ((ext.startBlock + ext.blockCount) == dstCtx.allocator->nextFreeBlock);
-            for (size_t e = 0U; e < dstCtx.allocator->entryCount; ++e) {
-                if (!dstCtx.allocator->entries[e].active
-                    || (dstCtx.allocator->entries[e].range.startBlock != ext.startBlock)
-                    || (dstCtx.allocator->entries[e].range.blockCount != ext.blockCount)
-                    || (dstCtx.allocator->entries[e].refCount != 1ULL)) {
-                    continue;
-                }
-                if (isTail) {
-                    dstCtx.allocator->entries[e]    = cow::ExtentRefEntry { };
-                    dstCtx.allocator->nextFreeBlock = ext.startBlock;
-                } else {
-                    dstCtx.allocator->entries[e].active           = false;
-                    dstCtx.allocator->entries[e].quarantined      = false;
-                    dstCtx.allocator->entries[e].refCount         = 0ULL;
-                    dstCtx.allocator->entries[e].retireGeneration = 0ULL;
-                }
-                break;
-            }
-            while ((dstCtx.allocator->entryCount > 0U)
-                && !dstCtx.allocator->entries[dstCtx.allocator->entryCount - 1U].active
-                && !dstCtx.allocator->entries[dstCtx.allocator->entryCount - 1U].quarantined
-                && (dstCtx.allocator->entries[dstCtx.allocator->entryCount - 1U].range.blockCount == 0ULL)) {
-                --dstCtx.allocator->entryCount;
-            }
+            // clean-allow: MISRA-M23-039
+            static_cast<void>(cow::reclaimUncommittedExtent(*dstCtx.allocator, allocExts[allocExtCount]));
         }
         writtenRamCount = 0U;
     };
@@ -543,8 +528,7 @@ struct StreamReceiveContext {
             cow::ExtentRange dstExt { };
             if (cow::allocateExtent(*dstCtx.allocator, 1ULL, dstExt) != cow::AllocStatus::Ok) {
                 rollbackPayloads();
-                (void)deleteSubvolumeBatch( // clean-allow: MISRA-M23-039
-                    dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, targetGen);
+                drainStaging();
                 return StreamStatus::TreeFailure;
             }
             bool stored = (dstCtx.store->deviceWrite != nullptr)
@@ -566,8 +550,7 @@ struct StreamReceiveContext {
                 allocExts[allocExtCount] = dstExt;
                 ++allocExtCount;
                 rollbackPayloads();
-                (void)deleteSubvolumeBatch( // clean-allow: MISRA-M23-039
-                    dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, targetGen);
+                drainStaging();
                 return StreamStatus::TreeFailure;
             }
             if (dstCtx.store->cache != nullptr) {
@@ -585,8 +568,7 @@ struct StreamReceiveContext {
             : cow::insertShadow(dstCtx, stagedRoot, { key, ptr }, nextRoot);
         if (rc != cow::TreeStatus::Ok) {
             rollbackPayloads();
-            (void)deleteSubvolumeBatch( // clean-allow: MISRA-M23-039
-                dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, targetGen);
+            drainStaging();
             return StreamStatus::TreeFailure;
         }
         stagedRoot = nextRoot;
@@ -602,8 +584,7 @@ struct StreamReceiveContext {
     if (snapRc != SnapshotStatus::Ok) {
         rollbackPayloads();
     }
-    // clean-allow: MISRA-M23-039
-    (void)deleteSubvolumeBatch(dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, targetGen);
+    drainStaging();
     if (snapRc != SnapshotStatus::Ok) {
         return StreamStatus::TreeFailure;
     }

@@ -797,4 +797,20 @@ TEST(Phase004Unit, ExtentAllocatorSubRangeSplitAndMultiEntryRelease)
     EXPECT_EQ(incrementExtentRef(fullAlloc, { big.startBlock + 1ULL, 1ULL }), AllocStatus::TableFull);
 }
 
+TEST(Phase004Fault, AbortBatchReclaimsTrackedSlotsWithoutTableFullLeak)
+{
+    auto alloc = std::make_unique<ExtentAllocator>();
+    ASSERT_EQ(initExtentAllocator(*alloc, 100000ULL, 1ULL), AllocStatus::Ok);
+    TransactionBatch batch { };
+    ExtentRange r1 { };
+    ExtentRange r2 { };
+    for (uint64_t k = 2ULL; k < 300ULL; ++k) {
+        ASSERT_EQ(beginBatch(batch, 1ULL, 0ULL), BatchStatus::Ok);
+        ASSERT_EQ(allocateStaged(batch, *alloc, k, r1), BatchStatus::Ok);
+        ASSERT_EQ(allocateStaged(batch, *alloc, 1ULL, r2), BatchStatus::Ok);
+        ASSERT_EQ(abortBatch(batch, *alloc), BatchStatus::Ok);
+        EXPECT_EQ(alloc->entryCount, 0U);
+    }
+}
+
 } // namespace

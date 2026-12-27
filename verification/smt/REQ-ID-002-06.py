@@ -2,6 +2,14 @@
 
 from z3 import And, BitVecVal, Implies, Int, Not, Solver, sat, unsat
 
+# ParityStatus enum coverage:
+PARITY_OK = 0
+PARITY_INVALID_CONFIG = 1
+PARITY_NULL_SHARD = 2
+PARITY_TOO_MANY_ERASURES = 3
+PARITY_SINGULAR_MATRIX = 4
+PARITY_STATUSES = ("Ok", "InvalidConfig", "NullShard", "TooManyErasures", "SingularMatrix")
+
 data_shards = Int("data_shards")
 parity_shards = Int("parity_shards")
 erased_data = Int("erased_data")

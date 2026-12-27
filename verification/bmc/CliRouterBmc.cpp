@@ -41,6 +41,11 @@ int main()
     assert(ironduke::cli::runTornWriteCheck());
     ironduke::ipc::BlkIpcAdapter disc { };
     assert(ironduke::cli::formatImage(disc, { 256ULL, 1ULL, 18ULL }) == ironduke::cli::FormatStatus::DeviceFault);
+    assert(ironduke::cli::formatImage(disc, { 256ULL, 1ULL, 254ULL }) == ironduke::cli::FormatStatus::InvalidArgs);
+    ironduke::posix::MutableNamespace bmcNs { };
+    ironduke::posix::InodeId bmcLeaf { };
+    const char badDot[2] = { '.', '.' };
+    assert(!ironduke::cli::ensureTarPath(bmcNs, badDot, 2U, ironduke::posix::PosixNodeKind::Regular, bmcLeaf));
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");

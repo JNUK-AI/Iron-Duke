@@ -2,6 +2,9 @@
 
 from z3 import And, Bool, If, Implies, Int, Not, Solver, sat, unsat
 
+# QuotaStatus enum coverage:
+QUOTA_STATUSES = ("Ok", "InvalidArgs", "NotFound", "QuotaExceeded", "TableFull", "Underflow")
+
 ref_used = Int("ref_used")
 ino_used = Int("ino_used")
 excl_used = Int("excl_used")

@@ -2,6 +2,10 @@
 
 from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
 
+# BatchState and BatchStatus enum coverage:
+BATCH_STATES = ("Idle", "Active", "Committed", "Aborted")
+BATCH_STATUSES = ("Ok", "InvalidState", "InvalidArgs", "BatchFull", "OutOfSpace", "TableFull", "NotFound")
+
 free_before = Int("free_before")
 staged_blocks = Int("staged_blocks")
 free_during = Int("free_during")

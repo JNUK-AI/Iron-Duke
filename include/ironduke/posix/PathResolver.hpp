@@ -295,9 +295,15 @@ constexpr void extractNextComponent(
             return PathStatus::NameTooLong;
         }
         if ((compLen == 1U) && (work[compStart] == '.')) {
+            if (findDirInView(view, curInode) == kMaxResolverNodes) {
+                return PathStatus::NotDirectory;
+            }
             continue;
         }
         if ((compLen == 2U) && (work[compStart] == '.') && (work[compStart + 1U] == '.')) {
+            if (findDirInView(view, curInode) == kMaxResolverNodes) {
+                return PathStatus::NotDirectory;
+            }
             if (depth > 0U) {
                 --depth;
                 curInode = parentStack[depth];
@@ -353,6 +359,9 @@ constexpr void extractNextComponent(
         }
         ++depth;
         curInode = entry.targetInode;
+    }
+    if ((workLen > 0U) && (work[workLen - 1U] == '/') && (findDirInView(view, curInode) == kMaxResolverNodes)) {
+        return PathStatus::NotDirectory;
     }
     outResolved.canonical[0] = '/';
     size_t w                 = 1U;

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-007",
+  "project": "ironduke",
+  "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
+  "vanguard_revision": "0dc51acb09390617df8c3b097675cfb3684324bf",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "ChaCha20-Poly1305 final reduction propagates carries across all limbs without bitwise-OR overlap, SubvolumeKeyStore never reuses a (KEK, nonce) pair across wrap/shred/reclaim cycles, and OnlineScrubber cleanly heals misdirected blocks without overwriting protected blocks.",
+  "actual_behaviour": "In ChaChaPolyAead.hpp, poly1305Mac adds acc[1] += c without propagating carry into acc[2] and packs hLo using bitwise '|' instead of '+'. In SubvolumeKeyStore.hpp, shredKeySlot followed by reclaimShreddedSlot resets wrapGeneration to 0 so storing a new key for subvolumeId=7 reuses wrapGeneration=1 under the same master-derived KEK and nonce. In OnlineScrubber.hpp, healVerifiedStripe restores shard 0 bytes on a misdirected read (hasActualIdentities=true) but never updates actualDataIdentities[0], causing post-heal verification to fail with ParityStatus::TooManyErasures (3).",
+  "reproduction": "Call storeSubvolumeKey(ks, master, 7, kA) (gen1=1), shredKeySlot(ks, 7), reclaimShreddedSlot(ks, 7), and storeSubvolumeKey(ks, master, 7, kB) (gen2=1, identical KEK+nonce). Run inspectStripeIntegrity and healVerifiedStripe on a 2+1 stripe with actualDataIdentities[0]={1, 999, 1} (badD=1, bytesRestored=true, healRc=TooManyErasures). Inspect poly1305Mac lines performing acc[1] += c and hLo = acc[0] | (acc[1] << 26U) | (acc[2] << 52U).",
+  "severity": "critical",
+  "violated_obligation": "REQ-ID-002-03",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-PROOF",
+    "ESC-MUTATION"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase002Security.cpp",
+  "evidence_refs": [
+    "include/ironduke/security/ChaChaPolyAead.hpp",
+    "include/ironduke/security/SubvolumeKeyStore.hpp",
+    "include/ironduke/security/OnlineScrubber.hpp",
+    "verification/tla/KeyErasureAndScrub.tla",
+    "verification/bmc/SecurityCryptoBmc.cpp"
+  ],
+  "prevention_proposal": "Require adversarial crypto/scrub test vectors (RFC 8439 Poly1305 carry-edge vectors, wrap/shred/reclaim nonce-uniqueness checks, and misdirected-block heal tests) as part of STATEFUL_MUTATOR_DIFF_COVERAGE. Fix poly1305Mac carry propagation, persist monotonic wrapGeneration or random salts across slot reclamation, and update actualDataIdentities and check protected blocks in OnlineScrubber."
+}

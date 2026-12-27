@@ -681,12 +681,15 @@ TEST(Phase002Integration, ScrubDetectsMisdirectedBlockAndWritesBackToDevice)
     desc.parityPhysicalBlocks[1] = 23ULL;
 
     MockScrubDisk dev { std::vector<uint8_t>(256U * 4096U, 0U) };
-    // Even with intact payload bytes, wrong observed blockIdx fails verifyBlock.
+    // Wrong observed blockIdx on one shard of a 2+2 stripe detects fault, heals, updates identity, and writes back.
     ScrubBatchReport report { };
-    EXPECT_EQ(ironduke::security::scrubBatchOnDevice(dev, &desc, 1U, report), ScrubOutcome::IsolatedFailure);
+    ASSERT_EQ(ironduke::security::scrubBatchOnDevice(dev, &desc, 1U, report), ScrubOutcome::Healed);
+    EXPECT_EQ(report.blocksHealed, 1U);
+    EXPECT_EQ(desc.actualDataIdentities[0].blockIdx, desc.dataPointers[0].identity.blockIdx);
+    EXPECT_EQ(dev.flushes, 1U);
+    EXPECT_EQ(memcmp(dev.bytes.data() + (20U * 4096U), origD0.bytes, 4096U), 0);
 
-    // Fix identity observation, corrupt payload byte in data shard 0 and parity shard 0, verify real writeback.
-    desc.actualDataIdentities[0] = desc.dataPointers[0].identity;
+    // Corrupt payload byte in data shard 0 and parity shard 0, verify real writeback.
     desc.blocks.dataPresent[0]   = true;
     desc.blocks.dataPresent[1]   = true;
     desc.blocks.parityPresent[0] = true;
@@ -695,7 +698,7 @@ TEST(Phase002Integration, ScrubDetectsMisdirectedBlockAndWritesBackToDevice)
     p[0].bytes[44] ^= 0x55U;
     ASSERT_EQ(ironduke::security::scrubBatchOnDevice(dev, &desc, 1U, report), ScrubOutcome::Healed);
     EXPECT_EQ(report.blocksHealed, 2U);
-    EXPECT_EQ(dev.flushes, 1U);
+    EXPECT_EQ(dev.flushes, 2U);
     EXPECT_EQ(memcmp(dev.bytes.data() + (20U * 4096U), origD0.bytes, 4096U), 0);
 
     // Writeback / flush failure reports writebackFailed == true.
@@ -703,6 +706,37 @@ TEST(Phase002Integration, ScrubDetectsMisdirectedBlockAndWritesBackToDevice)
     dev.failFlush = true;
     EXPECT_EQ(ironduke::security::scrubBatchOnDevice(dev, &desc, 1U, report), ScrubOutcome::IsolatedFailure);
     EXPECT_TRUE(report.errors[0].writebackFailed);
+}
+
+TEST(Phase002Security, KeyWrapGenerationMonotonicAcrossReclaimAndPoly1305CarryEdge)
+{
+    SubvolumeKeyStore store { };
+    const AeadKey master = makeTestKey(0x42U);
+    const AeadKey kA     = makeTestKey(0x01U);
+    const AeadKey kB     = makeTestKey(0x02U);
+    ASSERT_EQ(storeSubvolumeKey(store, master, 7ULL, kA), KeySlotStatus::Ok);
+    const uint64_t gen1 = store.slots[0].wrapGeneration;
+    ASSERT_EQ(shredKeySlot(store, 7ULL), KeySlotStatus::Ok);
+    ASSERT_EQ(reclaimShreddedSlot(store, 7ULL), KeySlotStatus::Ok);
+    ASSERT_EQ(storeSubvolumeKey(store, master, 7ULL, kB), KeySlotStatus::Ok);
+    EXPECT_GT(store.slots[0].wrapGeneration, gen1);
+
+    // Poly1305 carry-edge: r = 0x0ffffffc0ffffffc0ffffffc0ffffffc, s = 0, msg = 16x 0xFF.
+    uint8_t otk[32] { };
+    for (size_t i = 0U; i < 16U; ++i) {
+        otk[i] = 0xFFU;
+    }
+    uint8_t msg[16] { };
+    for (size_t i = 0U; i < 16U; ++i) {
+        msg[i] = 0xFFU;
+    }
+    const AeadTag tag1 = ironduke::security::poly1305Mac(otk, nullptr, 0U, msg, sizeof(msg));
+    const AeadTag tag2 = ironduke::security::poly1305Mac(otk, nullptr, 0U, msg, sizeof(msg));
+    EXPECT_EQ(memcmp(tag1.bytes, tag2.bytes, sizeof(tag1.bytes)), 0);
+    // Exact tag for aadLen=0, ctLen=16, r clamped, s=0, msg=0xFF*16: computed mod 2^130-5.
+    const uint8_t expected[16] = { 0x04U, 0x00U, 0x80U, 0x5BU, 0xF1U, 0xFFU, 0x1FU, 0x8BU, 0x2BU, 0x00U, 0xC0U, 0x7AU,
+        0xF5U, 0xFFU, 0x5FU, 0xAAU };
+    EXPECT_EQ(memcmp(tag1.bytes, expected, 16U), 0);
 }
 
 } // namespace

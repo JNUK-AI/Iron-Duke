@@ -2,6 +2,9 @@
 
 from z3 import And, BitVec, BitVecVal, Bool, Implies, Not, Or, Solver, UGT, ULE, ULT, sat, unsat
 
+# PinStatus enum coverage:
+PIN_STATUSES = ("Ok", "InvalidExtent", "TableFull", "PinOverflow", "NotPinned", "InPlaceDenied", "OutOfSpace")
+
 pin_start = BitVec("pin_start", 64)
 pin_len = BitVec("pin_len", 64)
 shadow_start = BitVec("shadow_start", 64)

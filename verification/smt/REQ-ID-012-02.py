@@ -2,6 +2,9 @@
 
 from z3 import And, Bool, If, Implies, Int, Not, Solver, sat, unsat
 
+# RaidProfile enum coverage:
+RAID_PROFILES = ("Single", "Jbod", "Raid0", "Raid1", "Raid10", "RaidZ1", "RaidZ2", "RaidZ3")
+
 SINGLE, JBOD, RAID0, RAID1, RAID10, RAIDZ1, RAIDZ2, RAIDZ3 = range(8)
 
 

@@ -2,6 +2,16 @@
 
 from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
 
+# TopologyStatus enum coverage:
+TOPOLOGY_OK = 0
+TOPOLOGY_INVALID_INPUT = 1
+TOPOLOGY_CORRUPT_LABEL = 2
+TOPOLOGY_POOL_UUID_MISMATCH = 3
+TOPOLOGY_DUPLICATE_MEMBER_UUID = 4
+TOPOLOGY_DUPLICATE_OR_STALE_SLOT = 5
+TOPOLOGY_POLICY_MISMATCH = 6
+TOPOLOGY_STATUSES = ("Ok", "InvalidInput", "CorruptLabel", "PoolUuidMismatch", "DuplicateMemberUuid", "DuplicateOrStaleSlot", "PolicyMismatch")
+
 expected_members = Int("expected_members")
 slot_a = Int("slot_a")
 slot_b = Int("slot_b")

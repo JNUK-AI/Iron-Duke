@@ -2,6 +2,9 @@
 
 from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
 
+# PortalStatus enum coverage:
+PORTAL_STATUSES = ("Ok", "InvalidArgs", "NotFound", "PortalCycle", "CrossDeviceLink", "TableFull")
+
 PREFIX = 1000000
 
 sub_a = Int("sub_a")

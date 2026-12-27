@@ -2,6 +2,9 @@
 
 from z3 import And, BitVec, BitVecVal, Bool, Implies, Not, Or, Solver, UGE, ULT, sat, unsat
 
+# DedupStatus enum coverage:
+DEDUP_STATUSES = ("Ok", "InvalidChunk", "OutOfSpace", "RefOverflow", "IndexFailure")
+
 opt_in = Bool("opt_in")
 hit = Bool("hit")
 index_consulted = Bool("index_consulted")

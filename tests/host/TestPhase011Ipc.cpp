@@ -328,4 +328,39 @@ TEST(Phase011Fault, BlkDisconnectAndFlushFailureAbortCommit)
     EXPECT_EQ(startAndRecover(life, disc), LifecycleStatus::DeviceError);
 }
 
+TEST(Phase011Security, CheckpointFlushMutualExclusionAndFieldPreservation)
+{
+    SmpServerDispatcher disp { };
+    ASSERT_EQ(acquireLockOrdered(disp, 0U, LockRank::CommitExclusive), DispatchStatus::Ok);
+    EXPECT_EQ(acquireLockOrdered(disp, 1U, LockRank::CheckpointFlush), DispatchStatus::Busy);
+    ASSERT_EQ(acquireLockOrdered(disp, 0U, LockRank::CheckpointFlush), DispatchStatus::Ok);
+    EXPECT_EQ(acquireLockOrdered(disp, 1U, LockRank::ReadShared), DispatchStatus::Busy);
+
+    SmpServerDispatcher disp2 { };
+    ASSERT_EQ(acquireLockOrdered(disp2, 0U, LockRank::ReadShared), DispatchStatus::Ok);
+    EXPECT_EQ(acquireLockOrdered(disp2, 0U, LockRank::CommitExclusive), DispatchStatus::Ok);
+
+    MockBlkBackend backend(256ULL);
+    BlkIpcAdapter adapter = makeAdapter(backend, true);
+    SuperblockHeader sb { };
+    sb.generation         = 1ULL;
+    sb.totalBlocks        = 256ULL;
+    sb.flags              = 0x5AU;
+    sb.subvolumeTreeRoot  = 18ULL;
+    sb.extentTreeRoot     = 19ULL;
+    sb.casTreeRoot        = 20ULL;
+    sb.activeBootSubvolId = 7ULL;
+    ASSERT_EQ(commitCheckpoint(adapter, 0ULL, sb, nullptr, 0U).status, CommitStatus::Ok);
+    ServerLifecycle lc { };
+    ASSERT_EQ(startAndRecover(lc, adapter), LifecycleStatus::Ok);
+    ASSERT_EQ(shutdownCleanly(lc, adapter, 21ULL), LifecycleStatus::Ok);
+    const ironduke::disk::RecoveryChoice rec = ironduke::disk::selectLatestValidSuperblock(adapter);
+    ASSERT_EQ(rec.status, ironduke::disk::RecoveryStatus::Ok);
+    EXPECT_EQ(rec.header.flags, 0x5AU);
+    EXPECT_EQ(rec.header.extentTreeRoot, 19ULL);
+    EXPECT_EQ(rec.header.casTreeRoot, 20ULL);
+    EXPECT_EQ(rec.header.activeBootSubvolId, 7ULL);
+    EXPECT_EQ(rec.header.subvolumeTreeRoot, 21ULL);
+}
+
 } // namespace

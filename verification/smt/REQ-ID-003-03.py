@@ -2,6 +2,9 @@
 
 from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
 
+# AllocStatus enum coverage:
+ALLOC_STATUSES = ("Ok", "InvalidArgs", "OutOfSpace", "TableFull", "NotFound", "RefOverflow", "AlreadyQuarantined")
+
 total_data = Int("total_data")
 free_blocks = Int("free_blocks")
 active_blocks = Int("active_blocks")

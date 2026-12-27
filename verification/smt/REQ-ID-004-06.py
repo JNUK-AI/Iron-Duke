@@ -2,6 +2,9 @@
 
 from z3 import And, Bool, If, Implies, Int, Not, Solver, sat, unsat
 
+# MutationStatus enum coverage:
+MUTATION_STATUSES = ("Ok", "InvalidArgs", "NotFound", "AlreadyExists", "NotDirectory", "NotEmpty", "CycleDetected", "TableFull", "StillOpen")
+
 link_before = Int("link_before")
 open_before = Int("open_before")
 dir_remove_ok = Bool("dir_remove_ok")

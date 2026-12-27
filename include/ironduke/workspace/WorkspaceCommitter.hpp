@@ -222,8 +222,10 @@ struct CommitOutcome {
         outOutcome.status = CommitStatus::ConflictDetected;
         return outOutcome.status;
     }
+    cow::ShadowMutationContext stagedCtx = ctx;
+    stagedCtx.retireReplacedNodes        = false;
     cow::ShadowTreeRoot newRoot { };
-    if (applyStagedEdits(ctx, liveRoot, sandbox.branches[branchSlot], newRoot) != CommitStatus::Ok) {
+    if (applyStagedEdits(stagedCtx, liveRoot, sandbox.branches[branchSlot], newRoot) != CommitStatus::Ok) {
         outOutcome.status = CommitStatus::TreeFailure;
         return outOutcome.status;
     }
@@ -238,6 +240,10 @@ struct CommitOutcome {
     if (cow::upsertRoot(mgr.rootTree, updatedEntry) != cow::SubvolumeStatus::Ok) {
         outOutcome.status = CommitStatus::TreeFailure;
         return outOutcome.status;
+    }
+    if (ctx.retireReplacedNodes && (liveRoot.blockIdx != 0ULL) && (liveRoot.blockIdx != newRoot.blockIdx)) {
+        // clean-allow: MISRA-M23-039
+        static_cast<void>(cow::releaseExtent(*ctx.allocator, { liveRoot.blockIdx, 1ULL }, newRoot.generation));
     }
     mgr.slots[baseSlot].rootBlockIdx    = newRoot.blockIdx;
     mgr.slots[baseSlot].rootLevel       = newRoot.level;

@@ -892,4 +892,54 @@ TEST(Phase009Security, StageR2cSandboxReclamationStagingFailClosedCommitAndClean
     EXPECT_EQ(deleteSnapshot(snaps, mgr, alloc, SubvolumeId { 10ULL }, 4ULL), SnapshotStatus::Ok);
 }
 
+TEST(Phase009Fault, FailedCommitPreservesLiveRootAndBranchIdReuseSucceeds)
+{
+    auto store   = std::make_unique<ShadowBlockStore>();
+    auto alloc   = std::make_unique<ExtentAllocator>();
+    auto mgr     = std::make_unique<SubvolumeManager>();
+    auto snaps   = std::make_unique<SnapshotEngine>();
+    auto sandbox = std::make_unique<AgentWorkspaceSandbox>();
+    ASSERT_EQ(initExtentAllocator(*alloc, 256ULL, 1ULL), AllocStatus::Ok);
+    ShadowMutationContext ctx { store.get(), alloc.get(), 1ULL, 2ULL, nullptr, true };
+    Digest256 d1 { };
+    d1.bytes[0] = 0x11U;
+    ShadowTreeRoot root { };
+    ASSERT_EQ(insertShadow(ctx, { 1ULL, 0ULL, 0ULL, 0U, { } }, { { 1ULL, 0ULL }, { 100ULL, 2ULL, d1 } }, root),
+        TreeStatus::Ok);
+    const uint64_t oldRootBlk = root.blockIdx;
+    ASSERT_EQ(createSubvolume(*mgr, SubvolumeId { 1ULL }, root.blockIdx, root.generation, root.rootDigest),
+        SubvolMgrStatus::Ok);
+    ASSERT_EQ(takeSnapshot(*snaps, *mgr, *alloc, SubvolumeId { 1ULL }, SubvolumeId { 2ULL }), SnapshotStatus::Ok);
+    Digest256 key { };
+    key.bytes[0] = 0x5AU;
+    CapabilityBadge b1 { };
+    CapabilityBadge b2 { };
+    ASSERT_EQ(mintRootBadge(key, 3ULL, { 1ULL }, 1ULL, ironduke::access::kRightWrite, b1), BadgeStatus::Ok);
+    ASSERT_EQ(mintRootBadge(key, 4ULL, { 1ULL }, 1ULL, ironduke::access::kRightWrite, b2), BadgeStatus::Ok);
+    ASSERT_EQ(spawnAgentBranch(*sandbox, *snaps, *mgr, *alloc, { 1ULL, { 2ULL }, { 3ULL }, 1ULL, key, b1 }),
+        SandboxStatus::Ok);
+    BranchPathEdit e0 { };
+    e0.pathKey      = { 10ULL, 0ULL };
+    e0.newTargetPtr = { 101ULL, 3ULL, d1 };
+    BranchPathEdit e1 { };
+    e1.pathKey      = { 20ULL, 0ULL };
+    e1.newTargetPtr = { 102ULL, 3ULL, d1 };
+    ASSERT_EQ(stageBranchEdit(*sandbox, 1ULL, key, b1, e0), SandboxStatus::Ok);
+    ASSERT_EQ(stageBranchEdit(*sandbox, 1ULL, key, b1, e1), SandboxStatus::Ok);
+    alloc->allocEnd         = alloc->nextFreeBlock + 1ULL;
+    ctx.nextGeneration      = 3ULL;
+    ctx.committedGeneration = 2ULL;
+    CommitOutcome co { };
+    EXPECT_EQ(commitAgentBranch(*sandbox, *mgr, ctx, 1ULL, co), CommitStatus::TreeFailure);
+    for (size_t i = 0U; i < alloc->entryCount; ++i) {
+        if (alloc->entries[i].range.startBlock == oldRootBlk) {
+            EXPECT_FALSE(alloc->entries[i].quarantined);
+        }
+    }
+    ASSERT_EQ(discardAgentBranch(*sandbox, *mgr, *alloc, 1ULL, 3ULL), SandboxStatus::Ok);
+    ASSERT_EQ(spawnAgentBranch(*sandbox, *snaps, *mgr, *alloc, { 1ULL, { 2ULL }, { 4ULL }, 1ULL, key, b2 }),
+        SandboxStatus::Ok);
+    EXPECT_EQ(stageBranchEdit(*sandbox, 1ULL, key, b2, e0), SandboxStatus::Ok);
+}
+
 } // namespace

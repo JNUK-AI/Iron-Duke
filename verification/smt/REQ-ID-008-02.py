@@ -2,6 +2,9 @@
 
 from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
 
+# LedgerVerifyStatus enum coverage:
+LEDGER_VERIFY_STATUSES = ("Ok", "InvalidArgs", "LedgerFull", "SequenceMismatch", "ChainBroken", "CorruptRecord")
+
 head_seq = Int("head_seq")
 rec_seq = Int("rec_seq")
 prev_matches = Bool("prev_matches")

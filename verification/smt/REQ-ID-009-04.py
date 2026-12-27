@@ -1,40 +1,92 @@
-"""Verify monotonic lock rank ordering prevents inversion across 4 SMP workers."""
+"""Verify monotonic LockRank ordering and CheckpointFlush exclusion across 4 SMP workers."""
 
-from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, Implies, Int, Not, Or, Solver, sat, unsat
+
+# LockRank encoding: None=0, ReadShared=1, CommitExclusive=2, CheckpointFlush=3.
+# DispatchStatus encoding: Ok=0, InvalidArgs=1, LockOrderViolation=2, Busy=3, NotMounted=4.
+RANK_NONE = 0
+RANK_READ_SHARED = 1
+RANK_COMMIT_EXCLUSIVE = 2
+RANK_CHECKPOINT_FLUSH = 3
+
+STATUS_OK = 0
+STATUS_INVALID_ARGS = 1
+STATUS_LOCK_ORDER_VIOLATION = 2
+STATUS_BUSY = 3
+STATUS_NOT_MOUNTED = 4
 
 held_rank = Int("held_rank")
 req_rank = Int("req_rank")
 active_readers = Int("active_readers")
 commit_held = Bool("commit_held")
-acquired = Bool("acquired")
+flush_held = Bool("flush_held")
+mounted = Bool("mounted")
+self_holds_read = Bool("self_holds_read")
+self_holds_commit = Bool("self_holds_commit")
+status = Int("status")
+
+is_busy = Or(
+    And(req_rank == RANK_READ_SHARED, Or(commit_held, flush_held)),
+    And(req_rank == RANK_COMMIT_EXCLUSIVE, Or(commit_held, flush_held, And(active_readers > 0, Not(self_holds_read)))),
+    And(req_rank == RANK_CHECKPOINT_FLUSH, Or(flush_held, And(commit_held, Not(self_holds_commit)), And(active_readers > 0, Not(self_holds_read)))),
+)
 
 domain = And(
-    held_rank >= 0,
-    held_rank <= 3,
-    req_rank >= 1,
-    req_rank <= 3,
+    held_rank >= RANK_NONE,
+    held_rank <= RANK_CHECKPOINT_FLUSH,
+    req_rank >= RANK_READ_SHARED,
+    req_rank <= RANK_CHECKPOINT_FLUSH,
     active_readers >= 0,
     active_readers <= 4,
-    acquired == And(req_rank > held_rank, Implies(req_rank == 1, Not(commit_held)), Implies(req_rank == 2, And(Not(commit_held), active_readers == 0))),
+    Implies(self_holds_read, active_readers >= 1),
+    Implies(self_holds_commit, commit_held),
+    Implies(Not(mounted), status == STATUS_NOT_MOUNTED),
+    Implies(
+        mounted,
+        And(
+            Implies(req_rank <= held_rank, status == STATUS_LOCK_ORDER_VIOLATION),
+            Implies(And(req_rank > held_rank, is_busy), status == STATUS_BUSY),
+            Implies(And(req_rank > held_rank, Not(is_busy)), status == STATUS_OK),
+        ),
+    ),
+    Or(
+        status == STATUS_OK,
+        status == STATUS_INVALID_ARGS,
+        status == STATUS_LOCK_ORDER_VIOLATION,
+        status == STATUS_BUSY,
+        status == STATUS_NOT_MOUNTED,
+    ),
 )
 
 mutant_domain = And(
-    held_rank >= 0,
-    held_rank <= 3,
-    req_rank >= 1,
-    req_rank <= 3,
+    held_rank >= RANK_NONE,
+    held_rank <= RANK_CHECKPOINT_FLUSH,
+    req_rank >= RANK_READ_SHARED,
+    req_rank <= RANK_CHECKPOINT_FLUSH,
     active_readers >= 0,
     active_readers <= 4,
-    acquired == (req_rank >= held_rank),
+    mounted,
+    status == STATUS_OK,
 )
 
 claim = And(
-    Implies(acquired, req_rank > held_rank),
-    Implies(And(acquired, req_rank == 2), active_readers == 0),
-    Implies(And(acquired, req_rank == 1), Not(commit_held)),
+    Implies(status == STATUS_OK, req_rank > held_rank),
+    Implies(And(status == STATUS_OK, req_rank == RANK_READ_SHARED), Not(Or(commit_held, flush_held))),
+    Implies(And(status == STATUS_OK, req_rank == RANK_CHECKPOINT_FLUSH, Not(self_holds_commit)), Not(commit_held)),
+    Implies(And(status == STATUS_OK, req_rank == RANK_COMMIT_EXCLUSIVE, Not(self_holds_read)), active_readers == 0),
 )
 
-witness = And(held_rank == 0, req_rank == 1, active_readers == 2, Not(commit_held), acquired)
+witness = And(
+    mounted,
+    held_rank == RANK_COMMIT_EXCLUSIVE,
+    req_rank == RANK_CHECKPOINT_FLUSH,
+    active_readers == 0,
+    commit_held,
+    self_holds_commit,
+    Not(self_holds_read),
+    Not(flush_held),
+    status == STATUS_OK,
+)
 
 
 def main() -> None:

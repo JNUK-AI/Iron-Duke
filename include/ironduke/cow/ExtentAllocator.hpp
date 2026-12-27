@@ -465,6 +465,9 @@ struct ExtentAllocator {
             alloc.entries[e].refCount         = 0ULL;
             alloc.entries[e].retireGeneration = 0ULL;
         }
+        uint64_t coalesced = 0ULL;
+        // clean-allow: MISRA-M23-039
+        static_cast<void>(drainQuarantine(alloc, alloc.committedGeneration, coalesced));
         return AllocStatus::Ok;
     }
     return AllocStatus::NotFound;

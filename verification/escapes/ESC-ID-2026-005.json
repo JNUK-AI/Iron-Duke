@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-005",
+  "project": "ironduke",
+  "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
+  "vanguard_revision": "0dc51acb09390617df8c3b097675cfb3684324bf",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "SysML architecture ports, ModuleDagSpec edges, ABI part definitions, and CLI/server entrypoints reflect wired, executable behaviour covered by traceability, standards, and coverage gates.",
+  "actual_behaviour": "models/sysml/abi/ironduke_protocol.sysml defines IronDukeOps with zero [[abi.constants]] binding in vanguard.toml. models/sysml/ironduke_architecture.sysml declares 22 port defs with 0 connect/flow/interface bindings. include/ironduke/ipc/ uses only 2 of 10 declared ipcDeps (['disk', 'security']). build/irondukectl mkfs exits 0 printing 'irondukectl: [ok] command routed cleanly (0 B)' without opening any disk image, and src/irondukectl/main.cpp is excluded from traceability, code_standards, and gcov coverage.",
+  "reproduction": "Run 'build/irondukectl mkfs' (rc=0, stdout='irondukectl: [ok] command routed cleanly (0 B)'). Inspect vanguard.toml (no IronDukeOps in [[abi.constants]]; src excluded from impl_roots, cpp_roots, and coverage scope_dir) and models/sysml/ironduke_architecture.sysml (22 port defs, 0 connect statements; ipc includes only disk and security).",
+  "severity": "critical",
+  "violated_obligation": "REQ-ID-010-01",
+  "primary_cause": "ESC-MODEL",
+  "secondary_causes": [
+    "ESC-SPEC",
+    "ESC-TEST"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "src/irondukectl/main.cpp",
+  "evidence_refs": [
+    "models/sysml/abi/ironduke_protocol.sysml",
+    "models/sysml/ironduke_architecture.sysml",
+    "include/ironduke/cli/CommandRouter.hpp",
+    "include/ironduke/ipc/SmpServerDispatcher.hpp",
+    "include/ironduke/meta/VectorSimilarityIndex.hpp",
+    "vanguard.toml"
+  ],
+  "prevention_proposal": "Add Vanguard checks ABI_PART_UNBOUND, UNUSED_DAG_EDGE, and UNSCANNED_SRC_ENTRYPOINTS to flag unbound ABI part defs, unconnected SysML ports and unused ModuleDagSpec edges, and excluded src/ entrypoints. Wire irondukectl subcommands and SmpServerDispatcher opcodes to the real storage stack and pack VectorSimilarityIndex records into 4096 B blocks."
+}

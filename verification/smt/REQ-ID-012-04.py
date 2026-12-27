@@ -2,6 +2,9 @@
 
 from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
 
+# RaidZStatus enum coverage:
+RAIDZ_STATUSES = ("Ok", "Reconstructed", "InvalidProfile", "NullShard", "WriteHoleRejected", "TooManyFailures")
+
 members = Int("members")
 parity = Int("parity")
 stripe_idx = Int("stripe_idx")

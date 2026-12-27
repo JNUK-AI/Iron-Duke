@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-002",
+  "project": "ironduke",
+  "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
+  "vanguard_revision": "0dc51acb09390617df8c3b097675cfb3684324bf",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Each leaf requirement trace binds a distinct formal proof covering that leaf's specific obligation, and abortBatch reclaims staged shadow allocations without leaking ExtentAllocator tracking slots.",
+  "actual_behaviour": "REQ-ID-003-07 (VerifyUncommittedExtentRollback) has no tlaModel and no bmcProof and reuses verification/smt/REQ-ID-003-03.py, which models only quarantine draining and contains zero tokens for reclaim, entryCount, or abort. In C++, TransactionBatch::abortBatch iterates forwards (0..allocCount-1) while ExtentAllocator::reclaimUncommittedExtent only rewinds tail allocations and never coalesces non-tail holes, stranding entryCount=1 after the first 2-allocation abort and reaching BatchStatus::TableFull (final entryCount=255) with zero active blocks.",
+  "reproduction": "Inspect models/sysml/ironduke_verification.sysml (VerifyUncommittedExtentRollback) and verification/smt/REQ-ID-003-03.py (no reclaim/entryCount/abort tokens). Run initExtentAllocator(alloc, 100000, 1) and loop k=2..299 calling beginBatch, allocateStaged(k), allocateStaged(1), and abortBatch: after k=2 abort entryCount is 1 (expected 0), and later allocateStaged returns BatchStatus::TableFull with entryCount=255.",
+  "severity": "critical",
+  "violated_obligation": "REQ-ID-003-07",
+  "primary_cause": "ESC-TRACE",
+  "secondary_causes": [
+    "ESC-VACUITY",
+    "ESC-PROOF"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "verification/smt/REQ-ID-003-03.py",
+  "evidence_refs": [
+    "models/sysml/ironduke_verification.sysml",
+    "include/ironduke/cow/TransactionBatch.hpp",
+    "include/ironduke/cow/ExtentAllocator.hpp",
+    "verification/tla/CowQuarantineBatch.tla",
+    "verification/bmc/CowEngineBmc.cpp"
+  ],
+  "prevention_proposal": "Add Vanguard rule SHARED_LEAF_SMT_PROOF to reject leaf @VerificationTrace entries reusing another leaf's smtProof without an independent obligation-scoped check. Reverse abortBatch iteration order, coalesce reclaimed non-tail holes in reclaimUncommittedExtent, and add dedicated SMT and ESBMC proofs covering REQ-ID-003-07."
+}

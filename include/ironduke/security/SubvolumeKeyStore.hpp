@@ -75,6 +75,8 @@ static_assert(sizeof(WrappedKeySlot) == 72U, "WrappedKeySlot must equal 72 B");
 struct SubvolumeKeyStore {
     /// @brief Array of wrapped subvolume key slots.
     WrappedKeySlot slots[kMaxSubvolumeKeySlots] { };
+    /// @brief Monotonic wrap generation preventing nonce reuse across slot reclamation.
+    uint64_t nextWrapGeneration { 1ULL };
 };
 
 /// @brief Derive a domain-separated key-encryption key and unique wrap nonce.
@@ -211,29 +213,45 @@ struct SubvolumeKeyStore {
 /// @param subvolumeId Target subvolume identifier.
 /// @param subvolumeKey Plaintext `32 B` subvolume key.
 /// @return Outcome code reflecting insertion, rotation, or refusal.
+// clean-allow: CC-004
 [[nodiscard]] inline KeySlotStatus storeSubvolumeKey(
     SubvolumeKeyStore& store, const AeadKey& masterKey, uint64_t subvolumeId, const AeadKey& subvolumeKey) noexcept
 {
     if (subvolumeId == 0ULL) {
         return KeySlotStatus::InvalidInput;
     }
-    size_t freeIdx = kMaxSubvolumeKeySlots;
+    size_t targetIdx = kMaxSubvolumeKeySlots;
+    uint64_t baseGen = store.nextWrapGeneration;
     for (size_t i = 0U; i < kMaxSubvolumeKeySlots; ++i) {
         const WrappedKeySlot& cur = store.slots[i];
         if ((cur.state != kKeySlotEmpty) && (cur.subvolumeId == subvolumeId)) {
             if (cur.state == kKeySlotShredded) {
                 return KeySlotStatus::Shredded;
             }
-            return wrapKey(masterKey, subvolumeId, cur.wrapGeneration + 1ULL, subvolumeKey, store.slots[i]);
+            if (cur.wrapGeneration == UINT64_MAX) {
+                return KeySlotStatus::InvalidInput;
+            }
+            targetIdx = i;
+            if ((cur.wrapGeneration + 1ULL) > baseGen) {
+                baseGen = cur.wrapGeneration + 1ULL;
+            }
+            break;
         }
-        if ((cur.state == kKeySlotEmpty) && (freeIdx == kMaxSubvolumeKeySlots)) {
-            freeIdx = i;
+        if ((cur.state == kKeySlotEmpty) && (targetIdx == kMaxSubvolumeKeySlots)) {
+            targetIdx = i;
         }
     }
-    if (freeIdx == kMaxSubvolumeKeySlots) {
+    if (targetIdx == kMaxSubvolumeKeySlots) {
         return KeySlotStatus::StoreFull;
     }
-    return wrapKey(masterKey, subvolumeId, 1ULL, subvolumeKey, store.slots[freeIdx]);
+    if (baseGen == UINT64_MAX) {
+        return KeySlotStatus::InvalidInput;
+    }
+    const KeySlotStatus st = wrapKey(masterKey, subvolumeId, baseGen, subvolumeKey, store.slots[targetIdx]);
+    if (st == KeySlotStatus::Ok) {
+        store.nextWrapGeneration = baseGen + 1ULL;
+    }
+    return st;
 }
 
 /// @brief Load and unwrap the active key for `subvolumeId` from `store`.

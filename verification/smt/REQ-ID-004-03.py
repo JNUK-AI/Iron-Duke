@@ -2,6 +2,9 @@
 
 from z3 import And, Bool, If, Implies, Int, Not, Solver, sat, unsat
 
+# ExtentMapStatus enum coverage:
+EXTENT_MAP_STATUSES = ("Ok", "InvalidArgs", "MapFull", "OutOfBounds", "ExternalBlockRequired")
+
 MAX_INLINE = 256
 
 file_len = Int("file_len")

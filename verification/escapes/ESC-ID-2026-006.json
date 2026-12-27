@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-006",
+  "project": "ironduke",
+  "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
+  "vanguard_revision": "0dc51acb09390617df8c3b097675cfb3684324bf",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "ServerLifecycle preserves extentTreeRoot, casTreeRoot, activeBootSubvolId, and flags across mount/checkpoint/shutdown round trips, SuperblockHeader binds root pointers with cryptographic digests, and metadata-protected superblock slots cannot be assigned as tree roots.",
+  "actual_behaviour": "After cli::formatImage(adapter, {256, 1, 18}) sets activeBootSubvolId=1 at generation 1, ipc::startAndRecover followed by ipc::shutdownCleanly commits generation 2 with activeBootSubvolId=0 (and zeroed extentTreeRoot, casTreeRoot, and flags). disk::validateSuperblockFields returns true for subvolumeTreeRoot=16 and subvolumeTreeRoot=255 (ring slots 0 and 3 on a 256-block volume), and cli::formatImage accepts rootTreeBlock=254 (overlapping mirror superblock slot 2).",
+  "reproduction": "Format a 256-block MemDev via cli::formatImage({256, 1, 18}), call ipc::startAndRecover then ipc::shutdownCleanly(lc, adapter, 18), and read disk::selectLatestValidSuperblock: generation=2 with activeBootSubvolId=0. Call disk::validateSuperblockFields with subvolumeTreeRoot=16 and 255 (both true) and cli::formatImage({256, 1, 254}) (returns FormatStatus::Ok).",
+  "severity": "critical",
+  "violated_obligation": "REQ-ID-009-05",
+  "primary_cause": "ESC-SPEC",
+  "secondary_causes": [
+    "ESC-PROOF",
+    "ESC-TEST"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "include/ironduke/ipc/ServerLifecycle.hpp",
+  "evidence_refs": [
+    "include/ironduke/disk/SuperblockWire.hpp",
+    "include/ironduke/disk/SuperblockRing.hpp",
+    "include/ironduke/boot/VerifiedBootLoader.hpp",
+    "include/ironduke/cli/VolumeFormatter.hpp",
+    "verification/tla/SmpServerLifecycle.tla",
+    "verification/tla/SuperblockCheckpoint.tla"
+  ],
+  "prevention_proposal": "Require round-trip field-preservation assertions and stateful differential testing (candidate rule STATEFUL_MUTATOR_DIFF_COVERAGE) on lifecycle/checkpoint codecs. Preserve all SuperblockHeader fields in ServerLifecycle, add BLAKE3 root digests and nodeBlockIdx checks in SuperblockWire/VerifiedBootLoader, and reject protected block indices in validateSuperblockFields and formatImage."
+}

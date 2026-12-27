@@ -2022,4 +2022,85 @@ TEST(Phase005Fault, StageR5StreamBoundariesAtomicityAndExactFit)
     }
 }
 
+TEST(Phase005Fault, EscapeRemediationPathDirOrphanTruncateAndReflink)
+{
+    // 1. truncateExtentMap refuses to leave non-empty inline file with byteLength > 256.
+    InodeRecord ino { };
+    FileExtentMap map { };
+    const uint8_t payload[10] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+    ASSERT_EQ(storeInlinePayload(ino, map, payload, sizeof(payload)), ExtentMapStatus::Ok);
+    truncateExtentMap(map, 5000ULL);
+    EXPECT_TRUE(map.isInline);
+    EXPECT_EQ(map.byteLength, 10ULL);
+
+    // 2. PathResolver rejects trailing slash or dot-dot traversal through a regular file.
+    auto view                        = std::make_unique<PathNamespaceView>();
+    view->chrootInode                = { 1ULL };
+    view->rootSubvolumeId            = 1ULL;
+    view->dirCount                   = 1U;
+    view->directories[0].dirInode    = { 1ULL };
+    view->directories[0].subvolumeId = 1ULL;
+    ASSERT_EQ(insertDirEntry(view->directories[0], "file", 4U, { 2ULL }, PosixNodeKind::Regular), DirStatus::Ok);
+    ResolvedPath rp { };
+    EXPECT_EQ(resolvePath(*view, "/file/", 6U, rp), PathStatus::NotDirectory);
+    EXPECT_EQ(resolvePath(*view, "/file/../file", 13U, rp), PathStatus::NotDirectory);
+
+    // 3. ShadowBTree directory stores full 64-bit InodeId >= 2^36.
+    auto dStore = std::make_unique<ironduke::cow::ShadowBlockStore>();
+    auto dAlloc = std::make_unique<ExtentAllocator>();
+    ASSERT_EQ(initExtentAllocator(*dAlloc, 256ULL, 1ULL), AllocStatus::Ok);
+    ironduke::cow::ShadowMutationContext dCtx { dStore.get(), dAlloc.get(), 1ULL, 2ULL, nullptr, false };
+    DirectoryBTree sdir { };
+    sdir.dirInode    = { 1ULL };
+    sdir.subvolumeId = 1ULL;
+    sdir.shadowCtx   = &dCtx;
+    const InodeId bigId { 1ULL << 37U };
+    ASSERT_EQ(insertDirEntry(sdir, "bigino", 6U, bigId, PosixNodeKind::Regular), DirStatus::Ok);
+    DirEntry hit { };
+    ASSERT_EQ(lookupDirEntry(sdir, "bigino", 6U, hit), DirStatus::Ok);
+    EXPECT_EQ(hit.targetInode.value, bigId.value);
+
+    // 4. Orphan-pending directory refuses createNode and linkNode.
+    auto ns                         = std::make_unique<MutableNamespace>();
+    ns->inodes[0].active            = true;
+    ns->inodes[0].parentDir         = { 1ULL };
+    ns->inodes[0].inode.id          = { 1ULL };
+    ns->inodes[0].inode.subvolumeId = 1ULL;
+    ns->inodes[0].inode.kind        = PosixNodeKind::Directory;
+    ns->inodes[0].inode.linkCount   = 2ULL;
+    ns->dirs[0].dirInode            = { 1ULL };
+    ns->dirs[0].subvolumeId         = 1ULL;
+    InodeId orphanDir { };
+    InodeId child { };
+    ASSERT_EQ(createNode(*ns, { 1ULL }, "dir", 3U, PosixNodeKind::Directory, orphanDir), MutationStatus::Ok);
+    ns->inodes[findInodeSlot(*ns, orphanDir)].openDescriptors = 1U;
+    ASSERT_EQ(unlinkEntry(*ns, { 1ULL }, "dir", 3U), MutationStatus::Ok);
+    EXPECT_EQ(createNode(*ns, orphanDir, "zombie", 6U, PosixNodeKind::Regular, child), MutationStatus::NotFound);
+
+    // 5. Self-reflink keeps refcount at 1; overwriting dst releases prior dst extents.
+    auto rAlloc = std::make_unique<ExtentAllocator>();
+    ASSERT_EQ(initExtentAllocator(*rAlloc, 256ULL, 1ULL), AllocStatus::Ok);
+    ExtentRange eA { };
+    ExtentRange eB { };
+    ASSERT_EQ(allocateExtent(*rAlloc, 1ULL, eA), AllocStatus::Ok);
+    ASSERT_EQ(allocateExtent(*rAlloc, 1ULL, eB), AllocStatus::Ok);
+    InodeRecord inoA = makeRegularInode(10ULL, 1ULL);
+    InodeRecord inoB = makeRegularInode(11ULL, 1ULL);
+    FileExtentMap mapA { };
+    FileExtentMap mapB { };
+    ASSERT_EQ(bindBlockExtent(mapA, 0ULL, eA, false), ExtentMapStatus::Ok);
+    ASSERT_EQ(bindBlockExtent(mapB, 0ULL, eB, false), ExtentMapStatus::Ok);
+    ASSERT_EQ(cloneFileExtents(*rAlloc, inoA, mapA, inoA, mapA).status, ReflinkStatus::Ok);
+    ASSERT_EQ(cloneFileExtents(*rAlloc, inoA, mapA, inoB, mapB).status, ReflinkStatus::Ok);
+    for (size_t i = 0U; i < rAlloc->entryCount; ++i) {
+        if (rAlloc->entries[i].range.startBlock == eA.startBlock) {
+            EXPECT_EQ(rAlloc->entries[i].refCount, 2ULL);
+        }
+        if (rAlloc->entries[i].range.startBlock == eB.startBlock) {
+            EXPECT_EQ(rAlloc->entries[i].refCount, 0ULL);
+            EXPECT_TRUE(rAlloc->entries[i].quarantined);
+        }
+    }
+}
+
 } // namespace

@@ -4,6 +4,11 @@
 #include <cstdio>
 #include <cstdlib>
 
+/// @brief Execute the `irondukectl` command-line entrypoint with accessible output.
+/// @satisfies REQ-ID-010-01
+/// @param argc Argument count passed by the host or `VictoriOS` runtime.
+/// @param argv Argument vector passed by the host or `VictoriOS` runtime.
+/// @return Structured `IronDukeExitCode` converted to process status.
 int main(int argc, char** argv)
 {
     const ironduke::cli::ParsedArgs args = ironduke::cli::parseArgs(argc, argv);
@@ -23,10 +28,11 @@ int main(int argc, char** argv)
     const ironduke::cli::IronDukeExitCode code = ironduke::cli::dispatchCommand(args, diag);
     char outBuf[ironduke::cli::kMaxDiagOutputBytes] { };
     size_t outLen = 0U;
-    if (args.mode == ironduke::cli::OutputMode::Json) {
-        (void)ironduke::cli::renderJson(diag, outBuf, outLen);
-    } else {
-        (void)ironduke::cli::renderPlainText(diag, outBuf, outLen);
+    const bool ok = (args.mode == ironduke::cli::OutputMode::Json)
+        ? ironduke::cli::renderJson(diag, outBuf, outLen)
+        : ironduke::cli::renderPlainText(diag, outBuf, outLen);
+    if (!ok) {
+        return static_cast<int>(ironduke::cli::IronDukeExitCode::StorageFault);
     }
     std::fputs(outBuf, stdout);
     return static_cast<int>(code);

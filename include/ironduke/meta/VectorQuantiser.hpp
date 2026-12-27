@@ -43,35 +43,46 @@ struct Q15Vector {
 /// @param dims Dimension count (`64..1536`).
 /// @param outVec Destination normalised `Q15` vector.
 /// @return `QuantStatus::Ok` or fail-closed error status.
-// clean-allow: CC-004
+// clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr QuantStatus quantiseNormalised(const double* input, size_t dims, Q15Vector& outVec) noexcept
 {
     if ((input == nullptr) || (dims < kMinVectorDims) || (dims > kMaxVectorDims)) {
         return QuantStatus::InvalidDimensions;
     }
     const uint64_t expMask = 0x7FF0000000000000ULL;
-    double normSq          = 0.0;
+    double maxAbs          = 0.0;
     for (size_t i = 0U; i < dims; ++i) {
         const uint64_t bits = __builtin_bit_cast(uint64_t, input[i]);
         if ((bits & expMask) == expMask) {
             return QuantStatus::NonFiniteInput;
         }
-        normSq += input[i] * input[i];
+        const double mag = (input[i] < 0.0) ? -input[i] : input[i];
+        if (mag > maxAbs) {
+            maxAbs = mag;
+        }
     }
-    if ((__builtin_bit_cast(uint64_t, normSq) & expMask) == expMask) {
-        return QuantStatus::NonFiniteInput;
-    }
-    if (!(normSq > 1.0e-18)) {
+    if (!(maxAbs > 0.0)) {
         return QuantStatus::ZeroNorm;
     }
+    double scaledNormSq = 0.0;
+    for (size_t i = 0U; i < dims; ++i) {
+        const double s = input[i] / maxAbs;
+        scaledNormSq += s * s;
+    }
+    if ((__builtin_bit_cast(uint64_t, scaledNormSq) & expMask) == expMask) {
+        return QuantStatus::NonFiniteInput;
+    }
     // Freestanding Newton-Raphson square root avoids host <cmath>.
-    double norm = (normSq > 1.0) ? normSq : 1.0;
+    double scaledNorm = 1.0;
     for (size_t iter = 0U; iter < 40U; ++iter) {
-        norm = 0.5 * (norm + (normSq / norm));
+        scaledNorm = 0.5 * (scaledNorm + (scaledNormSq / scaledNorm));
+    }
+    if (!(maxAbs * scaledNorm > 1.0e-9)) {
+        return QuantStatus::ZeroNorm;
     }
     outVec.dims = static_cast<uint16_t>(dims);
     for (size_t i = 0U; i < dims; ++i) {
-        const double scaled = (input[i] / norm) * static_cast<double>(kQ15Scale);
+        const double scaled = ((input[i] / maxAbs) / scaledNorm) * static_cast<double>(kQ15Scale);
         double rounded      = (scaled >= 0.0) ? (scaled + 0.5) : (scaled - 0.5);
         if (rounded > static_cast<double>(kQ15Scale)) {
             rounded = static_cast<double>(kQ15Scale);

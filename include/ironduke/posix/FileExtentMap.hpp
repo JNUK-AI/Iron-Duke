@@ -275,8 +275,12 @@ constexpr void truncateExtentMap(FileExtentMap& map, uint64_t newByteLength) noe
     const uint64_t oldLen = map.byteLength;
     map.byteLength        = newByteLength;
     if (map.isInline) {
-        if ((newByteLength > kMaxInlineBytes) && (oldLen == 0ULL)) {
-            map.isInline = false;
+        if (newByteLength > kMaxInlineBytes) {
+            if (oldLen == 0ULL) {
+                map.isInline = false;
+                return;
+            }
+            map.byteLength = oldLen;
             return;
         }
         const uint64_t zeroFrom = (newByteLength < oldLen) ? newByteLength : oldLen;

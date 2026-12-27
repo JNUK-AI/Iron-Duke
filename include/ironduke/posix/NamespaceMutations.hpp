@@ -125,6 +125,9 @@ struct MutableNamespace {
     if (ns.inodes[pSlot].inode.kind != PosixNodeKind::Directory) {
         return MutationStatus::NotDirectory;
     }
+    if (ns.inodes[pSlot].orphanPending) {
+        return MutationStatus::NotFound;
+    }
     size_t freeSlot = kMaxMutableNodes;
     for (size_t i = 0U; i < kMaxMutableNodes; ++i) {
         if (!ns.inodes[i].active) {
@@ -180,6 +183,9 @@ struct MutableNamespace {
     }
     if (ns.inodes[pSlot].inode.kind != PosixNodeKind::Directory) {
         return MutationStatus::NotDirectory;
+    }
+    if (ns.inodes[pSlot].orphanPending) {
+        return MutationStatus::NotFound;
     }
     if (ns.inodes[tSlot].inode.kind == PosixNodeKind::Directory) {
         return MutationStatus::InvalidArgs;
@@ -448,7 +454,7 @@ struct MutableNamespace {
         const uint64_t meta = (static_cast<uint64_t>(moved.kind) << 8U) | static_cast<uint64_t>(len);
         cow::ShadowTreeRoot nextRoot { };
         const cow::TreeStatus trc
-            = cow::insertShadow(sctx, root, { bKey, { moved.targetInode.value, meta, dig } }, nextRoot);
+            = cow::insertShadow(sctx, root, { bKey, { meta, moved.targetInode.value, dig } }, nextRoot);
         if (trc != cow::TreeStatus::Ok) {
             return (trc == cow::TreeStatus::CorruptNode) ? DirStatus::CorruptWire : DirStatus::DirectoryFull;
         }

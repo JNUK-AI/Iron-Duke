@@ -47,6 +47,14 @@ struct ServerLifecycle {
     uint64_t totalBlocks { 0ULL };
     /// @brief Active subvolume root tree block index.
     uint64_t rootTreeBlock { 0ULL };
+    /// @brief Superblock feature flags preserved across checkpoints.
+    uint32_t flags { 0U };
+    /// @brief Extent allocation tree root block index preserved across checkpoints.
+    uint64_t extentTreeRoot { 0ULL };
+    /// @brief Content-addressed digest tree root block index preserved across checkpoints.
+    uint64_t casTreeRoot { 0ULL };
+    /// @brief Active boot environment subvolume identifier preserved across checkpoints.
+    uint64_t activeBootSubvolId { 0ULL };
     /// @brief Count of clean checkpoint commits executed since startup.
     uint64_t checkpointsCommitted { 0ULL };
 };
@@ -68,10 +76,14 @@ struct ServerLifecycle {
         return (rec.status == disk::RecoveryStatus::InvalidDevice) ? LifecycleStatus::DeviceError
                                                                    : LifecycleStatus::NoValidSuperblock;
     }
-    lifecycle.state             = ServerState::Mounted;
-    lifecycle.mountedGeneration = rec.header.generation;
-    lifecycle.totalBlocks       = rec.header.totalBlocks;
-    lifecycle.rootTreeBlock     = rec.header.subvolumeTreeRoot;
+    lifecycle.state              = ServerState::Mounted;
+    lifecycle.mountedGeneration  = rec.header.generation;
+    lifecycle.totalBlocks        = rec.header.totalBlocks;
+    lifecycle.rootTreeBlock      = rec.header.subvolumeTreeRoot;
+    lifecycle.flags              = rec.header.flags;
+    lifecycle.extentTreeRoot     = rec.header.extentTreeRoot;
+    lifecycle.casTreeRoot        = rec.header.casTreeRoot;
+    lifecycle.activeBootSubvolId = rec.header.activeBootSubvolId;
     return LifecycleStatus::Ok;
 }
 
@@ -93,9 +105,13 @@ struct ServerLifecycle {
         return LifecycleStatus::DeviceError;
     }
     disk::SuperblockHeader nextHdr { };
-    nextHdr.generation        = lifecycle.mountedGeneration + 1ULL;
-    nextHdr.totalBlocks       = lifecycle.totalBlocks;
-    nextHdr.subvolumeTreeRoot = nextRoot;
+    nextHdr.flags              = lifecycle.flags;
+    nextHdr.generation         = lifecycle.mountedGeneration + 1ULL;
+    nextHdr.totalBlocks        = lifecycle.totalBlocks;
+    nextHdr.subvolumeTreeRoot  = nextRoot;
+    nextHdr.extentTreeRoot     = lifecycle.extentTreeRoot;
+    nextHdr.casTreeRoot        = lifecycle.casTreeRoot;
+    nextHdr.activeBootSubvolId = lifecycle.activeBootSubvolId;
     const disk::CommitOutcome res
         = disk::commitCheckpoint(adapter, lifecycle.mountedGeneration, nextHdr, writes, writeCount);
     if (res.status != disk::CommitStatus::Ok) {

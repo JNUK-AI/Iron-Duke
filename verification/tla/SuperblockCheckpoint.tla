@@ -19,6 +19,18 @@ VARIABLES
 
 Slots == 0..3
 Phases == {"idle", "shadow_written", "barrier1_done", "slot_written", "crashed"}
+\* CommitStatus outcomes: Ok, InvalidDevice, InvalidSuperblock, InvalidShadowBatch,
+\* ShadowWriteFailed, FirstFlushFailed, SuperblockWriteFailed, SecondFlushFailed.
+CommitStatuses == {
+    "Ok",
+    "InvalidDevice",
+    "InvalidSuperblock",
+    "InvalidShadowBatch",
+    "ShadowWriteFailed",
+    "FirstFlushFailed",
+    "SuperblockWriteFailed",
+    "SecondFlushFailed"
+}
 
 vars == <<phase, nextGen, committedGen, bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk, recoveredGen>>
 

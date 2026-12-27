@@ -558,4 +558,27 @@ TEST(Phase001Fault, CommitHandlesSuperblockWriteFailureAndReadFailureDuringRecov
     EXPECT_EQ(selectLatestValidSuperblock(recDev).status, RecoveryStatus::NoValidSuperblock);
 }
 
+TEST(Phase001Security, SuperblockRejectsProtectedBootPadAndRingRoots)
+{
+    SuperblockHeader bad  = makeHeader(1ULL, 256ULL);
+    bad.subvolumeTreeRoot = 15ULL;
+    EXPECT_FALSE(validateSuperblockFields(bad));
+    bad.subvolumeTreeRoot = 16ULL;
+    EXPECT_FALSE(validateSuperblockFields(bad));
+    bad.subvolumeTreeRoot = 17ULL;
+    EXPECT_FALSE(validateSuperblockFields(bad));
+    bad.subvolumeTreeRoot = 254ULL;
+    EXPECT_FALSE(validateSuperblockFields(bad));
+    bad.subvolumeTreeRoot = 255ULL;
+    EXPECT_FALSE(validateSuperblockFields(bad));
+    bad.subvolumeTreeRoot = 18ULL;
+    bad.extentTreeRoot    = 16ULL;
+    EXPECT_FALSE(validateSuperblockFields(bad));
+    bad.extentTreeRoot = 253ULL;
+    bad.casTreeRoot    = 254ULL;
+    EXPECT_FALSE(validateSuperblockFields(bad));
+    bad.casTreeRoot = 0ULL;
+    EXPECT_TRUE(validateSuperblockFields(bad));
+}
+
 } // namespace

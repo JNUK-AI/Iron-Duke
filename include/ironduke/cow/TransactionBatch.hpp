@@ -111,15 +111,16 @@ struct TransactionBatch {
     if (batch.state != BatchState::Active) {
         return BatchStatus::InvalidState;
     }
-    for (size_t i = 0U; i < batch.allocCount; ++i) {
-        if (!batch.stagedAllocs[i].valid) {
+    for (size_t i = batch.allocCount; i > 0U; --i) {
+        const size_t idx = i - 1U;
+        if (!batch.stagedAllocs[idx].valid) {
             continue;
         }
-        const ExtentRange r = batch.stagedAllocs[i].range;
+        const ExtentRange r = batch.stagedAllocs[idx].range;
         if (reclaimUncommittedExtent(alloc, r) != AllocStatus::Ok) {
             // Extent already reclaimed or absent during abort.
         }
-        batch.stagedAllocs[i].valid = false;
+        batch.stagedAllocs[idx].valid = false;
     }
     batch.allocCount      = 0U;
     batch.retireCount     = 0U;

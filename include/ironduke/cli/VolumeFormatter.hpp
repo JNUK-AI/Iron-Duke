@@ -60,7 +60,8 @@ struct ImportEntrySummary {
 [[nodiscard]] inline FormatStatus formatImage(ipc::BlkIpcAdapter& adapter, const FormatOptions& opts) noexcept
 {
     if ((opts.totalBlocks < disk::kMinVolumeBlocks) || (opts.totalBlocks > disk::kMaxVolumeBlocks)
-        || (opts.bootSubvolumeId == 0ULL) || (opts.rootTreeBlock < 18ULL)) {
+        || (opts.bootSubvolumeId == 0ULL) || (opts.rootTreeBlock < 18ULL)
+        || (opts.rootTreeBlock >= (opts.totalBlocks - 2ULL))) {
         return FormatStatus::InvalidArgs;
     }
     if (!adapter.isInitialised()) {
@@ -73,6 +74,59 @@ struct ImportEntrySummary {
     sb.activeBootSubvolId         = opts.bootSubvolumeId;
     const disk::CommitOutcome res = disk::commitCheckpoint(adapter, 0ULL, sb, nullptr, 0U);
     return (res.status == disk::CommitStatus::Ok) ? FormatStatus::Ok : FormatStatus::DeviceFault;
+}
+
+/// @brief Resolve or create intermediate directories and the leaf entry for a `TAR` path.
+/// @satisfies REQ-ID-010-02
+/// @param ns Target mutable namespace rooted at inode `1`.
+/// @param nameBuf Validated relative path buffer without leading or trailing slashes.
+/// @param nameLen Length of `nameBuf` in bytes.
+/// @param kind Leaf node kind to create (`Directory` or `Regular`).
+/// @param outLeaf Output inode identifier for the resolved or created leaf.
+/// @return True when every segment is valid and the leaf exists or is created.
+// clean-allow: CC-004
+[[nodiscard]] constexpr bool ensureTarPath(posix::MutableNamespace& ns, const char* nameBuf, size_t nameLen,
+    posix::PosixNodeKind kind, posix::InodeId& outLeaf) noexcept
+{
+    posix::InodeId curDir { 1ULL };
+    size_t pos = 0U;
+    while (pos < nameLen) {
+        size_t segEnd = pos;
+        while ((segEnd < nameLen) && (nameBuf[segEnd] != '/')) {
+            ++segEnd;
+        }
+        const size_t segLen = segEnd - pos;
+        const bool isLast   = (segEnd == nameLen);
+        const char* segPtr  = nameBuf + pos;
+        const bool badDot   = (segLen == 0U) || ((segLen == 1U) && (segPtr[0] == '.'))
+            || ((segLen == 2U) && (segPtr[0] == '.') && (segPtr[1] == '.'));
+        if (badDot) {
+            return false;
+        }
+        const size_t pSlot = posix::findInodeSlot(ns, curDir);
+        if ((pSlot == posix::kMaxMutableNodes) || (ns.inodes[pSlot].inode.kind != posix::PosixNodeKind::Directory)) {
+            return false;
+        }
+        posix::DirEntry existing { };
+        const bool exists = (posix::lookupDirEntry(ns.dirs[pSlot], segPtr, segLen, existing) == posix::DirStatus::Ok);
+        if (isLast && (kind != posix::PosixNodeKind::Directory)) {
+            return posix::createNode(ns, curDir, segPtr, segLen, kind, outLeaf) == posix::MutationStatus::Ok;
+        }
+        if (exists) {
+            if (existing.kind != posix::PosixNodeKind::Directory) {
+                return false;
+            }
+            curDir = existing.targetInode;
+        } else {
+            if (posix::createNode(ns, curDir, segPtr, segLen, posix::PosixNodeKind::Directory, curDir)
+                != posix::MutationStatus::Ok) {
+                return false;
+            }
+        }
+        outLeaf = curDir;
+        pos     = isLast ? nameLen : (segEnd + 1U);
+    }
+    return true;
 }
 
 /// @brief Populate a root namespace rootlessly from a raw `512 B`-block `TAR` buffer.
@@ -117,18 +171,6 @@ struct ImportEntrySummary {
             }
             fileSize = (fileSize * 8ULL) + static_cast<uint64_t>(ch - '0');
         }
-        char nameBuf[101] { };
-        for (size_t i = 0U; i < nameLen; ++i) {
-            nameBuf[i] = static_cast<char>(hdr[i]);
-        }
-        const uint8_t typeFlag = hdr[156U];
-        const posix::PosixNodeKind kind
-            = (typeFlag == '5') ? posix::PosixNodeKind::Directory : posix::PosixNodeKind::Regular;
-        posix::InodeId created { };
-        if (posix::createNode(ns, posix::InodeId { 1ULL }, nameBuf, nameLen, kind, created)
-            != posix::MutationStatus::Ok) {
-            return FormatStatus::CorruptArchive;
-        }
         uint64_t dataBlocks = 0ULL;
         uint64_t dataBytes  = 0ULL;
         uint64_t step       = 0ULL;
@@ -141,6 +183,43 @@ struct ImportEntrySummary {
         uint64_t nextTotalBytes = 0ULL;
         if (!disk::checkedAdd(outSummary.totalBytes, fileSize, nextTotalBytes)) {
             return FormatStatus::CorruptArchive;
+        }
+        const uint8_t typeFlag = hdr[156U];
+        const posix::PosixNodeKind kind
+            = (typeFlag == '5') ? posix::PosixNodeKind::Directory : posix::PosixNodeKind::Regular;
+        char nameBuf[101] { };
+        for (size_t i = 0U; i < nameLen; ++i) {
+            nameBuf[i] = static_cast<char>(hdr[i]);
+        }
+        if (nameBuf[0] == '/') {
+            return FormatStatus::CorruptArchive;
+        }
+        if (nameBuf[nameLen - 1U] == '/') {
+            if (kind != posix::PosixNodeKind::Directory) {
+                return FormatStatus::CorruptArchive;
+            }
+            --nameLen;
+            nameBuf[nameLen] = '\0';
+            if (nameLen == 0U) {
+                return FormatStatus::CorruptArchive;
+            }
+        }
+        posix::InodeId created { };
+        if (!ensureTarPath(ns, nameBuf, nameLen, kind, created)) {
+            return FormatStatus::CorruptArchive;
+        }
+        const size_t slot
+            = (kind == posix::PosixNodeKind::Regular) ? posix::findInodeSlot(ns, created) : posix::kMaxMutableNodes;
+        if (slot < posix::kMaxMutableNodes) {
+            ns.inodes[slot].inode.byteLength = fileSize;
+        }
+        if ((slot < posix::kMaxMutableNodes) && (fileSize > 0ULL) && (fileSize <= posix::kInodeInlineCapacity)) {
+            ns.inodes[slot].inode.hasInlineData = true;
+            ns.inodes[slot].inode.inlineLength  = static_cast<uint16_t>(fileSize);
+            const uint8_t* payload              = tarData + offset + kTarBlockBytes;
+            for (size_t b = 0U; b < static_cast<size_t>(fileSize); ++b) {
+                ns.inodes[slot].inode.inlineBytes[b] = payload[b];
+            }
         }
         ++outSummary.entriesImported;
         outSummary.totalBytes = nextTotalBytes;

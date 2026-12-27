@@ -158,6 +158,9 @@ struct TypedAttribute {
     if ((attr.kind == AttrKind::Digest256) && (attr.valueLen != 32U)) {
         return AttrStatus::InvalidArgs;
     }
+    if (attr.spilled && (attr.valueLen <= kMaxInlineAttrBytes)) {
+        return AttrStatus::InvalidArgs;
+    }
     if (!attr.spilled && (attr.valueLen > kMaxInlineAttrBytes)) {
         return AttrStatus::InvalidArgs;
     }
@@ -221,7 +224,17 @@ struct TypedAttribute {
         return AttrStatus::CorruptWire;
     }
     const bool isSpilled = (spill == 1U);
+    if (isSpilled && (vLen <= kMaxInlineAttrBytes)) {
+        return AttrStatus::CorruptWire;
+    }
     if (!isSpilled && (vLen > kMaxInlineAttrBytes)) {
+        return AttrStatus::CorruptWire;
+    }
+    const AttrKind kind = static_cast<AttrKind>(kVal);
+    if (((kind == AttrKind::Int64) || (kind == AttrKind::Float64)) && (vLen != 8U)) {
+        return AttrStatus::CorruptWire;
+    }
+    if ((kind == AttrKind::Digest256) && (vLen != 32U)) {
         return AttrStatus::CorruptWire;
     }
     const size_t bodyLen = isSpilled ? 0U : static_cast<size_t>(vLen);

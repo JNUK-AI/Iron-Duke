@@ -227,7 +227,7 @@ struct DirectoryBTree {
         const uint64_t meta = (static_cast<uint64_t>(kind) << 8U) | static_cast<uint64_t>(len);
         cow::ShadowTreeRoot nextRoot { };
         const cow::TreeStatus trc
-            = cow::insertShadow(*dir.shadowCtx, dir.btreeRoot, { bKey, { target.value, meta, dig } }, nextRoot);
+            = cow::insertShadow(*dir.shadowCtx, dir.btreeRoot, { bKey, { meta, target.value, dig } }, nextRoot);
         if (trc != cow::TreeStatus::Ok) {
             return (trc == cow::TreeStatus::CorruptNode) ? DirStatus::CorruptWire : DirStatus::DirectoryFull;
         }
@@ -309,8 +309,8 @@ struct DirectoryBTree {
             return DirStatus::NotFound;
         }
         outEntry.nameHash    = lo;
-        outEntry.targetInode = InodeId { val.blockIdx };
-        outEntry.kind        = static_cast<PosixNodeKind>((val.generation >> 8U) & 0xFFU);
+        outEntry.targetInode = InodeId { val.generation };
+        outEntry.kind        = static_cast<PosixNodeKind>((val.blockIdx >> 8U) & 0xFFU);
         outEntry.nameLength  = static_cast<uint8_t>(len);
         outEntry.active      = true;
         for (size_t c = 0U; c < kMaxNameBytes + 1U; ++c) {

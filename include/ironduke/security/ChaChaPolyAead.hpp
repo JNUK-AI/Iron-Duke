@@ -296,7 +296,12 @@ constexpr void poly1305ProcessBlock(
     acc[0] += c * 5ULL;
     c = acc[0] >> kPolyLimbBits;
     acc[0] &= kPolyLimbMask;
-    acc[1] += c;
+    for (size_t i = 1U; i < 4U; ++i) {
+        acc[i] += c;
+        c = acc[i] >> kPolyLimbBits;
+        acc[i] &= kPolyLimbMask;
+    }
+    acc[4] += c;
     uint64_t g[5] { };
     c = 5ULL;
     for (size_t i = 0U; i < 4U; ++i) {
@@ -310,8 +315,8 @@ constexpr void poly1305ProcessBlock(
     for (size_t i = 0U; i < 5U; ++i) {
         acc[i] = (acc[i] & (~mask)) | (g[i] & mask);
     }
-    const uint64_t hLo   = acc[0] | (acc[1] << 26U) | (acc[2] << 52U);
-    const uint64_t hHi   = (acc[2] >> 12U) | (acc[3] << 14U) | (acc[4] << 40U);
+    const uint64_t hLo   = acc[0] + (acc[1] << 26U) + (acc[2] << 52U);
+    const uint64_t hHi   = (acc[2] >> 12U) + (acc[3] << 14U) + (acc[4] << 40U);
     const uint64_t outLo = hLo + keyW[2];
     const uint64_t outHi = hHi + keyW[3] + ((outLo < hLo) ? 1ULL : 0ULL);
     AeadTag tag { };

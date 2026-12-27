@@ -269,4 +269,45 @@ TEST(Phase012Fault, CorruptTarAndFlushFailureRejected)
     EXPECT_EQ(formatImage(adapter, { 256ULL, 1ULL, 18ULL }), FormatStatus::DeviceFault);
 }
 
+TEST(Phase012Integration, NestedTarImportPreservesPayloadAndRejectsMirrorRoot)
+{
+    MockImg img(256ULL);
+    BlkIpcAdapter adapter = makeImgAdapter(img, true);
+    EXPECT_EQ(formatImage(adapter, { 256ULL, 1ULL, 254ULL }), FormatStatus::InvalidArgs);
+
+    auto ns                         = std::make_unique<MutableNamespace>();
+    ns->subvolumeId                 = 1ULL;
+    ns->nextInodeNumber             = 2ULL;
+    ns->inodes[0].active            = true;
+    ns->inodes[0].parentDir         = { 1ULL };
+    ns->inodes[0].inode.id          = { 1ULL };
+    ns->inodes[0].inode.subvolumeId = 1ULL;
+    ns->inodes[0].inode.kind        = ironduke::posix::PosixNodeKind::Directory;
+    ns->inodes[0].inode.linkCount   = 2ULL;
+    ns->dirs[0].dirInode            = { 1ULL };
+    ns->dirs[0].subvolumeId         = 1ULL;
+
+    std::vector<uint8_t> tar(2048U, 0U);
+    const char* name = "boot/kernel.elf";
+    std::memcpy(tar.data(), name, std::strlen(name));
+    std::snprintf(reinterpret_cast<char*>(tar.data() + 124U), 12U, "%011o", 4U);
+    tar[156U] = '0';
+    std::memcpy(tar.data() + 512U, "ELF!", 4U);
+    ImportEntrySummary sum { };
+    ASSERT_EQ(populateFromTar(*ns, tar.data(), tar.size(), sum), FormatStatus::Ok);
+    EXPECT_EQ(sum.entriesImported, 1U);
+    EXPECT_EQ(sum.totalBytes, 4ULL);
+    ironduke::posix::DirEntry bootEnt { };
+    ASSERT_EQ(lookupDirEntry(ns->dirs[0], "boot", 4U, bootEnt), ironduke::posix::DirStatus::Ok);
+    const size_t bootSlot = ironduke::posix::findInodeSlot(*ns, bootEnt.targetInode);
+    ASSERT_LT(bootSlot, ironduke::posix::kMaxMutableNodes);
+    ironduke::posix::DirEntry kEnt { };
+    ASSERT_EQ(lookupDirEntry(ns->dirs[bootSlot], "kernel.elf", 10U, kEnt), ironduke::posix::DirStatus::Ok);
+    const size_t kSlot = ironduke::posix::findInodeSlot(*ns, kEnt.targetInode);
+    ASSERT_LT(kSlot, ironduke::posix::kMaxMutableNodes);
+    EXPECT_EQ(ns->inodes[kSlot].inode.byteLength, 4ULL);
+    EXPECT_TRUE(ns->inodes[kSlot].inode.hasInlineData);
+    EXPECT_EQ(std::memcmp(ns->inodes[kSlot].inode.inlineBytes, "ELF!", 4U), 0);
+}
+
 } // namespace

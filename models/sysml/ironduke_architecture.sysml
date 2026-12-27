@@ -7,15 +7,16 @@ package IronDukeArchitecture {
         attribute diskDeps : String = "";
         attribute securityDeps : String = "disk";
         attribute raidDeps : String = "disk, security";
-        attribute cowDeps : String = "disk, security, raid";
-        attribute posixDeps : String = "disk, security, raid, cow";
-        attribute bootDeps : String = "disk, security, raid, cow, posix";
-        attribute accessDeps : String = "disk, security, raid, cow, posix";
-        attribute casDeps : String = "disk, security, raid, cow, posix, access";
-        attribute workspaceDeps : String = "disk, security, raid, cow, posix, access";
-        attribute metaDeps : String = "disk, security, raid, cow, posix, access";
-        attribute ipcDeps : String = "disk, security, raid, cow, posix, boot, access, cas, workspace, meta";
-        attribute cliDeps : String = "disk, security, raid, cow, posix, boot, access, cas, workspace, meta, ipc";
+        attribute cowDeps : String = "disk, security";
+        attribute posixDeps : String = "cow, disk, security";
+        attribute bootDeps : String = "cow, disk, posix, raid, security";
+        attribute accessDeps : String = "cow, posix, security";
+        attribute casDeps : String = "access, cow, disk, security";
+        attribute workspaceDeps : String = "access, cow, disk, security";
+        attribute metaDeps : String = "access, security";
+        attribute ipcDeps : String = "disk, security";
+        attribute cliDeps : String = "boot, disk, ipc, meta, posix, security, workspace";
+        attribute irondukectlDeps : String = "cli";
     }
 
     part def DiskModule {
@@ -191,6 +192,15 @@ package IronDukeArchitecture {
         part metaMod : MetaModule;
         part ipc : IpcServerModule;
         part cli : CliToolingModule;
+        connect security.blockPort to raid.vdevPort;
+        connect raid.stripePort to cow.cachePort;
+        connect cow.treePort to posix.nsPort;
+        connect posix.portalPort to boot.handoffPort;
+        connect access.authPort to cas.casPort;
+        connect cas.windowPort to workspace.snapshotPort;
+        connect workspace.streamPort to metaMod.provenancePort;
+        connect metaMod.vectorPort to ipc.vfsPort;
+        connect ipc.blkPort to cli.cliPort;
     }
 
     part ironDukePhase001 : IronDukePhase001System;

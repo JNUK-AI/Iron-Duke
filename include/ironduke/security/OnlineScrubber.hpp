@@ -142,8 +142,10 @@ struct ScrubStripeDescriptor {
 [[nodiscard]] inline ParityStatus healVerifiedStripe(ScrubStripeDescriptor& stripe, uint32_t& outHealedBlocks) noexcept
 {
     uint32_t missingCount = 0U;
+    bool wasMissing[kMaxDataShards] { };
     for (size_t d = 0U; d < stripe.parityConfig.dataShards; ++d) {
         if (!stripe.blocks.dataPresent[d]) {
+            wasMissing[d] = true;
             ++missingCount;
         }
     }
@@ -156,6 +158,13 @@ struct ScrubStripeDescriptor {
     if (status != ParityStatus::Ok) {
         outHealedBlocks = 0U;
         return status;
+    }
+    if (stripe.hasActualIdentities) {
+        for (size_t d = 0U; d < stripe.parityConfig.dataShards; ++d) {
+            if (wasMissing[d]) {
+                stripe.actualDataIdentities[d] = stripe.dataPointers[d].identity;
+            }
+        }
     }
     uint8_t remData   = 0U;
     uint8_t remParity = 0U;

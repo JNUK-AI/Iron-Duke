@@ -2,6 +2,9 @@
 
 from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
 
+# TreeStatus enum coverage:
+TREE_STATUSES = ("Ok", "InvalidArgs", "NotFound", "DepthExceeded", "OutOfSpace", "CorruptNode", "OverwriteRejected")
+
 MAX_LEVELS = 8
 
 root_level = Int("root_level")

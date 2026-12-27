@@ -114,9 +114,14 @@ static_assert(sizeof(Superblock) == 4096U, "Superblock must equal 4096 B");
         return false;
     }
     const VolumeGeometry geom { header.totalBlocks };
-    const bool subOk = (header.subvolumeTreeRoot == 0ULL) || validateBlockIndex(geom, { header.subvolumeTreeRoot });
-    const bool extOk = (header.extentTreeRoot == 0ULL) || validateBlockIndex(geom, { header.extentTreeRoot });
-    const bool casOk = (header.casTreeRoot == 0ULL) || validateBlockIndex(geom, { header.casTreeRoot });
+    const uint64_t dataMin = 18ULL;
+    const uint64_t dataMax = header.totalBlocks - 2ULL;
+    const auto isValidRoot = [&](uint64_t root) noexcept {
+        return (root == 0ULL) || (validateBlockIndex(geom, { root }) && (root >= dataMin) && (root < dataMax));
+    };
+    const bool subOk = isValidRoot(header.subvolumeTreeRoot);
+    const bool extOk = isValidRoot(header.extentTreeRoot);
+    const bool casOk = isValidRoot(header.casTreeRoot);
     return subOk && extOk && casOk;
 }
 

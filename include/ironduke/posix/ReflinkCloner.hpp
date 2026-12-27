@@ -77,7 +77,7 @@ constexpr void rollbackClonedRefs(
 /// @param dstInode Destination regular inode updated with cloned length and inline bytes.
 /// @param dstMap Destination extent map receiving shared extent references.
 /// @return `ReflinkResult` verifying zero copied physical data blocks.
-// clean-allow: CC-004
+// clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr ReflinkResult cloneFileExtents(cow::ExtentAllocator& alloc, const InodeRecord& srcInode,
     FileExtentMap& srcMap, InodeRecord& dstInode, FileExtentMap& dstMap) noexcept
 {
@@ -85,10 +85,21 @@ constexpr void rollbackClonedRefs(
     if (valid != ReflinkStatus::Ok) {
         return { valid, 0ULL, 0ULL };
     }
+    if ((&srcMap == &dstMap)
+        || ((srcInode.id.value == dstInode.id.value) && (srcInode.subvolumeId == dstInode.subvolumeId))) {
+        return { ReflinkStatus::Ok, 0ULL, 0ULL };
+    }
+    const uint64_t cGen      = alloc.committedGeneration;
+    const uint64_t rbGen     = (cGen < UINT64_MAX) ? (cGen + 1ULL) : UINT64_MAX;
+    const bool hadDstExtents = !dstMap.isInline && (dstMap.extentCount > 0U);
+    FileExtentMap oldDst     = hadDstExtents ? dstMap : FileExtentMap { };
     if (srcMap.isInline) {
         const size_t inlineLen = static_cast<size_t>(srcInode.inlineLength);
         if (storeInlinePayload(dstInode, dstMap, srcMap.inlineData, inlineLen) != ExtentMapStatus::Ok) {
             return { ReflinkStatus::InvalidArgs, 0ULL, 0ULL };
+        }
+        if (hadDstExtents) {
+            rollbackClonedRefs(alloc, oldDst, oldDst.extentCount, rbGen);
         }
         return { ReflinkStatus::Ok, 0ULL, 0ULL };
     }
@@ -98,12 +109,13 @@ constexpr void rollbackClonedRefs(
             continue;
         }
         if (cow::incrementExtentRef(alloc, srcMap.extents[i].physical) != cow::AllocStatus::Ok) {
-            const uint64_t rbGen
-                = (alloc.committedGeneration < UINT64_MAX) ? (alloc.committedGeneration + 1ULL) : UINT64_MAX;
             rollbackClonedRefs(alloc, srcMap, incremented, rbGen);
             return { ReflinkStatus::ExtentError, 0ULL, 0ULL };
         }
         ++incremented;
+    }
+    if (hadDstExtents) {
+        rollbackClonedRefs(alloc, oldDst, oldDst.extentCount, rbGen);
     }
     dstMap.isInline    = false;
     dstMap.byteLength  = srcMap.byteLength;

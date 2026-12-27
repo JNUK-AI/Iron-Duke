@@ -95,7 +95,7 @@ struct SmpServerDispatcher {
         return DispatchStatus::LockOrderViolation;
     }
     if (rank == LockRank::ReadShared) {
-        if (dispatcher.commitLockHeld) {
+        if (dispatcher.commitLockHeld || dispatcher.flushLockHeld) {
             return DispatchStatus::Busy;
         }
         w.holdingRead = true;
@@ -103,8 +103,9 @@ struct SmpServerDispatcher {
         ++dispatcher.activeReaders;
         return DispatchStatus::Ok;
     }
+    const size_t otherReaders = dispatcher.activeReaders - (w.holdingRead ? 1U : 0U);
     if (rank == LockRank::CommitExclusive) {
-        if (dispatcher.commitLockHeld || (dispatcher.activeReaders > 0U)) {
+        if (dispatcher.commitLockHeld || dispatcher.flushLockHeld || (otherReaders > 0U)) {
             return DispatchStatus::Busy;
         }
         w.holdingCommit           = true;
@@ -112,7 +113,8 @@ struct SmpServerDispatcher {
         dispatcher.commitLockHeld = true;
         return DispatchStatus::Ok;
     }
-    if (dispatcher.flushLockHeld) {
+    const bool otherCommit = dispatcher.commitLockHeld && !w.holdingCommit;
+    if (dispatcher.flushLockHeld || otherCommit || (otherReaders > 0U)) {
         return DispatchStatus::Busy;
     }
     w.holdingFlush           = true;

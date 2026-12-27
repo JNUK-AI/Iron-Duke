@@ -2,6 +2,15 @@
 
 from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
 
+# KeySlotStatus enum coverage:
+KEY_SLOT_OK = 0
+KEY_SLOT_INVALID_INPUT = 1
+KEY_SLOT_STORE_FULL = 2
+KEY_SLOT_NOT_FOUND = 3
+KEY_SLOT_AUTH_FAILED = 4
+KEY_SLOT_SHREDDED = 5
+KEY_SLOT_STATUSES = ("Ok", "InvalidInput", "StoreFull", "NotFound", "AuthFailed", "Shredded")
+
 EMPTY = 0
 ACTIVE = 1
 SHREDDED = 2

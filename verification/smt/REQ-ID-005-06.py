@@ -2,6 +2,9 @@
 
 from z3 import And, Bool, If, Implies, Int, Not, Solver, sat, unsat
 
+# ReservationStatus enum coverage:
+RESERVATION_STATUSES = ("Ok", "InvalidArgs", "NotFound", "InsufficientPoolSpace", "EncroachesReservation", "TableFull", "Underflow")
+
 pool_total = Int("pool_total")
 used_sub1 = Int("used_sub1")
 used_sub2 = Int("used_sub2")

@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-003",
+  "project": "ironduke",
+  "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
+  "vanguard_revision": "0dc51acb09390617df8c3b097675cfb3684324bf",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Formal SMT and TLA+ models accurately reflect C++ enum variants and arithmetic semantics, rejecting concurrent CheckpointFlush lock acquisition, oversized inline files, and non-convergent Q15 normalisation.",
+  "actual_behaviour": "REQ-ID-009-04.py omits LockRank::CheckpointFlush, allowing Worker 1 to acquire CheckpointFlush while Worker 0 holds CommitExclusive, and ReadShared->CommitExclusive self-blocks with Busy. REQ-ID-004-03.py asserts is_inline => file_len <= 256, yet truncateExtentMap(map, 5000) on a 10 B inline file leaves isInline=true and byteLength=5000. VectorQuantiser::quantiseNormalised uses a 40-iteration Newton-Raphson sqrt seeded at normSq, returning QuantStatus::Ok with q.values[0]=0 (expected 32767) for [1e20, 0...].",
+  "reproduction": "Call ipc::acquireLockOrdered(disp, 0, CommitExclusive) then acquireLockOrdered(disp, 1, CheckpointFlush) (both return Ok); call acquireLockOrdered(disp2, 0, ReadShared) then CommitExclusive (returns Busy). Call posix::storeInlinePayload(ino, map, 10 B) then truncateExtentMap(map, 5000) (isInline=true, byteLength=5000). Call meta::quantiseNormalised([1e20, 0...], 64, q) (returns Ok with q.values[0]=0).",
+  "severity": "critical",
+  "violated_obligation": "REQ-ID-009-04",
+  "primary_cause": "ESC-PROOF",
+  "secondary_causes": [
+    "ESC-MODEL",
+    "ESC-VACUITY"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "verification/smt/REQ-ID-009-04.py",
+  "evidence_refs": [
+    "include/ironduke/ipc/SmpServerDispatcher.hpp",
+    "include/ironduke/posix/FileExtentMap.hpp",
+    "include/ironduke/meta/VectorQuantiser.hpp",
+    "verification/smt/REQ-ID-004-03.py",
+    "verification/smt/REQ-ID-008-05.py",
+    "verification/tla/SmpServerLifecycle.tla"
+  ],
+  "prevention_proposal": "Add Vanguard rule ENUM_COVERAGE_IN_FORMAL_MODEL checking that SMT/TLA+ specs bound to a C++ enum class cover every enumerator. Fix CheckpointFlush mutual exclusion and ReadShared upgrade semantics in SmpServerDispatcher, fix inline promotion/rejection in truncateExtentMap, and scale VectorQuantiser inputs by max(|x_i|) before squaring."
+}
