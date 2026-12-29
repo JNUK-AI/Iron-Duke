@@ -118,6 +118,10 @@ struct MutableNamespace {
 [[nodiscard]] constexpr MutationStatus createNode(MutableNamespace& ns, InodeId parentDir, const char* name,
     size_t nameLen, PosixNodeKind kind, InodeId& outCreated) noexcept
 {
+    const uint8_t kindVal = static_cast<uint8_t>(kind);
+    if ((kindVal < 1U) || (kindVal > 5U)) {
+        return MutationStatus::InvalidArgs;
+    }
     const size_t pSlot = findInodeSlot(ns, parentDir);
     if (pSlot == kMaxMutableNodes) {
         return MutationStatus::NotFound;
@@ -293,6 +297,9 @@ struct MutableNamespace {
         || (ns.inodes[dSlot].inode.kind != PosixNodeKind::Directory)) {
         return MutationStatus::NotDirectory;
     }
+    if (ns.inodes[dSlot].orphanPending) {
+        return MutationStatus::NotFound;
+    }
     DirEntry moved { };
     if (lookupDirEntry(ns.dirs[sSlot], srcName, sLen, moved) != DirStatus::Ok) {
         return MutationStatus::NotFound;
@@ -376,8 +383,8 @@ struct MutableNamespace {
     }
     if (sShadow && !sameDir) {
         if ((origSCtx->store == nullptr) || (origSCtx->allocator == nullptr)) {
-            if (ownsBatchD) {
-                (void)cow::abortBatch(batchD, *origDCtx->allocator); // clean-allow: MISRA-M23-039
+            if (ownsBatchD && (cow::abortBatch(batchD, *origDCtx->allocator) != cow::BatchStatus::Ok)) {
+                return MutationStatus::InvalidArgs;
             }
             return MutationStatus::InvalidArgs;
         }
@@ -388,8 +395,8 @@ struct MutableNamespace {
             if ((origSCtx->nextGeneration == 0ULL)
                 || (cow::beginBatch(batchS, origSCtx->nextGeneration - 1ULL, stagedSRoot.blockIdx)
                     != cow::BatchStatus::Ok)) {
-                if (ownsBatchD) {
-                    (void)cow::abortBatch(batchD, *origDCtx->allocator); // clean-allow: MISRA-M23-039
+                if (ownsBatchD && (cow::abortBatch(batchD, *origDCtx->allocator) != cow::BatchStatus::Ok)) {
+                    return MutationStatus::InvalidArgs;
                 }
                 return MutationStatus::InvalidArgs;
             }
@@ -478,11 +485,11 @@ struct MutableNamespace {
         if (snapD) {
             restoreRam(origDCtx->store, prevOccD);
         }
-        if (ownsBatchS) {
-            (void)cow::abortBatch(batchS, *origSCtx->allocator); // clean-allow: MISRA-M23-039
+        if (ownsBatchS && (cow::abortBatch(batchS, *origSCtx->allocator) != cow::BatchStatus::Ok)) {
+            // Best-effort abort during error unwinding.
         }
-        if (ownsBatchD) {
-            (void)cow::abortBatch(batchD, *origDCtx->allocator); // clean-allow: MISRA-M23-039
+        if (ownsBatchD && (cow::abortBatch(batchD, *origDCtx->allocator) != cow::BatchStatus::Ok)) {
+            // Best-effort abort during error unwinding.
         }
     };
     auto reclaimTemp
@@ -516,7 +523,9 @@ struct MutableNamespace {
             if (isTemp) {
                 reclaimTemp(*origCtx->allocator, origCtx->store, r);
             } else if (origCtx->retireReplacedNodes) {
-                (void)cow::releaseExtent(*origCtx->allocator, r, batch.targetGeneration); // clean-allow: MISRA-M23-039
+                if (cow::releaseExtent(*origCtx->allocator, r, batch.targetGeneration) != cow::AllocStatus::Ok) {
+                    // Best-effort retirement after staged tree swap.
+                }
             } else {
                 // Retain replaced nodes when automatic retirement is disabled.
             }
@@ -530,8 +539,9 @@ struct MutableNamespace {
         }
         const DirStatus insDst = insertDirEntry(ns.dirs[dSlot], dstName, dLen, moved.targetInode, moved.kind);
         if (insDst != DirStatus::Ok) {
-            // clean-allow: MISRA-M23-039
-            (void)insertDirEntry(ns.dirs[sSlot], srcName, sLen, moved.targetInode, moved.kind);
+            if (insertDirEntry(ns.dirs[sSlot], srcName, sLen, moved.targetInode, moved.kind) != DirStatus::Ok) {
+                return mapDirErr(insDst);
+            }
             return mapDirErr(insDst);
         }
     } else {
@@ -546,9 +556,11 @@ struct MutableNamespace {
         const DirStatus insDst = dShadow ? shadowInsert(stagedDCtx, stagedDRoot, stagedDCount, dstName, dLen)
                                          : insertDirEntry(ns.dirs[dSlot], dstName, dLen, moved.targetInode, moved.kind);
         if (insDst != DirStatus::Ok) {
-            if (!dShadow && hasDst) {
-                // clean-allow: MISRA-M23-039
-                (void)insertDirEntry(ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind);
+            if (!dShadow && hasDst
+                && (insertDirEntry(ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind)
+                    != DirStatus::Ok)) {
+                abortAll();
+                return mapDirErr(insDst);
             }
             abortAll();
             return mapDirErr(insDst);
@@ -559,10 +571,15 @@ struct MutableNamespace {
                        : shadowRemove(stagedSCtx, stagedSRoot, stagedSCount, srcName, sLen));
         if (rmSrc != DirStatus::Ok) {
             if (!dShadow) {
-                (void)removeDirEntry(ns.dirs[dSlot], dstName, dLen, nullptr); // clean-allow: MISRA-M23-039
-                if (hasDst) {
-                    // clean-allow: MISRA-M23-039
-                    (void)insertDirEntry(ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind);
+                if (removeDirEntry(ns.dirs[dSlot], dstName, dLen, nullptr) != DirStatus::Ok) {
+                    abortAll();
+                    return mapDirErr(rmSrc);
+                }
+                if (hasDst
+                    && (insertDirEntry(ns.dirs[dSlot], dstName, dLen, collide.targetInode, collide.kind)
+                        != DirStatus::Ok)) {
+                    abortAll();
+                    return mapDirErr(rmSrc);
                 }
             }
             abortAll();

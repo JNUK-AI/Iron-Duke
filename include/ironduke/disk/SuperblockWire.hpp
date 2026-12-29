@@ -16,7 +16,7 @@ inline constexpr uint64_t kSuperblockMagic = 0x454B55444E4F5249ULL;
 inline constexpr uint32_t kFormatVersion = 1U;
 
 /// @brief Fixed byte size of the encoded superblock header prefix.
-inline constexpr size_t kSuperblockHeaderBytes = 64U;
+inline constexpr size_t kSuperblockHeaderBytes = 160U;
 
 /// @brief Fixed byte size of the superblock integrity digest trailer.
 inline constexpr size_t kSuperblockDigestBytes = 32U;
@@ -63,7 +63,7 @@ inline constexpr unsigned int kDigestRotB = 17U;
 /// @brief Total width in bits of a `64`-bit digest lane.
 inline constexpr unsigned int kLaneBits = 64U;
 
-/// @brief Decoded `64 B` header fields stored at the start of every superblock.
+/// @brief Decoded `160 B` header fields stored at the start of every superblock.
 /// @satisfies REQ-ID-001-04
 struct SuperblockHeader {
     /// @brief Fixed `"IRONDUKE"` magic signature.
@@ -84,14 +84,20 @@ struct SuperblockHeader {
     uint64_t casTreeRoot { 0ULL };
     /// @brief Identifier of the active Boot Environment subvolume.
     uint64_t activeBootSubvolId { 0ULL };
+    /// @brief Parent `256`-bit `BLAKE3` digest authenticating `subvolumeTreeRoot`.
+    uint8_t subvolumeTreeRootDigest[kSuperblockDigestBytes] { };
+    /// @brief Parent `256`-bit `BLAKE3` digest authenticating `extentTreeRoot`.
+    uint8_t extentTreeRootDigest[kSuperblockDigestBytes] { };
+    /// @brief Parent `256`-bit `BLAKE3` digest authenticating `casTreeRoot`.
+    uint8_t casTreeRootDigest[kSuperblockDigestBytes] { };
 };
 
-static_assert(sizeof(SuperblockHeader) == kSuperblockHeaderBytes, "SuperblockHeader must equal 64 B");
+static_assert(sizeof(SuperblockHeader) == kSuperblockHeaderBytes, "SuperblockHeader must equal 160 B");
 
 /// @brief Fixed `4096 B` on-disk superblock layout with header, reserved pad, and digest.
 /// @satisfies REQ-ID-001-04
 struct Superblock {
-    /// @brief Structured `64 B` superblock header fields.
+    /// @brief Structured `160 B` superblock header fields.
     SuperblockHeader header { };
     /// @brief Zero-filled reserved bytes separating header and digest trailer.
     uint8_t reserved[kSuperblockReservedBytes] { };
@@ -125,10 +131,10 @@ static_assert(sizeof(Superblock) == 4096U, "Superblock must equal 4096 B");
     return subOk && extOk && casOk;
 }
 
-/// @brief Serialise a validated `SuperblockHeader` into `64 B` little-endian wire format.
+/// @brief Serialise a validated `SuperblockHeader` into `160 B` little-endian wire format.
 /// @satisfies REQ-ID-001-04
 /// @param header Source superblock header fields.
-/// @param outBytes Destination `64 B` buffer.
+/// @param outBytes Destination `160 B` buffer.
 /// @return True when `header` passes validation and encodes cleanly.
 [[nodiscard]] constexpr bool encodeSuperblockHeader(
     const SuperblockHeader& header, uint8_t (&outBytes)[kSuperblockHeaderBytes]) noexcept
@@ -148,6 +154,11 @@ static_assert(sizeof(Superblock) == 4096U, "Superblock must equal 4096 B");
         header.casTreeRoot,
         header.activeBootSubvolId,
     };
+    for (size_t b = 0U; b < kSuperblockDigestBytes; ++b) {
+        outBytes[64U + b]  = header.subvolumeTreeRootDigest[b];
+        outBytes[96U + b]  = header.extentTreeRootDigest[b];
+        outBytes[128U + b] = header.casTreeRootDigest[b];
+    }
     for (size_t w = 0U; w < kSuperblockHeaderWords; ++w) {
         const EncodedLe64 le = encodeBlockIndexLe64({ words[w] });
         for (size_t b = 0U; b < kEncodedBlockIndexBytes; ++b) {
@@ -157,9 +168,9 @@ static_assert(sizeof(Superblock) == 4096U, "Superblock must equal 4096 B");
     return true;
 }
 
-/// @brief Deserialise and validate a `64 B` little-endian header buffer.
+/// @brief Deserialise and validate a `160 B` little-endian header buffer.
 /// @satisfies REQ-ID-001-04
-/// @param rawBytes Source `64 B` header bytes.
+/// @param rawBytes Source `160 B` header bytes.
 /// @param outHeader Destination header updated on success.
 /// @return True when decoded fields satisfy all superblock invariants.
 [[nodiscard]] constexpr bool decodeSuperblockHeader(
@@ -184,11 +195,19 @@ static_assert(sizeof(Superblock) == 4096U, "Superblock must equal 4096 B");
         words[5],
         words[6],
         words[7],
+        { },
+        { },
+        { },
     };
     if (!validateSuperblockFields(candidate)) {
         return false;
     }
     outHeader = candidate;
+    for (size_t b = 0U; b < kSuperblockDigestBytes; ++b) {
+        outHeader.subvolumeTreeRootDigest[b] = rawBytes[64U + b];
+        outHeader.extentTreeRootDigest[b]    = rawBytes[96U + b];
+        outHeader.casTreeRootDigest[b]       = rawBytes[128U + b];
+    }
     return true;
 }
 

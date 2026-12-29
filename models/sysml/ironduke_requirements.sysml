@@ -189,6 +189,17 @@ package IronDukeRequirements {
         }
     }
 
+    requirement def <'REQ-ID-002-08'> ScrubberProtectedMetadataGuard :> CryptographicSecurityAndSelfHealing {
+        doc /* The online scrubber shall reject physical block addresses inside boot pad or superblock ring regions before writing repaired shards. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 2: Online Scrubbing";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
     requirement def <'REQ-ID-012'> MultiDevicePoolsAndSelfHealingRaid {
         doc /* The RAID module shall assemble 16-device pools, enforce independent metadata and data profiles through RAID-Z3, serve degraded I/O, and resilver live extents. */
         @NormativeRef {
@@ -354,6 +365,39 @@ package IronDukeRequirements {
         }
     }
 
+    requirement def <'REQ-ID-003-08'> ShadowBTreeAbortAndRollbackCleanup :> CopyOnWriteStorageEngine {
+        doc /* The shadow B+tree shall reclaim aborted RAM slots and uncommitted shadow blocks when mutations fail or batches abort. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 3: Shadow B+tree";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-003-09'> UncommittedArcDirtyEviction :> CopyOnWriteStorageEngine {
+        doc /* The ARC block cache shall evict uncommitted dirty shadow blocks when their owning transaction batch aborts. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 3: ARC Block Cache";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-003-10'> ShadowSnapshotRootRemoval :> CopyOnWriteStorageEngine {
+        doc /* The subvolume root tree shall remove deleted snapshot roots from shadow B+tree storage without leaving stale entries. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 3: Subvolume Root Tree";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
     requirement def <'REQ-ID-004'> PosixNamespaceAndFiles {
         doc /* The POSIX module shall implement 64-bit inodes, B+tree directories, sparse files, nested subvolume portals, reflink clones, and atomic namespace mutations. */
         @NormativeRef {
@@ -378,6 +422,17 @@ package IronDukeRequirements {
 
     requirement def <'REQ-ID-004-02'> HashIndexedDirectoryBTree :> PosixNamespaceAndFiles {
         doc /* The directory index shall resolve entry names up to 255 B using 64-bit BLAKE3 hash keys and reject slash or null bytes. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: B+tree Directories";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-004-10'> DirectoryShadowMirrorConsistency :> PosixNamespaceAndFiles {
+        doc /* The directory B+tree shall clear mirrored raw filename slots whenever a shadow-backed directory entry is removed. */
         @NormativeRef {
             'standard' = "Iron Duke Standard";
             volume = "1";
@@ -928,6 +983,28 @@ package IronDukeRequirements {
 
     requirement def <'REQ-ID-010-02'> RootlessVolumeImageFormatter :> OperatorToolingAccessibilityAndConformance {
         doc /* The volume formatter shall initialise new Iron Duke images and populate bootable root subvolumes offline from directories or TAR archives without root privileges. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 10: Rootless Volume Formatter";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-010-06'> TarArchiveHeaderValidation :> OperatorToolingAccessibilityAndConformance {
+        doc /* The volume formatter shall parse TAR headers strictly, rejecting invalid octal sizes, absolute paths, and oversized inline payloads. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 10: Rootless Volume Formatter";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-010-07'> ExtentBackedTarPayloadImport :> OperatorToolingAccessibilityAndConformance {
+        doc /* The volume formatter shall persist TAR file payloads exceeding 256 B into allocated 4096 B device extents. */
         @NormativeRef {
             'standard' = "Iron Duke Standard";
             volume = "1";

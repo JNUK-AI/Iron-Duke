@@ -1,7 +1,9 @@
 #include "ironduke/cow/ExtentAllocator.hpp"
+#include "ironduke/posix/DirectoryBTree.hpp"
 #include "ironduke/posix/FileExtentMap.hpp"
 #include "ironduke/posix/FileStreamIo.hpp"
 #include "ironduke/posix/InodeRecord.hpp"
+#include "ironduke/posix/NamespaceMutations.hpp"
 #include "ironduke/posix/ReflinkCloner.hpp"
 
 #include <assert.h>
@@ -284,5 +286,41 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     assert(pool.count == 0U);
     assert(map.extentCount == 0U);
     verifyAccountingInvariant(alloc, baselineFree);
+
+    // Exercise DirectoryBTree shadow-mode lookup/remove consistency and orphanPending rename guard.
+    ironduke::cow::ShadowBlockStore dirStore { };
+    ironduke::cow::ExtentAllocator dirAlloc { };
+    assert(ironduke::cow::initExtentAllocator(dirAlloc, 64ULL, 1ULL) == ironduke::cow::AllocStatus::Ok);
+    ironduke::cow::ShadowMutationContext dirCtx { &dirStore, &dirAlloc, 1ULL, 2ULL, nullptr, false };
+    ironduke::posix::DirectoryBTree dir { };
+    dir.shadowCtx = &dirCtx;
+    assert(ironduke::posix::insertDirEntry(dir, "audit", 5U, { 2ULL }, ironduke::posix::PosixNodeKind::Regular)
+        == ironduke::posix::DirStatus::Ok);
+    ironduke::posix::DirEntry foundDir { };
+    assert(ironduke::posix::lookupDirEntry(dir, "audit", 5U, foundDir) == ironduke::posix::DirStatus::Ok);
+    assert(ironduke::posix::removeDirEntry(dir, "audit", 5U) == ironduke::posix::DirStatus::Ok);
+    assert(ironduke::posix::lookupDirEntry(dir, "audit", 5U, foundDir) == ironduke::posix::DirStatus::NotFound);
+
+    ironduke::posix::MutableNamespace ns { };
+    ns.inodes[0].active            = true;
+    ns.inodes[0].parentDir         = { 1ULL };
+    ns.inodes[0].inode.id          = { 1ULL };
+    ns.inodes[0].inode.subvolumeId = 1ULL;
+    ns.inodes[0].inode.kind        = ironduke::posix::PosixNodeKind::Directory;
+    ns.inodes[0].inode.linkCount   = 2ULL;
+    ns.inodes[0].inode.generation  = 1ULL;
+    ns.dirs[0].dirInode            = { 1ULL };
+    ns.dirs[0].subvolumeId         = 1ULL;
+    ironduke::posix::InodeId srcId { };
+    ironduke::posix::InodeId dstDirId { };
+    assert(ironduke::posix::createNode(ns, { 1ULL }, "src", 3U, ironduke::posix::PosixNodeKind::Regular, srcId)
+        == ironduke::posix::MutationStatus::Ok);
+    assert(ironduke::posix::createNode(ns, { 1ULL }, "dst", 3U, ironduke::posix::PosixNodeKind::Directory, dstDirId)
+        == ironduke::posix::MutationStatus::Ok);
+    const size_t dstSlot = ironduke::posix::findInodeSlot(ns, dstDirId);
+    assert(dstSlot < ironduke::posix::kMaxMutableNodes);
+    ns.inodes[dstSlot].orphanPending = true;
+    assert(ironduke::posix::renameEntry(ns, { 1ULL }, "src", dstDirId, "moved")
+        == ironduke::posix::MutationStatus::NotFound);
     return 0;
 }

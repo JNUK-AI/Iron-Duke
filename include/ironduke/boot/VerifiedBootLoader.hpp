@@ -218,7 +218,8 @@ template <typename Reader>
             continue;
         }
         disk::SuperblockHeader cand { };
-        if (disk::decodeSuperblock(sbBuf, cand) && (!foundAny || (cand.generation > best.generation))) {
+        if (disk::decodeSuperblock(sbBuf, cand) && (cand.totalBlocks == totalBlocks)
+            && (!foundAny || (cand.generation > best.generation))) {
             best     = cand;
             foundAny = true;
         }
@@ -227,12 +228,25 @@ template <typename Reader>
         return BootLoadStatus::MerkleMismatch;
     }
     if (best.subvolumeTreeRoot != 0ULL) {
+        security::Digest256 expectedRootDigest { };
+        uint32_t digestOr = 0U;
+        for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {
+            expectedRootDigest.bytes[b] = best.subvolumeTreeRootDigest[b];
+            digestOr |= static_cast<uint32_t>(expectedRootDigest.bytes[b]);
+        }
+        if (digestOr == 0U) {
+            return BootLoadStatus::MerkleMismatch;
+        }
         disk::BlockBuffer rootBuf { };
         if (readPartitionBlock(reader, media, best.subvolumeTreeRoot, rootBuf) != UefiReadStatus::Ok) {
             return BootLoadStatus::ReadFailed;
         }
         cow::BTreeNode rootNode { };
         if (!cow::decodeNode(rootBuf, rootNode)) {
+            return BootLoadStatus::MerkleMismatch;
+        }
+        if ((rootNode.header.nodeBlockIdx != best.subvolumeTreeRoot) || (rootNode.header.generation > best.generation)
+            || !security::constantTimeDigestEqual(rootNode.nodeDigest, expectedRootDigest)) {
             return BootLoadStatus::MerkleMismatch;
         }
         outTreeRoot.subvolumeId = rootNode.header.subvolumeId;

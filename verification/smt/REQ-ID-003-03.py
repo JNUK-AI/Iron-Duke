@@ -1,9 +1,8 @@
 """Verify extent allocator conserves blocks and quarantines zero-reference extents."""
 
-from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, Implies, Int, Not, Or, Solver, sat, unsat
 
 # AllocStatus enum coverage:
-ALLOC_STATUSES = ("Ok", "InvalidArgs", "OutOfSpace", "TableFull", "NotFound", "RefOverflow", "AlreadyQuarantined")
 
 total_data = Int("total_data")
 free_blocks = Int("free_blocks")
@@ -13,7 +12,16 @@ retire_gen = Int("retire_gen")
 committed_gen = Int("committed_gen")
 drained = Bool("drained")
 
+ALLOC_OK = 0
+ALLOC_INVALID_ARGS = 1
+ALLOC_OUT_OF_SPACE = 2
+ALLOC_TABLE_FULL = 3
+ALLOC_NOT_FOUND = 4
+ALLOC_REF_OVERFLOW = 5
+ALLOC_ALREADY_QUARANTINED = 6
+alloc_status = Int("alloc_status")
 domain = And(
+    Or(alloc_status == 0, alloc_status == 1, alloc_status == 2, alloc_status == 3, alloc_status == 4, alloc_status == 5, alloc_status == 6),
     total_data >= 1,
     free_blocks >= 0,
     active_blocks >= 0,

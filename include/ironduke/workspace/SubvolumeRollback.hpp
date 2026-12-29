@@ -152,16 +152,23 @@ struct RollbackResult {
     }
     const SubvolumeDescriptor oldTarget = mgr.slots[targetSlot];
     const SubvolumeDescriptor snapDesc  = mgr.slots[mgrSnapSlot];
-    if (oldTarget.generation == UINT64_MAX) {
+    const uint64_t baseGen
+        = (oldTarget.generation > alloc.committedGeneration) ? oldTarget.generation : alloc.committedGeneration;
+    if (baseGen == UINT64_MAX) {
         result.status = RollbackStatus::ExtentError;
         return result;
     }
-    const uint64_t newGen = oldTarget.generation + 1ULL;
+    const uint64_t newGen = baseGen + 1ULL;
     if (!shareTrackedExtents(alloc, snapDesc, newGen)) {
         result.status = RollbackStatus::ExtentError;
         return result;
     }
     if (!releaseReplacedExtents(alloc, oldTarget, snapDesc, newGen, result)) {
+        for (size_t i = 0U; i < snapDesc.extentCount; ++i) {
+            if (cow::releaseExtent(alloc, snapDesc.trackedExtents[i], newGen) != cow::AllocStatus::Ok) {
+                break;
+            }
+        }
         result.status = RollbackStatus::ExtentError;
         return result;
     }

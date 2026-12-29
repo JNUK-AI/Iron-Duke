@@ -466,4 +466,46 @@ TEST(Phase010Security, TypedAttributeLengthAndVectorScaling)
     EXPECT_EQ(q.values[0], 32767);
 }
 
+TEST(Phase010Security, AuditAttrEncodeValidationAndVectorBlockCodec)
+{
+    TypedAttribute badKind { };
+    badKind.kind     = static_cast<AttrKind>(99U);
+    badKind.nameLen  = 6U;
+    badKind.valueLen = 1U;
+    std::memcpy(badKind.name, "user.x", 6U);
+    uint8_t wire[32] { };
+    EXPECT_EQ(encodeAttribute(badKind, wire, sizeof(wire)), AttrStatus::InvalidArgs);
+
+    uint8_t spilled[300] { };
+    spilled[0] = 0x80U;
+    EXPECT_EQ(validateSpilledPayload(AttrKind::Utf8, spilled, sizeof(spilled)), AttrStatus::InvalidUtf8);
+    spilled[0] = 'a';
+    for (size_t i = 1U; i < sizeof(spilled); ++i) {
+        spilled[i] = 'a';
+    }
+    EXPECT_EQ(validateSpilledPayload(AttrKind::Utf8, spilled, sizeof(spilled)), AttrStatus::Ok);
+
+    auto idx = std::make_unique<VectorSimilarityIndex>();
+    double raw[kMinVectorDims] { };
+    raw[0] = 1.0;
+    auto q = std::make_unique<Q15Vector>();
+    ASSERT_EQ(quantiseNormalised(raw, kMinVectorDims, *q), QuantStatus::Ok);
+    size_t bIdx = 0U;
+    ASSERT_EQ(registerCentroid(*idx, *q, bIdx), VectorIndexStatus::Ok);
+    ASSERT_EQ(insertVector(*idx, 42ULL, *q), VectorIndexStatus::Ok);
+    uint8_t block[ironduke::meta::kVectorBlockBytes] { };
+    ASSERT_EQ(encodeCentroidBucketBlock(idx->buckets[0], kMinVectorDims, block), VectorIndexStatus::Ok);
+    auto dec    = std::make_unique<ironduke::meta::CentroidBucket>();
+    uint16_t dm = 0U;
+    ASSERT_EQ(decodeCentroidBucketBlock(block, dm, *dec), VectorIndexStatus::Ok);
+    EXPECT_EQ(dm, kMinVectorDims);
+    EXPECT_EQ(dec->count, 1U);
+    EXPECT_EQ(dec->inodeIds[0], 42ULL);
+    VectorHit hits[kMaxTopKResults] { };
+    size_t hitCnt = 0U;
+    ASSERT_EQ(queryTopKPruned(*idx, *q, 4U, 1U, hits, hitCnt), VectorIndexStatus::Ok);
+    EXPECT_EQ(hitCnt, 1U);
+    EXPECT_EQ(hits[0].inodeId, 42ULL);
+}
+
 } // namespace

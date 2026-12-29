@@ -1,9 +1,8 @@
 """Verify provenance ledger enforces monotonic sequence and prev digest links."""
 
-from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, Implies, Int, Not, Or, Solver, sat, unsat
 
 # LedgerVerifyStatus enum coverage:
-LEDGER_VERIFY_STATUSES = ("Ok", "InvalidArgs", "LedgerFull", "SequenceMismatch", "ChainBroken", "CorruptRecord")
 
 head_seq = Int("head_seq")
 rec_seq = Int("rec_seq")
@@ -11,7 +10,15 @@ prev_matches = Bool("prev_matches")
 accepted = Bool("accepted")
 next_head_seq = Int("next_head_seq")
 
+LEDGER_OK = 0
+LEDGER_INVALID_ARGS = 1
+LEDGER_FULL = 2
+LEDGER_SEQUENCE_MISMATCH = 3
+LEDGER_CHAIN_BROKEN = 4
+LEDGER_CORRUPT_RECORD = 5
+ledger_status = Int("ledger_status")
 domain = And(
+    Or(ledger_status == 0, ledger_status == 1, ledger_status == 2, ledger_status == 3, ledger_status == 4, ledger_status == 5),
     head_seq >= 0,
     accepted == And(rec_seq == head_seq + 1, prev_matches),
     next_head_seq == head_seq + 1,

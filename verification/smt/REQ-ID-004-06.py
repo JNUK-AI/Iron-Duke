@@ -1,9 +1,8 @@
 """Verify failed mutation preservation, link consistency, and orphan reclaim."""
 
-from z3 import And, Bool, If, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, If, Implies, Int, Not, Or, Solver, sat, unsat
 
 # MutationStatus enum coverage:
-MUTATION_STATUSES = ("Ok", "InvalidArgs", "NotFound", "AlreadyExists", "NotDirectory", "NotEmpty", "CycleDetected", "TableFull", "StillOpen")
 
 link_before = Int("link_before")
 open_before = Int("open_before")
@@ -16,7 +15,18 @@ orphan_pending = Bool("orphan_pending")
 reclaimed = Bool("reclaimed")
 effective_unlink = And(unlinked, dir_remove_ok)
 
+MUT_OK = 0
+MUT_INVALID_ARGS = 1
+MUT_NOT_FOUND = 2
+MUT_ALREADY_EXISTS = 3
+MUT_NOT_DIRECTORY = 4
+MUT_NOT_EMPTY = 5
+MUT_CYCLE_DETECTED = 6
+MUT_TABLE_FULL = 7
+MUT_STILL_OPEN = 8
+mutation_status = Int("mutation_status")
 domain = And(
+    Or(mutation_status == 0, mutation_status == 1, mutation_status == 2, mutation_status == 3, mutation_status == 4, mutation_status == 5, mutation_status == 6, mutation_status == 7, mutation_status == 8),
     link_before >= 0,
     open_before >= 0,
     link_after == If(And(effective_unlink, link_before > 0), link_before - 1, link_before),

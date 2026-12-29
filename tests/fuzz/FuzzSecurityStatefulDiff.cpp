@@ -1,3 +1,4 @@
+#include "ironduke/security/OnlineScrubber.hpp"
 #include "ironduke/security/SubvolumeKeyStore.hpp"
 
 #include <assert.h>
@@ -13,6 +14,36 @@ struct RefSlot {
     bool shredded { false };
     uint64_t lastGen { 0ULL };
     ironduke::security::AeadKey key { };
+};
+
+struct FuzzScrubDevice {
+    bool isInitialised() const noexcept
+    {
+        return true;
+    }
+    uint64_t sectorCount() const noexcept
+    {
+        return 2048ULL;
+    }
+    uint32_t sectorBytes() const noexcept
+    {
+        return 512U;
+    }
+    uint32_t readSectors(uint64_t, uint32_t count, uint8_t* dst, size_t len) const noexcept
+    {
+        if ((dst == nullptr) || (len < (static_cast<size_t>(count) * 512U))) {
+            return 0U;
+        }
+        return count;
+    }
+    uint32_t writeSectors(uint64_t, uint32_t, const uint8_t*, size_t) noexcept
+    {
+        return 0U;
+    }
+    bool flush() noexcept
+    {
+        return true;
+    }
 };
 
 } // namespace
@@ -88,5 +119,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             }
         }
     }
+    // Verify OnlineScrubber refuses writes targeting protected boot-pad or superblock-ring blocks.
+    FuzzScrubDevice scrubDev { };
+    ironduke::disk::BlockBuffer blk { };
+    ironduke::security::ScrubStripeDescriptor desc { };
+    desc.parityConfig          = { 1U, 0U };
+    desc.blocks.dataBlocks[0]  = &blk;
+    desc.blocks.dataPresent[0] = true;
+    desc.dataPhysicalBlocks[0] = static_cast<uint64_t>(data[0] % 18U);
+    ironduke::security::ScrubBatchReport report { };
+    assert(ironduke::security::scrubBatchOnDevice(scrubDev, &desc, 1U, report)
+        == ironduke::security::ScrubOutcome::InvalidBatch);
     return 0;
 }

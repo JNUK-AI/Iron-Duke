@@ -1,9 +1,8 @@
 """Verify RAID-Z full-stripe generation monotonicity and shard rotation bijection."""
 
-from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, Implies, Int, Not, Or, Solver, sat, unsat
 
 # RaidZStatus enum coverage:
-RAIDZ_STATUSES = ("Ok", "Reconstructed", "InvalidProfile", "NullShard", "WriteHoleRejected", "TooManyFailures")
 
 members = Int("members")
 parity = Int("parity")
@@ -16,7 +15,15 @@ failed_shards = Int("failed_shards")
 write_ok = Bool("write_ok")
 read_ok = Bool("read_ok")
 
+RAIDZ_OK = 0
+RAIDZ_RECONSTRUCTED = 1
+RAIDZ_INVALID_PROFILE = 2
+RAIDZ_NULL_SHARD = 3
+RAIDZ_WRITE_HOLE_REJECTED = 4
+RAIDZ_TOO_MANY_FAILURES = 5
+raidz_status = Int("raidz_status")
 domain = And(
+    Or(raidz_status == 0, raidz_status == 1, raidz_status == 2, raidz_status == 3, raidz_status == 4, raidz_status == 5),
     members >= 2,
     members <= 16,
     parity >= 1,

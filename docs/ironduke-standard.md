@@ -6,7 +6,7 @@ This normative specification defines the `Iron Duke` filesystem standard (`REQ-I
 
 Volumes address `4096 B` logical blocks using `64`-bit little-endian indices from `1 MB` (`256` blocks) to `256 TB`. Storage devices must expose `512 B` logical sectors and hold at least `1 MB`. Each block maps onto eight contiguous `512 B` sectors within `7680 B` transfers while rejecting partial reads or writes.
 
-Superblocks encode the magic signature, format version, `64`-bit generation, root pointers, and digest inside one fixed `4096 B` block. The superblock ring reserves blocks `0` to `15` (`65536 B`), places primary slots at blocks `16` and `17`, and mirrors two trailing blocks. Checkpoint commits flush shadow blocks before writing the next rotating slot and execute a second flush barrier afterwards. Mount recovery picks the valid slot bearing the highest `64`-bit generation and fails closed when zero valid slots exist.
+Superblocks encode the magic signature, format version, `64`-bit generation, root pointers, three `32 B` `BLAKE3` root digests, and digest inside one fixed `4096 B` block (`160 B` header). The superblock ring reserves blocks `0` to `15` (`65536 B`), places primary slots at blocks `16` and `17`, and mirrors two trailing blocks. Checkpoint commits flush shadow blocks before writing the next rotating slot and execute a second flush barrier afterwards. Mount recovery picks the valid slot bearing the highest `64`-bit generation and fails closed when zero valid slots exist.
 
 ## Clause 2: Cryptographic Security and Self-Healing (`REQ-ID-002`)
 
@@ -36,7 +36,7 @@ Subvolume managers create independent trees, support clone promotion, and reclai
 
 ## Clause 8: Provenance, Attributes, and Vector Index (`REQ-ID-008`)
 
-Append-only `BLAKE3` hash chains bind previous records, actor badges, model digests, input digests, run identifiers, and output digests. Schema-typed attributes store up to `256 B` inline or `64 kB` spilled across `user`, `AI`, and privileged `security` namespaces. Quantisers convert finite embeddings (`64` to `1536` dimensions) into normalised `Q15` fixed-point vectors. Centroid-partitioned `4096 B` blocks rank top-`K` matches deterministically using integer dot products.
+Append-only `BLAKE3` hash chains bind previous records, actor badges, model digests, input digests, run identifiers, and output digests. Schema-typed attributes store up to `256 B` inline or `64 kB` spilled across `user`, `AI`, and privileged `security` namespaces. Quantisers convert finite embeddings (`64` to `1536` dimensions) into normalised `Q15` fixed-point vectors. Centroid-partitioned `4096 B` wire blocks pack vector buckets and rank top-`K` matches deterministically using integer dot products.
 
 ## Clause 9: `Ring-3` Server and `IPC` Protocol (`REQ-ID-009`)
 

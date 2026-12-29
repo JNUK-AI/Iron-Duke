@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-010",
+  "project": "ironduke",
+  "observed_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
+  "vanguard_revision": "c5b245dcfed2835d2a05f7f7e288559cf1de5c73",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "SnapshotEngine::deleteSnapshot removes deleted snapshots from ShadowBTree-backed SubvolumeRootTree, and SubvolumeRollback::rollbackToAncestor preserves extent reference counts on error.",
+  "actual_behaviour": "deleteSnapshot clears readOnly only in rootTree.entries[] and casts cow::removeRoot to (void), leaving deleted snapshots live in ShadowBTree; rollbackToAncestor uses oldTarget.generation + 1 instead of max(oldTarget.generation, alloc.committedGeneration) + 1, leaking +1 extent refCount when releaseReplacedExtents rejects the stale generation.",
+  "reproduction": "Call deleteSnapshot on a ShadowBTree-backed SubvolumeRootTree (findRoot still returns Ok with readOnly=true). Call drainQuarantine(2) then rollbackToAncestor (returns ExtentError with refCount leaked to 3).",
+  "severity": "high",
+  "violated_obligation": "REQ-ID-007-02",
+  "primary_cause": "ESC-WAIVER",
+  "secondary_causes": [
+    "ESC-TEST"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase009Workspace.cpp",
+  "evidence_refs": [
+    "include/ironduke/workspace/SnapshotEngine.hpp",
+    "include/ironduke/workspace/SubvolumeRollback.hpp",
+    "include/ironduke/cow/SubvolumeRootTree.hpp"
+  ],
+  "prevention_proposal": "Clear readOnly via removeSnapshotRoot and check status; compute rollback generation past alloc.committedGeneration; test FuzzWorkspaceStatefulDiff in ShadowBTree mode.",
+  "previous_state": "validated",
+  "recurrence_detected": false,
+  "closure_evidence": {
+    "remediation_summary": "Added removeSnapshotRoot (REQ-ID-003-10) to clear deleted snapshots from ShadowBTree-backed SubvolumeRootTree and computed rollback generation past committedGeneration with error rollback.",
+    "prevention_gate": "FuzzWorkspaceStatefulDiff asserts monotonic rollback generations; TestPhase009Workspace.cpp passes.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
+}

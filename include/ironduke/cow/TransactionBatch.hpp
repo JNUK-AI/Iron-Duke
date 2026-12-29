@@ -55,6 +55,8 @@ struct StagedAlloc {
 /// @brief Rollback-safe container staging shadow allocations and deferred retirements.
 /// @satisfies REQ-ID-003-04
 struct TransactionBatch {
+    /// @brief Callback releasing one aborted shadow block from store or cache state.
+    using AbortBlockFn = void (*)(void*, uint64_t) noexcept;
     /// @brief Current batch lifecycle state.
     BatchState state { BatchState::Idle };
     /// @brief Target generation assigned when the batch commits.
@@ -67,6 +69,10 @@ struct TransactionBatch {
     size_t allocCount { 0U };
     /// @brief Count of staged old-extent retirements recorded.
     size_t retireCount { 0U };
+    /// @brief Optional opaque backing store context passed to `abortBlockFn`.
+    void* abortBlockCtx { nullptr };
+    /// @brief Optional callback clearing aborted shadow blocks from RAM store and ARC cache.
+    AbortBlockFn abortBlockFn { nullptr };
     /// @brief Fixed table of staged shadow allocations.
     StagedAlloc stagedAllocs[kMaxBatchStagedOps] { };
     /// @brief Fixed table of extents queued for quarantine upon commit.
@@ -91,6 +97,8 @@ struct TransactionBatch {
     batch.stagedRootBlock  = priorRootBlock;
     batch.allocCount       = 0U;
     batch.retireCount      = 0U;
+    batch.abortBlockCtx    = nullptr;
+    batch.abortBlockFn     = nullptr;
     for (size_t i = 0U; i < kMaxBatchStagedOps; ++i) {
         batch.stagedAllocs[i].range.startBlock = 0ULL;
         batch.stagedAllocs[i].range.blockCount = 0ULL;
@@ -117,6 +125,11 @@ struct TransactionBatch {
             continue;
         }
         const ExtentRange r = batch.stagedAllocs[idx].range;
+        if (batch.abortBlockFn != nullptr) {
+            for (uint64_t off = 0ULL; off < r.blockCount; ++off) {
+                batch.abortBlockFn(batch.abortBlockCtx, r.startBlock + off);
+            }
+        }
         if (reclaimUncommittedExtent(alloc, r) != AllocStatus::Ok) {
             // Extent already reclaimed or absent during abort.
         }
@@ -146,20 +159,28 @@ struct TransactionBatch {
         return BatchStatus::InvalidArgs;
     }
     if (batch.allocCount >= kMaxBatchStagedOps) {
-        (void)abortBatch(batch, alloc); // clean-allow: MISRA-M23-039
+        if (abortBatch(batch, alloc) != BatchStatus::Ok) {
+            return BatchStatus::InvalidState;
+        }
         return BatchStatus::BatchFull;
     }
     const AllocStatus rc = allocateExtent(alloc, blockCount, outRange);
     if (rc == AllocStatus::OutOfSpace) {
-        (void)abortBatch(batch, alloc); // clean-allow: MISRA-M23-039
+        if (abortBatch(batch, alloc) != BatchStatus::Ok) {
+            return BatchStatus::InvalidState;
+        }
         return BatchStatus::OutOfSpace;
     }
     if (rc == AllocStatus::TableFull) {
-        (void)abortBatch(batch, alloc); // clean-allow: MISRA-M23-039
+        if (abortBatch(batch, alloc) != BatchStatus::Ok) {
+            return BatchStatus::InvalidState;
+        }
         return BatchStatus::TableFull;
     }
     if (rc != AllocStatus::Ok) {
-        (void)abortBatch(batch, alloc); // clean-allow: MISRA-M23-039
+        if (abortBatch(batch, alloc) != BatchStatus::Ok) {
+            return BatchStatus::InvalidState;
+        }
         return BatchStatus::InvalidArgs;
     }
     batch.stagedAllocs[batch.allocCount].range = outRange;
@@ -231,8 +252,9 @@ struct TransactionBatch {
         }
     }
     for (size_t i = 0U; i < batch.retireCount; ++i) {
-        static_cast<void>(
-            releaseExtent(alloc, batch.stagedRetires[i], batch.targetGeneration)); // clean-allow: MISRA-M23-039
+        if (releaseExtent(alloc, batch.stagedRetires[i], batch.targetGeneration) != AllocStatus::Ok) {
+            return BatchStatus::NotFound;
+        }
     }
     for (size_t i = 0U; i < batch.allocCount; ++i) {
         batch.stagedAllocs[i].valid = false;

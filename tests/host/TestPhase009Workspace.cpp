@@ -942,4 +942,77 @@ TEST(Phase009Fault, FailedCommitPreservesLiveRootAndBranchIdReuseSucceeds)
     EXPECT_EQ(stageBranchEdit(*sandbox, 1ULL, key, b2, e0), SandboxStatus::Ok);
 }
 
+TEST(Phase009Security, AuditShadowSnapshotDeleteRollbackAndMerkleDiffGen)
+{
+    auto store = std::make_unique<ShadowBlockStore>();
+    auto alloc = std::make_unique<ExtentAllocator>();
+    ASSERT_EQ(initExtentAllocator(*alloc, 128ULL, 1ULL), AllocStatus::Ok);
+    ShadowMutationContext ctx { store.get(), alloc.get(), 1ULL, 2ULL, nullptr, false };
+    auto mgr                = std::make_unique<SubvolumeManager>();
+    mgr->rootTree.shadowCtx = &ctx;
+    auto snaps              = std::make_unique<SnapshotEngine>();
+    ASSERT_EQ(createSubvolume(*mgr, { 1ULL }, 20ULL, 1ULL, { }), SubvolMgrStatus::Ok);
+    ASSERT_EQ(takeSnapshot(*snaps, *mgr, *alloc, { 1ULL }, { 2ULL }), SnapshotStatus::Ok);
+    ASSERT_EQ(deleteSnapshot(*snaps, *mgr, *alloc, { 2ULL }, 3ULL), SnapshotStatus::Ok);
+    ironduke::cow::SubvolumeRootEntry gone { };
+    EXPECT_EQ(ironduke::cow::findRoot(mgr->rootTree, { 2ULL }, gone), ironduke::cow::SubvolumeStatus::NotFound);
+
+    // SubvolumeRollback advances past committedGeneration without leaking refCounts.
+    auto rAlloc = std::make_unique<ExtentAllocator>();
+    ASSERT_EQ(initExtentAllocator(*rAlloc, 128ULL, 1ULL), AllocStatus::Ok);
+    ExtentRange e1 { };
+    ASSERT_EQ(allocateExtent(*rAlloc, 2ULL, e1), AllocStatus::Ok);
+    auto rMgr   = std::make_unique<SubvolumeManager>();
+    auto rSnaps = std::make_unique<SnapshotEngine>();
+    ASSERT_EQ(createSubvolume(*rMgr, { 1ULL }, 20ULL, 1ULL, { }), SubvolMgrStatus::Ok);
+    ASSERT_EQ(attachSubvolumeExtent(*rMgr, { 1ULL }, e1), SubvolMgrStatus::Ok);
+    ASSERT_EQ(takeSnapshot(*rSnaps, *rMgr, *rAlloc, { 1ULL }, { 2ULL }), SnapshotStatus::Ok);
+    uint64_t freed = 0ULL;
+    ASSERT_EQ(drainQuarantine(*rAlloc, 2ULL, freed), AllocStatus::Ok);
+    const RollbackResult rb = rollbackToAncestor(*rMgr, *rSnaps, *rAlloc, { 1ULL }, { 2ULL });
+    ASSERT_EQ(rb.status, RollbackStatus::Ok);
+    EXPECT_EQ(rb.restoredGeneration, 3ULL);
+
+    // MerkleTreeDiff distinguishes changed BTreeChildPtr::generation.
+    EXPECT_FALSE(subtreesIdentical({ 18ULL, 10ULL, { } }, { 18ULL, 99ULL, { } }));
+}
+
+TEST(Phase009Integration, MultiEditCommitReclaimsIntermediateTempBlocks)
+{
+    auto store   = std::make_unique<ShadowBlockStore>();
+    auto alloc   = std::make_unique<ExtentAllocator>();
+    auto mgr     = std::make_unique<SubvolumeManager>();
+    auto snaps   = std::make_unique<SnapshotEngine>();
+    auto sandbox = std::make_unique<AgentWorkspaceSandbox>();
+    ASSERT_EQ(initExtentAllocator(*alloc, 256ULL, 1ULL), AllocStatus::Ok);
+    ShadowMutationContext ctx { store.get(), alloc.get(), 1ULL, 2ULL, nullptr, true };
+    Digest256 d1 { };
+    d1.bytes[0] = 0x22U;
+    ShadowTreeRoot root { };
+    ASSERT_EQ(insertShadow(ctx, { 1ULL, 0ULL, 0ULL, 0U, { } }, { { 1ULL, 0ULL }, { 100ULL, 2ULL, d1 } }, root),
+        TreeStatus::Ok);
+    ASSERT_EQ(createSubvolume(*mgr, SubvolumeId { 1ULL }, root.blockIdx, root.generation, root.rootDigest),
+        SubvolMgrStatus::Ok);
+    ASSERT_EQ(takeSnapshot(*snaps, *mgr, *alloc, SubvolumeId { 1ULL }, SubvolumeId { 2ULL }), SnapshotStatus::Ok);
+    Digest256 key { };
+    key.bytes[0] = 0x6AU;
+    CapabilityBadge badge { };
+    ASSERT_EQ(mintRootBadge(key, 3ULL, { 1ULL }, 1ULL, ironduke::access::kRightWrite, badge), BadgeStatus::Ok);
+    ASSERT_EQ(spawnAgentBranch(*sandbox, *snaps, *mgr, *alloc, { 1ULL, { 2ULL }, { 3ULL }, 1ULL, key, badge }),
+        SandboxStatus::Ok);
+    BranchPathEdit e0 { };
+    e0.pathKey      = { 10ULL, 0ULL };
+    e0.newTargetPtr = { 101ULL, 3ULL, d1 };
+    BranchPathEdit e1 { };
+    e1.pathKey      = { 20ULL, 0ULL };
+    e1.newTargetPtr = { 102ULL, 3ULL, d1 };
+    ASSERT_EQ(stageBranchEdit(*sandbox, 1ULL, key, badge, e0), SandboxStatus::Ok);
+    ASSERT_EQ(stageBranchEdit(*sandbox, 1ULL, key, badge, e1), SandboxStatus::Ok);
+    ctx.nextGeneration      = 3ULL;
+    ctx.committedGeneration = 2ULL;
+    CommitOutcome co { };
+    ASSERT_EQ(commitAgentBranch(*sandbox, *mgr, ctx, 1ULL, co), CommitStatus::Ok);
+    EXPECT_EQ(co.appliedEdits, 2U);
+}
+
 } // namespace

@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-011",
+  "project": "ironduke",
+  "observed_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
+  "vanguard_revision": "c5b245dcfed2835d2a05f7f7e288559cf1de5c73",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "MerkleTreeDiff detects all leaf value changes including BTreeChildPtr::generation (used by DirectoryBTree for targetInode and SubvolumeRootTree for readOnly/generation), and DirectoryBTree preserves full filenames.",
+  "actual_behaviour": "MerkleTreeDiff::subtreesIdentical compares only blockIdx and digest, omitting generation; replacing 'app.bin' targetInode 10 -> 99 in ShadowBTree-backed DirectoryBTree produces 0 deltas.",
+  "reproduction": "Insert 'app.bin'->10, copy DirectoryBTree, remove and re-insert 'app.bin'->99, then call diffSubvolumeTrees (returns deltaCount=0 instead of 1).",
+  "severity": "high",
+  "violated_obligation": "REQ-ID-007-04",
+  "primary_cause": "ESC-PROOF",
+  "secondary_causes": [
+    "ESC-TEST",
+    "ESC-MODEL"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase009Workspace.cpp",
+  "evidence_refs": [
+    "include/ironduke/workspace/MerkleTreeDiff.hpp",
+    "include/ironduke/posix/DirectoryBTree.hpp"
+  ],
+  "prevention_proposal": "Include BTreeChildPtr::generation in subtreesIdentical, store full directory entry payloads in ShadowBTree mode, and fuzz diffSubvolumeTrees against DirectoryBTree mutations.",
+  "previous_state": "validated",
+  "recurrence_detected": false,
+  "closure_evidence": {
+    "remediation_summary": "Compared BTreeChildPtr::generation in MerkleTreeDiff::subtreesIdentical and mirrored active raw filenames in DirectoryBTree with clearMirroredDirEntry (REQ-ID-004-10).",
+    "prevention_gate": "merkle_diff_skip_gen_check strict mutant killed in resilience_audit_mutation; FuzzPosixStatefulDiff checks shadow lookup/remove.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
+}

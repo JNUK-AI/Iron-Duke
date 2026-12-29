@@ -65,7 +65,8 @@ struct BlkIpcAdapter final {
     [[nodiscard]] uint32_t readSectors(uint64_t lba, uint32_t count, uint8_t* dst, size_t len) noexcept
     {
         const size_t need = static_cast<size_t>(count) * static_cast<size_t>(disk::kSectorBytes);
-        if (!isInitialised() || (dst == nullptr) || (need > kBlkMaxTransferBytes) || (len < need)) {
+        if (!isInitialised() || (dst == nullptr) || (count == 0U) || (lba >= totalSectors)
+            || (static_cast<uint64_t>(count) > (totalSectors - lba)) || (need > kBlkMaxTransferBytes) || (len < need)) {
             return 0U;
         }
         return readFn(ctx, lba, count, dst, len);
@@ -81,7 +82,8 @@ struct BlkIpcAdapter final {
     [[nodiscard]] uint32_t writeSectors(uint64_t lba, uint32_t count, const uint8_t* src, size_t len) noexcept
     {
         const size_t need = static_cast<size_t>(count) * static_cast<size_t>(disk::kSectorBytes);
-        if (!isInitialised() || (src == nullptr) || (need > kBlkMaxTransferBytes) || (len < need)) {
+        if (!isInitialised() || (src == nullptr) || (count == 0U) || (lba >= totalSectors)
+            || (static_cast<uint64_t>(count) > (totalSectors - lba)) || (need > kBlkMaxTransferBytes) || (len < need)) {
             return 0U;
         }
         return writeFn(ctx, lba, count, src, len);

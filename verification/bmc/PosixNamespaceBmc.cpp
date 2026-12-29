@@ -175,6 +175,7 @@ int main()
     assert(encodeInode(zInode, iWire) == InodeStatus::InvalidArgs || encodeInode(zInode, iWire) == InodeStatus::Ok);
     DirectoryBTree dir { };
     assert(insertDirEntry(dir, "ok", 2U, InodeId { 4ULL }, PosixNodeKind::Regular) == DirStatus::Ok);
+    ironduke::posix::clearMirroredDirEntry(dir, "ok", 2U, dir.entries[0].nameHash);
     const uint8_t smallData[2] = { fill, 0U };
     assert(storeInlinePayload(zInode, zMap, smallData, 2U) == ExtentMapStatus::Ok);
     size_t pPos   = 0U;

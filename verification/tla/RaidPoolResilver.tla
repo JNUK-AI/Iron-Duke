@@ -12,7 +12,7 @@ VARIABLES
     poolMode,          \* "healthy", "degraded", or "offline"
     cursor,            \* Next stripe index processed by resilvering
     rebuiltAllocated,  \* Set of allocated stripes rebuilt cleanly
-    writtenFree,       \* Set of free stripes touched (must stay empty)
+    writtenStripes,    \* Set of all stripes written during resilvering
     targetSlot,        \* Replacement slot currently rebuilding (0 when none)
     promotedSlot       \* Most recently promoted online slot (0 when none)
 
@@ -21,7 +21,7 @@ Stripes == 1..TotalStripes
 AllocatedStripes == {1, 3}
 FreeStripes == Stripes \ AllocatedStripes
 
-vars == <<assembled, memberHealth, poolMode, cursor, rebuiltAllocated, writtenFree, targetSlot, promotedSlot>>
+vars == <<assembled, memberHealth, poolMode, cursor, rebuiltAllocated, writtenStripes, targetSlot, promotedSlot>>
 
 OnlineCount(mh) == Cardinality({m \in Members : mh[m] = "online"})
 
@@ -36,14 +36,14 @@ Init ==
     /\ poolMode = "healthy"
     /\ cursor = 1
     /\ rebuiltAllocated = {}
-    /\ writtenFree = {}
+    /\ writtenStripes = {}
     /\ targetSlot = 0
     /\ promotedSlot = 0
 
 AssembleShuffled ==
     /\ ~assembled
     /\ assembled' = TRUE
-    /\ UNCHANGED <<memberHealth, poolMode, cursor, rebuiltAllocated, writtenFree, targetSlot, promotedSlot>>
+    /\ UNCHANGED <<memberHealth, poolMode, cursor, rebuiltAllocated, writtenStripes, targetSlot, promotedSlot>>
 
 FailMember(m) ==
     /\ assembled
@@ -52,7 +52,7 @@ FailMember(m) ==
        IN /\ memberHealth' = nextMh
           /\ poolMode' = ModeOf(nextMh)
     /\ promotedSlot' = IF promotedSlot = m THEN 0 ELSE promotedSlot
-    /\ UNCHANGED <<assembled, cursor, rebuiltAllocated, writtenFree, targetSlot>>
+    /\ UNCHANGED <<assembled, cursor, rebuiltAllocated, writtenStripes, targetSlot>>
 
 StartResilver(m) ==
     /\ assembled
@@ -66,7 +66,7 @@ StartResilver(m) ==
           /\ cursor' = 1
           /\ rebuiltAllocated' = {}
           /\ promotedSlot' = 0
-    /\ UNCHANGED <<assembled, writtenFree>>
+    /\ UNCHANGED <<assembled, writtenStripes>>
 
 ProcessResilverStripe ==
     /\ targetSlot \in Members
@@ -74,7 +74,7 @@ ProcessResilverStripe ==
     /\ cursor \in Stripes
     /\ LET isAlloc == cursor \in AllocatedStripes
        IN /\ rebuiltAllocated' = IF isAlloc THEN rebuiltAllocated \cup {cursor} ELSE rebuiltAllocated
-          /\ writtenFree' = IF isAlloc /\ (cursor \in FreeStripes) THEN writtenFree \cup {cursor} ELSE writtenFree
+          /\ writtenStripes' = IF isAlloc THEN writtenStripes \cup {cursor} ELSE writtenStripes
     /\ cursor' = cursor + 1
     /\ UNCHANGED <<assembled, memberHealth, poolMode, targetSlot, promotedSlot>>
 
@@ -88,7 +88,7 @@ CompleteResilver ==
     /\ promotedSlot' = targetSlot
     /\ targetSlot' = 0
     /\ cursor' = 1
-    /\ UNCHANGED <<assembled, rebuiltAllocated, writtenFree>>
+    /\ UNCHANGED <<assembled, rebuiltAllocated, writtenStripes>>
 
 OfflineStutter ==
     /\ poolMode = "offline"
@@ -110,7 +110,7 @@ TypeOK ==
     /\ poolMode \in {"healthy", "degraded", "offline"}
     /\ cursor \in 1..(TotalStripes + 1)
     /\ rebuiltAllocated \subseteq AllocatedStripes
-    /\ writtenFree \subseteq FreeStripes
+    /\ writtenStripes \subseteq Stripes
     /\ targetSlot \in 0..MemberCount
     /\ promotedSlot \in 0..MemberCount
 
@@ -121,7 +121,7 @@ ExcessFailuresFailClosed ==
     (MemberCount - OnlineCount(memberHealth)) > MaxFaults => poolMode = "offline"
 
 FreeStripesNeverWritten ==
-    writtenFree = {}
+    (writtenStripes \cap FreeStripes) = {}
 
 OnlinePromotionRequiresAllocatedRebuilt ==
     (promotedSlot \in Members) => (rebuiltAllocated = AllocatedStripes /\ memberHealth[promotedSlot] = "online")

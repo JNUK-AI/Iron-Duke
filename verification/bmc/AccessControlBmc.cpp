@@ -82,6 +82,10 @@ int main()
     const ByteRangeLock peerReq { 1ULL, InodeId { 5ULL }, 20ULL, 20ULL, 40ULL, LockKind::Shared, true };
     assert(ironduke::access::applyLock(applied, badReq) == ironduke::access::LockStatus::InvalidRange);
     assert(ironduke::access::applyLock(applied, peerReq) == ironduke::access::LockStatus::LockConflict);
+    ByteRangeLock scratch[1] = { applied.locks[0] };
+    size_t scratchCount      = 1U;
+    ironduke::access::coalesceScratchLocks(scratch, scratchCount);
+    assert(ironduke::access::releaseProcessLocks(applied, 1ULL, InodeId { 5ULL }, 10ULL) == 1U);
 
     // 4. Dual quota tracker refuses exceeding limits cleanly.
     SubvolumeQuotaTracker qt { };
@@ -91,6 +95,8 @@ int main()
         assert(chargeBlks <= 2ULL);
         assert(qt.slots[0].usage.exclusiveBlocks <= qt.slots[0].limits.maxExclusiveBlocks);
     }
+    SubvolumeQuotaTracker freshQt { };
+    assert(ironduke::access::releaseQuota(freshQt, SubvolumeId { 0ULL }, QuotaUsage { }) == QuotaStatus::InvalidArgs);
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");

@@ -1,4 +1,5 @@
 #include "ironduke/raid/DegradedPoolController.hpp"
+#include "ironduke/raid/VdevPoolTopology.hpp"
 
 #include <assert.h>
 #include <stddef.h>
@@ -66,5 +67,29 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             assert(ioOk);
         }
     }
+    // Exercise stale-generation filtering in assemblePool with deterministic valid labels.
+    ironduke::raid::VdevUuidLabel labels[3] { };
+    ironduke::raid::Uuid128 poolUuid { };
+    poolUuid.bytes[0] = 0xAAU;
+    for (uint8_t i = 0U; i < 3U; ++i) {
+        ironduke::raid::VdevUuidLabel raw { };
+        raw.magic               = ironduke::raid::kVdevLabelMagic;
+        raw.poolUuid            = poolUuid;
+        raw.memberUuid.bytes[0] = static_cast<uint8_t>(0x10U + i);
+        raw.memberBlocks        = 256ULL;
+        raw.expectedMembers     = 2U;
+        raw.memberSlot          = (i == 2U) ? 0U : i;
+        raw.labelGeneration     = (i == 2U) ? 1ULL : (2ULL + static_cast<uint64_t>(data[0] & 0x3U));
+        raw.metadataProfile     = ironduke::raid::RaidProfile::Raid1;
+        raw.dataProfile         = ironduke::raid::RaidProfile::Raid1;
+        ironduke::disk::BlockBuffer tmp { };
+        assert(ironduke::raid::encodeVdevLabel(raw, tmp));
+        assert(ironduke::raid::decodeVdevLabel(tmp, labels[i]));
+    }
+    ironduke::raid::PoolTopology topo { };
+    assert(ironduke::raid::assemblePool(labels, 3U, topo) == ironduke::raid::TopologyStatus::Ok);
+    assert(topo.staleMembers == 1U);
+    assert(topo.boundMembers == 2U);
+    assert(topo.policy.dataProfile == ironduke::raid::RaidProfile::Raid1);
     return 0;
 }

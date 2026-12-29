@@ -281,6 +281,22 @@ package IronDukeVerification {
         }
     }
 
+    verification def VerifyScrubberProtectedMetadataGuard {
+        doc /* Verifies online scrubber rejection of physical block addresses inside boot pad and superblock ring regions. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-002-08";
+            parentRequirementId = "REQ-ID-002";
+            subsystem = "Security";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/ironduke/security/OnlineScrubber.hpp";
+            smtProof = "verification/smt/REQ-ID-002-08.py";
+            runtimeTest = "tests/host/TestPhase002Security.cpp";
+            testCategories = "unit, security, resilience, coverage";
+            testTargets = "unit_security, security_crypto_tamper, resilience_rs_scrub, coverage_gcov";
+        }
+    }
+
     verification def VerifyMultiDevicePoolsAndSelfHealingRaid {
         doc /* Parent trace covering VDEV pools, split profiles, mirror routing, RAID-Z3 parity, degraded quorum, and live resilvering. */
         @VerificationTrace {
@@ -530,6 +546,57 @@ package IronDukeVerification {
         }
     }
 
+    verification def VerifyShadowBTreeAbortAndRollbackCleanup {
+        doc /* Verifies reclamation of aborted shadow RAM slots and uncommitted shadow blocks on mutation failure or batch abort. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-003-08";
+            parentRequirementId = "REQ-ID-003";
+            subsystem = "Cow";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/ironduke/cow/ShadowBTree.hpp";
+            smtProof = "verification/smt/REQ-ID-003-08.py";
+            bmcProof = "verification/bmc/CowEngineBmc.cpp";
+            runtimeTest = "tests/host/TestPhase004Cow.cpp";
+            testCategories = "unit, resilience, coverage";
+            testTargets = "unit_cow, resilience_cow_quarantine, coverage_gcov";
+        }
+    }
+
+    verification def VerifyUncommittedArcDirtyEviction {
+        doc /* Verifies eviction of uncommitted dirty shadow blocks from the ARC cache when a batch aborts. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-003-09";
+            parentRequirementId = "REQ-ID-003";
+            subsystem = "Cow";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/ironduke/cow/ArcBlockCache.hpp";
+            smtProof = "verification/smt/REQ-ID-003-09.py";
+            bmcProof = "verification/bmc/CowEngineBmc.cpp";
+            runtimeTest = "tests/host/TestPhase004Cow.cpp";
+            testCategories = "unit, resilience, coverage";
+            testTargets = "unit_cow, resilience_cow_quarantine, coverage_gcov";
+        }
+    }
+
+    verification def VerifyShadowSnapshotRootRemoval {
+        doc /* Verifies removal of deleted snapshot roots from shadow B+tree-backed subvolume root storage. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-003-10";
+            parentRequirementId = "REQ-ID-003";
+            subsystem = "Cow";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/ironduke/cow/SubvolumeRootTree.hpp";
+            smtProof = "verification/smt/REQ-ID-003-10.py";
+            bmcProof = "verification/bmc/CowEngineBmc.cpp";
+            runtimeTest = "tests/host/TestPhase004Cow.cpp";
+            testCategories = "unit, integration, coverage";
+            testTargets = "unit_cow, integration_cow_enospc, coverage_gcov";
+        }
+    }
+
     verification def VerifyPosixNamespaceAndFiles {
         doc /* Parent trace covering POSIX inodes, directories, sparse files, path resolution, mutations, portals, and reflinks. */
         @VerificationTrace {
@@ -576,6 +643,23 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase005Posix.cpp";
             testCategories = "unit, fuzz, performance, coverage";
             testTargets = "unit_posix, fuzz_sanitisers, perf_posix_reflink, coverage_gcov";
+        }
+    }
+
+    verification def VerifyDirectoryShadowMirrorConsistency {
+        doc /* Verifies mirrored raw filename slot cleanup when a shadow-backed directory entry is removed. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004-10";
+            parentRequirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/DirectoryBTree.hpp";
+            smtProof = "verification/smt/REQ-ID-004-10.py";
+            bmcProof = "verification/bmc/PosixNamespaceBmc.cpp";
+            runtimeTest = "tests/host/TestPhase005Posix.cpp";
+            testCategories = "unit, fuzz, coverage";
+            testTargets = "unit_posix, fuzz_sanitisers, coverage_gcov";
         }
     }
 
@@ -1407,6 +1491,38 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase012Cli.cpp";
             testCategories = "system, integration, smoke, unit, coverage";
             testTargets = "system_cli_conformance, integration_cli_tar_image, smoke_cli_help_version, unit_cli, coverage_gcov";
+        }
+    }
+
+    verification def VerifyTarArchiveHeaderValidation {
+        doc /* Verifies strict TAR header parsing, octal size checks, relative path enforcement, and inline bounds. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-010-06";
+            parentRequirementId = "REQ-ID-010";
+            subsystem = "Cli";
+            status = "verified";
+            targetPhase = "Phase 12";
+            component = "include/ironduke/cli/VolumeFormatter.hpp";
+            smtProof = "verification/smt/REQ-ID-010-06.py";
+            runtimeTest = "tests/host/TestPhase012Cli.cpp";
+            testCategories = "unit, integration, coverage";
+            testTargets = "unit_cli, integration_cli_tar_image, coverage_gcov";
+        }
+    }
+
+    verification def VerifyExtentBackedTarPayloadImport {
+        doc /* Verifies persistence of TAR file payloads exceeding 256 B into allocated 4096 B device extents. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-010-07";
+            parentRequirementId = "REQ-ID-010";
+            subsystem = "Cli";
+            status = "verified";
+            targetPhase = "Phase 12";
+            component = "include/ironduke/cli/VolumeFormatter.hpp";
+            smtProof = "verification/smt/REQ-ID-010-07.py";
+            runtimeTest = "tests/host/TestPhase012Cli.cpp";
+            testCategories = "unit, integration, coverage";
+            testTargets = "unit_cli, integration_cli_tar_image, coverage_gcov";
         }
     }
 

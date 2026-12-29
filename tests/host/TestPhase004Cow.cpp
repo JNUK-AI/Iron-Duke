@@ -813,4 +813,33 @@ TEST(Phase004Fault, AbortBatchReclaimsTrackedSlotsWithoutTableFullLeak)
     }
 }
 
+TEST(Phase004Fault, ShadowBTreeBatchAbortCleansRamStoreAndArcCache)
+{
+    auto store = std::make_unique<ShadowBlockStore>();
+    auto alloc = std::make_unique<ExtentAllocator>();
+    ASSERT_EQ(initExtentAllocator(*alloc, 64ULL, 1ULL), AllocStatus::Ok);
+    TransactionBatch batch { };
+    ASSERT_EQ(beginBatch(batch, 1ULL, 0ULL), BatchStatus::Ok);
+    ShadowMutationContext ctx { store.get(), alloc.get(), 1ULL, 2ULL, &batch, false };
+    ShadowTreeRoot root0 { 1ULL, 0ULL, 1ULL, 0U, { } };
+    ShadowTreeRoot root1 { };
+    ASSERT_EQ(insertShadow(ctx, root0, { { 1ULL, 1ULL }, { 18ULL, 2ULL, { } } }, root1), TreeStatus::Ok);
+    ASSERT_EQ(abortBatch(batch, *alloc), BatchStatus::Ok);
+    EXPECT_EQ(store->count, 0U);
+
+    ShadowMutationContext cleanCtx { store.get(), alloc.get(), 1ULL, 2ULL, nullptr, false };
+    ShadowTreeRoot root2 { };
+    EXPECT_EQ(insertShadow(cleanCtx, root0, { { 1ULL, 2ULL }, { 18ULL, 2ULL, { } } }, root2), TreeStatus::Ok);
+    EXPECT_EQ(store->count, 1U);
+
+    ArcBlockCache<4U> cache { };
+    BlockBuffer blk { };
+    blk.bytes[0] = 0x5AU;
+    ASSERT_EQ(pinDirty(cache, 18ULL, 2ULL, blk), CacheStatus::Ok);
+    EXPECT_EQ(cache.pinnedCount, 1U);
+    EXPECT_TRUE(invalidateUncommittedBlock(cache, 18ULL));
+    EXPECT_EQ(cache.pinnedCount, 0U);
+    EXPECT_EQ(cache.validCount, 0U);
+}
+
 } // namespace

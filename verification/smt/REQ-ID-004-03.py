@@ -1,9 +1,8 @@
 """Verify inline cap, sparse zeros, shrink-grow zero-fill, and ref conservation."""
 
-from z3 import And, Bool, If, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, If, Implies, Int, Not, Or, Solver, sat, unsat
 
 # ExtentMapStatus enum coverage:
-EXTENT_MAP_STATUSES = ("Ok", "InvalidArgs", "MapFull", "OutOfBounds", "ExternalBlockRequired")
 
 MAX_INLINE = 256
 
@@ -31,7 +30,14 @@ blk_span = Int("blk_span")
 free_slots = Int("free_slots")
 exact_fit_ok = Bool("exact_fit_ok")
 
+EXT_OK = 0
+EXT_INVALID_ARGS = 1
+EXT_MAP_FULL = 2
+EXT_OUT_OF_BOUNDS = 3
+EXT_EXTERNAL_REQUIRED = 4
+extent_map_status = Int("extent_map_status")
 domain = And(
+    Or(extent_map_status == 0, extent_map_status == 1, extent_map_status == 2, extent_map_status == 3, extent_map_status == 4),
     file_len >= 0,
     shrink_len >= 0,
     shrink_len <= file_len,

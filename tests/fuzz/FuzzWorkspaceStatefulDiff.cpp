@@ -1,4 +1,6 @@
 #include "ironduke/workspace/AgentWorkspaceSandbox.hpp"
+#include "ironduke/workspace/MerkleTreeDiff.hpp"
+#include "ironduke/workspace/SubvolumeRollback.hpp"
 
 #include <assert.h>
 #include <stddef.h>
@@ -82,5 +84,22 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             assert(ironduke::workspace::findSubvolumeSlot(mgr, { sv }, slot));
         }
     }
+    const ironduke::cow::BTreeChildPtr ptrA { 18ULL, 1ULL + static_cast<uint64_t>(data[0]), { } };
+    const ironduke::cow::BTreeChildPtr ptrB { 18ULL, ptrA.generation + 1ULL, { } };
+    assert(!ironduke::workspace::subtreesIdentical(ptrA, ptrB));
+    ironduke::cow::ExtentAllocator rbAlloc { };
+    assert(ironduke::cow::initExtentAllocator(rbAlloc, 64ULL, 1ULL) == ironduke::cow::AllocStatus::Ok);
+    uint64_t rbFreed = 0ULL;
+    assert(ironduke::cow::drainQuarantine(rbAlloc, 2ULL, rbFreed) == ironduke::cow::AllocStatus::Ok);
+    ironduke::workspace::SubvolumeManager rbMgr { };
+    ironduke::workspace::SnapshotEngine rbSnaps { };
+    assert(ironduke::workspace::createSubvolume(rbMgr, { 1ULL }, 18ULL, 1ULL, { })
+        == ironduke::workspace::SubvolMgrStatus::Ok);
+    assert(ironduke::workspace::takeSnapshot(rbSnaps, rbMgr, rbAlloc, { 1ULL }, { 2ULL })
+        == ironduke::workspace::SnapshotStatus::Ok);
+    const ironduke::workspace::RollbackResult rb
+        = ironduke::workspace::rollbackToAncestor(rbMgr, rbSnaps, rbAlloc, { 1ULL }, { 2ULL });
+    assert(rb.status == ironduke::workspace::RollbackStatus::Ok);
+    assert(rb.restoredGeneration > rbAlloc.committedGeneration);
     return 0;
 }

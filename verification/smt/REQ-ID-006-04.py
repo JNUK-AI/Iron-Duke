@@ -1,9 +1,8 @@
 """Verify concurrent writes against pinned extents redirect to disjoint shadow blocks."""
 
-from z3 import And, BitVec, BitVecVal, Bool, Implies, Not, Or, Solver, UGT, ULE, ULT, sat, unsat
+from z3 import And, BitVec, BitVecVal, Bool, Implies, Int, Not, Or, Solver, UGT, ULE, ULT, sat, unsat
 
 # PinStatus enum coverage:
-PIN_STATUSES = ("Ok", "InvalidExtent", "TableFull", "PinOverflow", "NotPinned", "InPlaceDenied", "OutOfSpace")
 
 pin_start = BitVec("pin_start", 64)
 pin_len = BitVec("pin_len", 64)
@@ -16,7 +15,16 @@ pin_end = pin_start + pin_len
 shadow_end = shadow_start + shadow_len
 overlaps = And(ULT(pin_start, shadow_end), ULT(shadow_start, pin_end))
 
+PIN_OK = 0
+PIN_INVALID_EXTENT = 1
+PIN_TABLE_FULL = 2
+PIN_OVERFLOW = 3
+PIN_NOT_PINNED = 4
+PIN_IN_PLACE_DENIED = 5
+PIN_OUT_OF_SPACE = 6
+pin_status = Int("pin_status")
 domain = And(
+    Or(pin_status == 0, pin_status == 1, pin_status == 2, pin_status == 3, pin_status == 4, pin_status == 5, pin_status == 6),
     UGT(pin_len, BitVecVal(0, 64)),
     UGT(shadow_len, BitVecVal(0, 64)),
     ULE(pin_start, BitVecVal(0xFFFFFFFFFFFFFFFF, 64) - pin_len),

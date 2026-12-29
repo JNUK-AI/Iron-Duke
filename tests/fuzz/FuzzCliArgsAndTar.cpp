@@ -29,6 +29,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         }
         if (ironduke::cli::renderJson(rec, out, outLen)) {
             assert(!ironduke::cli::containsEscapeSequence(out, outLen));
+            for (size_t i = 0U; (i + 1U) < outLen; ++i) {
+                assert(static_cast<uint8_t>(out[i]) >= 0x20U);
+            }
         }
     }
 

@@ -2,30 +2,56 @@
   "schema_version": 1,
   "escape_id": "ESC-ID-2026-004",
   "project": "ironduke",
-  "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
-  "vanguard_revision": "0dc51acb09390617df8c3b097675cfb3684324bf",
+  "observed_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
+  "vanguard_revision": "c5b245dcfed2835d2a05f7f7e288559cf1de5c73",
   "environment": "native-linux-x86_64",
-  "expected_behaviour": "MISRA-M23-043 blocks direct mutations of encapsulated ExtentAllocator fields across module boundaries including pointer dereferences, and workspace commit/receive failures preserve committed trees and clean up temporary staging subvolumes.",
-  "actual_behaviour": "SnapshotSendReceive.hpp directly mutates dstCtx.allocator->entries, nextFreeBlock, and entryCount inside a rollback lambda while code-standards exits 0 despite encapsulated_types=['ExtentAllocator']. In WorkspaceCommitter::commitAgentBranch, applying 2 edits without a TransactionBatch returns CommitStatus::TreeFailure (6) when edit 2 runs out of space while leaving the live base root block (18) already quarantined. In SnapshotSendReceive::receiveSnapshotStream, a 9-payload stream returns Ok while calling deleteSubvolumeBatch only once (batch cap 8), leaving tempStagingId 99 stuck in SubvolLifecycleState::Deleting.",
-  "reproduction": "Run 'python3 tools/vanguard/vanguard.py code-standards . build' (exits 0 despite dstCtx.allocator->* mutations in SnapshotSendReceive.hpp). Call commitAgentBranch with 2 edits and 1 free block remaining (returns TreeFailure with oldRootBlk=18 oldRootQuarantined=true). Call emitSnapshotStream and receiveSnapshotStream on a 9-payload snapshot (returns Ok with tempStagingExists=true, stuckDeleting=true).",
+  "previous_state": "validated",
+  "recurrence_detected": false,
+  "prior_closure_evidence": {
+    "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
+    "closed_at_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
+    "prior_disposition": "fixed",
+    "prior_verification_link": "include/ironduke/workspace/SnapshotSendReceive.hpp"
+  },
+  "expected_behaviour": "WorkspaceCommitter and SnapshotSendReceive execute multi-edit commits and multi-delta stream receives atomically via TransactionBatch with zero leaked extents on failure or deletion.",
+  "actual_behaviour": "WorkspaceCommitter::commitAgentBranch still runs without TransactionBatch, leaking allocated blocks and ShadowBlockStore slots when a later edit fails with OutOfSpace and leaking intermediate shadow nodes on multi-edit commits. SnapshotSendReceive::receiveSnapshotStream also omits TransactionBatch and casts attachSubvolumeExtent (capped at 16) to (void), leaking extent tracking for payloads 16..31.",
+  "reproduction": "Call commitAgentBranch with 2 edits and 1 free block remaining (TreeFailure with freeAfter=0, storeDelta=+1). Emit and receive a 20-payload snapshot stream, delete snapshot, and drain quarantine (>=5 leaked blocks).",
   "severity": "critical",
   "violated_obligation": "REQ-ID-007-06",
-  "primary_cause": "ESC-ENFORCE",
+  "primary_cause": "ESC-TEST",
   "secondary_causes": [
-    "ESC-TEST",
-    "ESC-MUTATION"
+    "ESC-WAIVER",
+    "ESC-ENFORCE"
   ],
   "exposure_class": "pre_release",
   "state": "closed",
   "disposition": "fixed",
   "owner": "ironduke-maintainers",
-  "verification_link": "include/ironduke/workspace/SnapshotSendReceive.hpp",
+  "verification_link": "tests/host/TestPhase009Workspace.cpp",
   "evidence_refs": [
     "include/ironduke/workspace/WorkspaceCommitter.hpp",
     "include/ironduke/workspace/SnapshotSendReceive.hpp",
-    "include/ironduke/cow/ExtentAllocator.hpp",
-    "verification/tla/SnapshotAndWorkspaceCommit.tla",
-    "vanguard.toml"
+    "include/ironduke/workspace/SubvolumeManager.hpp"
   ],
-  "prevention_proposal": "Repair existing Vanguard detector MISRA-M23-043 to detect pointer-member dereferences (ptr->field) and lambda-captured writes on encapsulated_types, and expand source_mutation gates beyond FileStreamIo.hpp. Wrap WorkspaceCommitter::applyStagedEdits in a TransactionBatch and replace SnapshotSendReceive manual allocator edits and single-batch cleanup with TransactionBatch/looped deleteSubvolumeBatch."
+  "prevention_proposal": "Wrap WorkspaceCommitter and SnapshotSendReceive in TransactionBatch, ban MISRA-M23-039 (void) casts on status enums, and assert block conservation across failures and >16-delta streams.",
+  "closure_evidence": {
+    "remediation_summary": "Wrapped WorkspaceCommitter and SnapshotSendReceive in TransactionBatch, raised kMaxSubvolOwnedExtents to 32, removed all MISRA-M23-039 suppressions, and added MultiEditCommitReclaimsIntermediateTempBlocks.",
+    "prevention_gate": "MISRA-M23-039 cap lowered to 0; TestPhase009Workspace.cpp and resilience_stream_mutation pass.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
 }

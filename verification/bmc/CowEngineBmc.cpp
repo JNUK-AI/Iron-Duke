@@ -33,6 +33,11 @@ using ironduke::cow::unpackSubvolumeLeaf;
 using ironduke::cow::upsertRoot;
 using ironduke::disk::BlockBuffer;
 
+static bool bmcDummyWrite(void*, uint64_t, const BlockBuffer&) noexcept
+{
+    return false;
+}
+
 int main()
 {
     // 1. Key ordering trichotomy and B+tree node wire invariants.
@@ -96,7 +101,16 @@ int main()
     snap.readOnly = false;
     assert(upsertRoot(subTree, snap) == SubvolumeStatus::ReadOnlyViolation);
 
-    // 4. ShadowBTree lookup/slot selection and BTreeNodeWire fail-closed decode.
+    // 4. ShadowBTree lookup/slot selection, abort cleanup, and snapshot root removal.
+    assert(!ironduke::cow::invalidateUncommittedBlock(cache, 99ULL));
+    ironduke::cow::ShadowBlockStore emptyStore { };
+    emptyStore.deviceWrite = &bmcDummyWrite;
+    ironduke::cow::releaseAbortedShadowBlockImpl(emptyStore, 99ULL);
+    ironduke::cow::releaseAbortedShadowBlock(&emptyStore, 99ULL);
+    assert(ironduke::cow::removeSnapshotRoot(subTree, SubvolumeId { 7ULL }) == SubvolumeStatus::Ok);
+    SubvolumeRootEntry foundEntry { };
+    assert(ironduke::cow::findRoot(subTree, SubvolumeId { 7ULL }, foundEntry) == SubvolumeStatus::NotFound);
+    assert(ironduke::cow::removeRoot(subTree, SubvolumeId { 7ULL }) == SubvolumeStatus::NotFound);
     BTreeNode populated { };
     populated.header.entryCount = 2U;
     populated.entries[0].key    = BTreeKey { 1ULL, 10ULL };
@@ -104,7 +118,6 @@ int main()
     bool exact                  = false;
     const size_t chosenSlot     = ironduke::cow::findChildSlot(populated, a, &exact);
     assert(chosenSlot < 2U);
-    const ironduke::cow::ShadowBlockStore emptyStore { };
     const ironduke::cow::ShadowTreeRoot emptyRoot { };
     ironduke::cow::BTreeChildPtr outPtr { };
     assert(ironduke::cow::lookup(emptyStore, emptyRoot, a, outPtr) == ironduke::cow::TreeStatus::NotFound);

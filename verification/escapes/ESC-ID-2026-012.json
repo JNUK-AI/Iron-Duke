@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-012",
+  "project": "ironduke",
+  "observed_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
+  "vanguard_revision": "c5b245dcfed2835d2a05f7f7e288559cf1de5c73",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "UefiBlockAdapter::readRaidZ1StripeDataBlock reads rotated RAID-Z1 stripes written by RaidZParityEngine::writeFullStripe and verifies domain-separated Merkle digests.",
+  "actual_behaviour": "readRaidZ1StripeDataBlock hardcodes unrotated shard positions and checks raw hashBlock, returning UefiReadStatus::QuorumLost (5) on stripeIndex=1 even when all 3 drives are online and healthy.",
+  "reproduction": "Write a 2+1 RAID-Z1 stripe at stripeIndex=1 via raid::writeFullStripe and read shard 0 via boot::readRaidZ1StripeDataBlock (returns QuorumLost=5).",
+  "severity": "high",
+  "violated_obligation": "REQ-ID-011-02",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-MODEL"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase006Boot.cpp",
+  "evidence_refs": [
+    "include/ironduke/boot/UefiBlockAdapter.hpp",
+    "include/ironduke/raid/RaidZParityEngine.hpp"
+  ],
+  "prevention_proposal": "Align UefiBlockAdapter shard rotation and Merkle digest computation with RaidZParityEngine and add cross-module RAID-Z1 boot read tests.",
+  "previous_state": "validated",
+  "recurrence_detected": false,
+  "closure_evidence": {
+    "remediation_summary": "Added stripeIndex, subvolumeId, and generation to RaidZ1ReadRequest in UefiBlockAdapter and aligned rotation and Merkle verification with RaidZParityEngine.",
+    "prevention_gate": "AuditForgedRootSpoofedSubvolAndRotatedRaidZ1 in TestPhase006Boot.cpp passes.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
+}

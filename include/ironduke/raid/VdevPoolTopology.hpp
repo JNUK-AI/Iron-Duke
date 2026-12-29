@@ -260,8 +260,9 @@ struct PoolTopology {
     if ((discovered == nullptr) || (discoveredCount == 0U) || (discoveredCount > kMaxPoolDevices)) {
         return TopologyStatus::InvalidInput;
     }
-    bool seenSlot[kMaxPoolDevices] { };
-    uint64_t maxGen = 0ULL;
+    uint64_t maxGen   = 0ULL;
+    bool havePoolUuid = false;
+    Uuid128 refPoolUuid { };
     for (size_t portIdx = 0U; portIdx < discoveredCount; ++portIdx) {
         const VdevUuidLabel& cur = discovered[portIdx];
         if (!validateVdevLabelFields(cur)) {
@@ -278,33 +279,21 @@ struct PoolTopology {
         if (!security::constantTimeDigestEqual(expected, cur.labelDigest)) {
             return TopologyStatus::CorruptLabel;
         }
-        if (portIdx == 0U) {
-            outTopology.poolUuid        = cur.poolUuid;
-            outTopology.expectedMembers = cur.expectedMembers;
-            outTopology.policy          = PoolRedundancyPolicy { cur.metadataProfile, cur.dataProfile };
+        if (!havePoolUuid) {
+            refPoolUuid  = cur.poolUuid;
+            havePoolUuid = true;
+        } else if (!uuidEqual(cur.poolUuid, refPoolUuid)) {
+            return TopologyStatus::PoolUuidMismatch;
         } else {
-            if (!uuidEqual(cur.poolUuid, outTopology.poolUuid)) {
-                return TopologyStatus::PoolUuidMismatch;
-            }
-            if ((cur.expectedMembers != outTopology.expectedMembers)
-                || (cur.metadataProfile != outTopology.policy.metadataProfile)
-                || (cur.dataProfile != outTopology.policy.dataProfile)) {
-                return TopologyStatus::PolicyMismatch;
-            }
+            // Matching pool UUID.
         }
-        if (seenSlot[cur.memberSlot]) {
-            return TopologyStatus::DuplicateOrStaleSlot;
-        }
-        for (size_t prev = 0U; prev < portIdx; ++prev) {
-            if (uuidEqual(discovered[prev].memberUuid, cur.memberUuid)) {
-                return TopologyStatus::DuplicateMemberUuid;
-            }
-        }
-        seenSlot[cur.memberSlot] = true;
         if (cur.labelGeneration > maxGen) {
             maxGen = cur.labelGeneration;
         }
     }
+    bool seenSlot[kMaxPoolDevices] { };
+    bool haveActivePolicy          = false;
+    outTopology.poolUuid           = refPoolUuid;
     outTopology.activeGeneration   = maxGen;
     outTopology.usableMemberBlocks = UINT64_MAX;
     for (size_t portIdx = 0U; portIdx < discoveredCount; ++portIdx) {
@@ -313,6 +302,31 @@ struct PoolTopology {
             ++outTopology.staleMembers;
             continue;
         }
+        if (!haveActivePolicy) {
+            outTopology.expectedMembers = cur.expectedMembers;
+            outTopology.policy          = PoolRedundancyPolicy { cur.metadataProfile, cur.dataProfile };
+            haveActivePolicy            = true;
+        } else {
+            const bool match = (cur.expectedMembers == outTopology.expectedMembers)
+                && (cur.metadataProfile == outTopology.policy.metadataProfile)
+                && (cur.dataProfile == outTopology.policy.dataProfile);
+            if (!match) {
+                outTopology = PoolTopology { };
+                return TopologyStatus::PolicyMismatch;
+            }
+        }
+        if (seenSlot[cur.memberSlot]) {
+            outTopology = PoolTopology { };
+            return TopologyStatus::DuplicateOrStaleSlot;
+        }
+        for (size_t prev = 0U; prev < portIdx; ++prev) {
+            if ((discovered[prev].labelGeneration == maxGen)
+                && uuidEqual(discovered[prev].memberUuid, cur.memberUuid)) {
+                outTopology = PoolTopology { };
+                return TopologyStatus::DuplicateMemberUuid;
+            }
+        }
+        seenSlot[cur.memberSlot] = true;
         if (cur.memberBlocks < outTopology.usableMemberBlocks) {
             outTopology.usableMemberBlocks = cur.memberBlocks;
         }

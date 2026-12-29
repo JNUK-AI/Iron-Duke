@@ -107,6 +107,25 @@ int main()
     assert(isExtentPinned(pins, 1ULL, req.extent));
     assert(releaseWindow(mapper, pins, win.windowId) == WindowStatus::Ok);
     assert(!isExtentPinned(pins, 1ULL, req.extent));
+    uint64_t alignedOut = 0ULL;
+    assert(ironduke::cas::alignUpToBlockBoundary(1ULL, alignedOut) && (alignedOut == 4096ULL));
+    ironduke::cas::GgufHeaderPrefixWire gguf { };
+    uint64_t tensorCount = 0ULL;
+    assert(ironduke::cas::validateGgufPrefix(gguf, tensorCount) == AlignStatus::InvalidHeader);
+    uint64_t totalBlks = 0ULL;
+    assert(ironduke::cas::prevalidateTensorPlan(4096ULL, nullptr, 0U, totalBlks) == AlignStatus::Ok);
+    size_t clientWins = 0U;
+    assert(ironduke::cas::clientMappedBytes(mapper, 1ULL, clientWins) == 0ULL);
+    ironduke::access::AuthorityContext authCtx { };
+    ironduke::access::CapabilityBadge badge { };
+    ironduke::access::CallerCreds creds { };
+    ironduke::posix::InodeRecord targetInode { };
+    ironduke::access::DacRequest dacReq { };
+    assert(!ironduke::access::authoriseOperation(authCtx, badge, creds, targetInode, dacReq).granted);
+    ironduke::cow::ShadowBlockStore emptyStore { };
+    ironduke::cow::ShadowTreeRoot emptyRoot { };
+    ironduke::cow::BTreeChildPtr outChild { };
+    assert(ironduke::cow::lookup(emptyStore, emptyRoot, { 0ULL, 0ULL }, outChild) == ironduke::cow::TreeStatus::NotFound);
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");

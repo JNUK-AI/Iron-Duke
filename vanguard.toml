@@ -81,7 +81,7 @@ label = "SuperblockWireConstants"
 sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
 sysml_part = "SuperblockWireConstants"
 cpp_file = "include/ironduke/disk/SuperblockWire.hpp"
-constexpr = ["kFormatVersion", "kSuperblockDigestBytes"]
+constexpr = ["kFormatVersion", "kSuperblockHeaderBytes", "kSuperblockDigestBytes"]
 
 [abi.constants.sizeof]
 kSuperblockBytes = "Superblock"
@@ -356,7 +356,7 @@ label = "MetaVectorIndexConstants"
 sysml_file = "models/sysml/abi/ironduke_protocol.sysml"
 sysml_part = "MetaVectorIndexConstants"
 cpp_file = "include/ironduke/meta/VectorSimilarityIndex.hpp"
-constexpr = ["kMaxCentroidBuckets", "kMaxVectorsPerBucket", "kMaxTopKResults"]
+constexpr = ["kMaxCentroidBuckets", "kMaxVectorsPerBucket", "kMaxTopKResults", "kVectorBlockBytes"]
 
 [[abi.constants]]
 label = "IpcFrameConstants"
@@ -442,8 +442,6 @@ bmc_mutator_symbol_waivers = [
     "include/ironduke/cow/ShadowBTree.hpp:removeShadow",
     "include/ironduke/cow/ShadowBTree.hpp:writeShadowTreeNode",
     "include/ironduke/cow/ArcBlockCache.hpp:getCachedBlock",
-    "include/ironduke/cow/SubvolumeRootTree.hpp:findRoot",
-    "include/ironduke/cow/SubvolumeRootTree.hpp:removeRoot",
     "include/ironduke/posix/InodeRecord.hpp:decodeInode",
     "include/ironduke/posix/DirectoryBTree.hpp:insertShadow",
     "include/ironduke/posix/DirectoryBTree.hpp:lookupDirEntry",
@@ -463,30 +461,18 @@ bmc_mutator_symbol_waivers = [
     "include/ironduke/boot/RootfsHandoffWire.hpp:encodeHandoff",
     "include/ironduke/access/CapabilityBadge.hpp:decodeBadgeWire",
     "include/ironduke/access/CapabilityBadge.hpp:encodeBadgeWire",
-    "include/ironduke/access/AdvisoryLockTable.hpp:coalesceScratchLocks",
-    "include/ironduke/access/AdvisoryLockTable.hpp:releaseProcessLocks",
-    "include/ironduke/access/SubvolumeQuotaTracker.hpp:releaseQuota",
     "include/ironduke/cas/CasDigestIndex.hpp:findDigest",
     "include/ironduke/cas/CasDigestIndex.hpp:insertDigest",
-    "include/ironduke/cas/CasDigestIndex.hpp:lookup",
     "include/ironduke/cas/CasDigestIndex.hpp:removeDigest",
-    "include/ironduke/cas/TensorExtentAligner.hpp:alignUpToBlockBoundary",
     "include/ironduke/cas/TensorExtentAligner.hpp:planGgufTensorLayout",
-    "include/ironduke/cas/TensorExtentAligner.hpp:prevalidateTensorPlan",
-    "include/ironduke/cas/TensorExtentAligner.hpp:validateGgufPrefix",
-    "include/ironduke/cas/TensorSharedWindow.hpp:authoriseOperation",
-    "include/ironduke/cas/TensorSharedWindow.hpp:clientMappedBytes",
     "include/ironduke/workspace/MerkleTreeDiff.hpp:collectSubtreeLeaves",
     "include/ironduke/workspace/MerkleTreeDiff.hpp:insertSortedLeaf",
     "include/ironduke/workspace/SnapshotSendReceive.hpp:deleteSubvolumeBatch",
     "include/ironduke/workspace/SnapshotSendReceive.hpp:emitSnapshotStream",
-    "include/ironduke/workspace/SnapshotSendReceive.hpp:putCleanBlock",
     "include/ironduke/workspace/SnapshotSendReceive.hpp:takeSnapshot",
     "include/ironduke/meta/TypedAttributeCodec.hpp:decodeAttribute",
     "include/ironduke/meta/VectorSimilarityIndex.hpp:insertVector",
     "include/ironduke/ipc/SharedBufferCodec.hpp:decodeFrame",
-    "include/ironduke/ipc/BlkIpcAdapter.hpp:readSectors",
-    "include/ironduke/cli/VolumeFormatter.hpp:populateFromDirectory",
     "include/ironduke/cli/VolumeFormatter.hpp:populateFromTar",
 ]
 # `verifyBlock` unconditionally loops across 4096 B; constituent checks run directly in `SecurityCryptoBmc.cpp`.
@@ -520,11 +506,15 @@ extensions = [".hpp"]
 dir = "tests"
 extensions = [".cpp"]
 
+[[format.targets]]
+dir = "src"
+extensions = [".cpp"]
+
 [doxygen]
 doxyfile = "Doxyfile"
 doxygen_bin = "/usr/bin/doxygen"
 compiler = "/usr/bin/clang++"
-project_roots = ["include"]
+project_roots = ["include", "src"]
 
 [[doxygen.ast_profiles]]
 name = "phase001"
@@ -545,6 +535,10 @@ python_roots = ["verification/smt"]
 dir = "include"
 extensions = [".hpp"]
 
+[[ste100.comment_targets]]
+dir = "src"
+extensions = [".cpp"]
+
 [code_standards]
 cpp_roots = ["include", "src"]
 python_roots = ["verification/smt"]
@@ -562,7 +556,7 @@ forbid_inclusive_span_overflow = true
 forbid_cross_module_field_mutation = true
 encapsulated_types = ["ExtentAllocator"]
 forbid_unscanned_src_entrypoints = true
-max_clean_allow_per_rule = { "MISRA-M23-039" = 45 }
+max_clean_allow_per_rule = { "MISRA-M23-039" = 0 }
 use_clang_ast = true
 enforce_namespace_matches_directory = true
 namespace_strip_prefix = "ironduke"
@@ -817,6 +811,14 @@ observer_symbols = ["evaluatePoolMode"]
 source = "tests/fuzz/FuzzRaidStatefulDiff.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
 run_args = ["-runs=5000", "-max_len=256", "-seed=101", "-timeout=5"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_cow_stateful_diff"
+kind = "stateful_differential"
+observer_symbols = ["lookup", "getCachedBlock"]
+source = "tests/fuzz/FuzzCowStatefulDiff.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow", "-fno-sanitize-recover=all"]
+run_args = ["-runs=5000", "-max_len=256", "-seed=107", "-timeout=5"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_workspace_stateful_diff"
@@ -1531,10 +1533,64 @@ check_cmd = ["{build_dir}/mut_span"]
 expected_failure_regex = "\\[  FAILED  \\] StreamResourceAccounting\\.CheckedArithmeticAllBranches"
 
 [[testing.gates]]
+id = "resilience_audit_mutation"
+category = "resilience"
+driver = "source_mutation"
+fault_injection = true
+strict_mutation_match = true
+min_tests = 5
+timeout_s = 60
+
+[[testing.gates.mutants]]
+id = "scrubber_skip_metadata_guard"
+file = "include/ironduke/security/OnlineScrubber.hpp"
+target = "        if (!validateParityConfig(stripes[i].parityConfig) || !areStripePhysicalBlocksWritable(volGeom, stripes[i])) {\n            outReport.outcome = ScrubOutcome::InvalidBatch;\n            return ScrubOutcome::InvalidBatch;\n        }"
+replacement = "        if (!validateParityConfig(stripes[i].parityConfig)) {\n            outReport.outcome = ScrubOutcome::InvalidBatch;\n            return ScrubOutcome::InvalidBatch;\n        }"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase002Security.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_scrub"]
+check_cmd = ["{build_dir}/mut_scrub", "--gtest_filter=*ScrubberRejectsProtectedBootPadAndSuperblockRingWrites*"]
+expected_failure_regex = "\\[  FAILED  \\] Phase002Security\\.ScrubberRejectsProtectedBootPadAndSuperblockRingWrites"
+
+[[testing.gates.mutants]]
+id = "raid_skip_stale_gen_filter"
+file = "include/ironduke/raid/VdevPoolTopology.hpp"
+target = "        if (cur.labelGeneration != maxGen) {\n            ++outTopology.staleMembers;\n            continue;\n        }"
+replacement = "        // mutant: omit stale generation filter"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase003Raid.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_raid_gen"]
+check_cmd = ["{build_dir}/mut_raid_gen", "--gtest_filter=*PoolAssemblyFiltersStaleGenerationBeforeSlotCheck*"]
+expected_failure_regex = "\\[  FAILED  \\] Phase003Integration\\.PoolAssemblyFiltersStaleGenerationBeforeSlotCheck"
+
+[[testing.gates.mutants]]
+id = "batch_skip_abort_callback"
+file = "include/ironduke/cow/TransactionBatch.hpp"
+target = "        if (batch.abortBlockFn != nullptr) {\n            for (uint64_t off = 0ULL; off < r.blockCount; ++off) {\n                batch.abortBlockFn(batch.abortBlockCtx, r.startBlock + off);\n            }\n        }"
+replacement = "        // mutant: omit abortBlockFn cleanup callback"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase004Cow.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_batch_abort"]
+check_cmd = ["{build_dir}/mut_batch_abort", "--gtest_filter=*ShadowBTreeBatchAbortCleansRamStoreAndArcCache*"]
+expected_failure_regex = "\\[  FAILED  \\] Phase004Fault\\.ShadowBTreeBatchAbortCleansRamStoreAndArcCache"
+
+[[testing.gates.mutants]]
+id = "boot_skip_root_digest_check"
+file = "include/ironduke/boot/VerifiedBootLoader.hpp"
+target = "        if ((rootNode.header.nodeBlockIdx != best.subvolumeTreeRoot) || (rootNode.header.generation > best.generation)\n            || !security::constantTimeDigestEqual(rootNode.nodeDigest, expectedRootDigest)) {\n            return BootLoadStatus::MerkleMismatch;\n        }"
+replacement = "        if ((rootNode.header.nodeBlockIdx != best.subvolumeTreeRoot) || (rootNode.header.generation > best.generation)) {\n            return BootLoadStatus::MerkleMismatch;\n        }"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase006Boot.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_boot_digest"]
+check_cmd = ["{build_dir}/mut_boot_digest", "--gtest_filter=*AuditForgedRootSpoofedSubvolAndRotatedRaidZ1*"]
+expected_failure_regex = "\\[  FAILED  \\] Phase006Security\\.AuditForgedRootSpoofedSubvolAndRotatedRaidZ1"
+
+[[testing.gates.mutants]]
+id = "merkle_diff_skip_gen_check"
+file = "include/ironduke/workspace/MerkleTreeDiff.hpp"
+target = "    return (lhs.blockIdx == rhs.blockIdx) && (lhs.generation == rhs.generation)\n        && security::constantTimeDigestEqual(lhs.digest, rhs.digest);"
+replacement = "    return (lhs.blockIdx == rhs.blockIdx) && security::constantTimeDigestEqual(lhs.digest, rhs.digest);"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase009Workspace.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_merkle_gen"]
+check_cmd = ["{build_dir}/mut_merkle_gen", "--gtest_filter=*AuditShadowSnapshotDeleteRollbackAndMerkleDiffGen*"]
+expected_failure_regex = "\\[  FAILED  \\] Phase009Security\\.AuditShadowSnapshotDeleteRollbackAndMerkleDiffGen"
+
+[[testing.gates]]
 id = "accessibility_svg_diagrams"
 category = "accessibility"
 driver = "svg_accessibility"
-svg_roots = ["docs/assets", "docs/reports/commits/figures/2026-12-26-stage-r5-1-correctness-closure-stack.svg"]
+svg_roots = ["docs/assets", "docs/reports/commits/figures/2026-12-26-stage-r5-1-correctness-closure-stack.svg", "docs/reports/commits/figures/2026-12-28-audit-remediation-architecture.svg"]
 min_text_contrast = 7.0
 min_ui_contrast = 3.0
 min_font_px = 10.5

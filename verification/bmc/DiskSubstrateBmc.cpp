@@ -1,4 +1,4 @@
-// @esbmc-extra-flags: --unwind 66
+// @esbmc-extra-flags: --unwind 162
 #include "ironduke/disk/CheckedArithmetic.hpp"
 #include "ironduke/disk/DiskGeometry.hpp"
 #include "ironduke/disk/SectorTransport.hpp"
@@ -72,19 +72,36 @@ int main()
         assert(header.totalBlocks >= kMinVolumeBlocks);
         assert(header.totalBlocks <= kMaxVolumeBlocks);
 
+        SuperblockHeader wireHdr { };
+        wireHdr.magic                      = kSuperblockMagic;
+        wireHdr.formatVersion              = kFormatVersion;
+        wireHdr.flags                      = 1U;
+        wireHdr.generation                 = 7ULL;
+        wireHdr.totalBlocks                = 256ULL;
+        wireHdr.subvolumeTreeRoot          = 18ULL;
+        wireHdr.extentTreeRoot             = 19ULL;
+        wireHdr.casTreeRoot                = 20ULL;
+        wireHdr.activeBootSubvolId         = 1ULL;
+        wireHdr.subvolumeTreeRootDigest[0] = 0xABU;
+        wireHdr.extentTreeRootDigest[0]    = 0xCDU;
+        wireHdr.casTreeRootDigest[0]       = 0xEFU;
+
         uint8_t wire[kSuperblockHeaderBytes] { };
-        assert(encodeSuperblockHeader(header, wire));
+        assert(encodeSuperblockHeader(wireHdr, wire));
         SuperblockHeader decodedHeader { };
         assert(decodeSuperblockHeader(wire, decodedHeader));
-        assert(decodedHeader.magic == header.magic);
-        assert(decodedHeader.formatVersion == header.formatVersion);
-        assert(decodedHeader.flags == header.flags);
-        assert(decodedHeader.generation == header.generation);
-        assert(decodedHeader.totalBlocks == header.totalBlocks);
-        assert(decodedHeader.subvolumeTreeRoot == header.subvolumeTreeRoot);
-        assert(decodedHeader.extentTreeRoot == header.extentTreeRoot);
-        assert(decodedHeader.casTreeRoot == header.casTreeRoot);
-        assert(decodedHeader.activeBootSubvolId == header.activeBootSubvolId);
+        assert(decodedHeader.magic == wireHdr.magic);
+        assert(decodedHeader.formatVersion == wireHdr.formatVersion);
+        assert(decodedHeader.flags == wireHdr.flags);
+        assert(decodedHeader.generation == wireHdr.generation);
+        assert(decodedHeader.totalBlocks == wireHdr.totalBlocks);
+        assert(decodedHeader.subvolumeTreeRoot == wireHdr.subvolumeTreeRoot);
+        assert(decodedHeader.extentTreeRoot == wireHdr.extentTreeRoot);
+        assert(decodedHeader.casTreeRoot == wireHdr.casTreeRoot);
+        assert(decodedHeader.activeBootSubvolId == wireHdr.activeBootSubvolId);
+        assert(decodedHeader.subvolumeTreeRootDigest[0] == 0xABU);
+        assert(decodedHeader.extentTreeRootDigest[0] == 0xCDU);
+        assert(decodedHeader.casTreeRootDigest[0] == 0xEFU);
 
         SuperblockHeader badSb { };
         BlockBuffer sbBuf { };

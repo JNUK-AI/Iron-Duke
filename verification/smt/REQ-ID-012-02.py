@@ -1,9 +1,8 @@
 """Verify split metadata and data RAID profile policy bounds up to 16 drives."""
 
-from z3 import And, Bool, If, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, If, Implies, Int, Not, Or, Solver, sat, unsat
 
 # RaidProfile enum coverage:
-RAID_PROFILES = ("Single", "Jbod", "Raid0", "Raid1", "Raid10", "RaidZ1", "RaidZ2", "RaidZ3")
 
 SINGLE, JBOD, RAID0, RAID1, RAID10, RAIDZ1, RAIDZ2, RAIDZ3 = range(8)
 
@@ -50,7 +49,29 @@ data_p = Int("data_profile")
 members = Int("members")
 policy_ok = Bool("policy_ok")
 
-domain = Implies(policy_ok, And(profile_valid(meta_p, members), profile_valid(data_p, members)))
+domain = And(
+    Or(
+        meta_p == 0,
+        meta_p == 1,
+        meta_p == 2,
+        meta_p == 3,
+        meta_p == 4,
+        meta_p == 5,
+        meta_p == 6,
+        meta_p == 7,
+    ),
+    Or(
+        data_p == 0,
+        data_p == 1,
+        data_p == 2,
+        data_p == 3,
+        data_p == 4,
+        data_p == 5,
+        data_p == 6,
+        data_p == 7,
+    ),
+    Implies(policy_ok, And(profile_valid(meta_p, members), profile_valid(data_p, members))),
+)
 mutant_domain = Implies(policy_ok, And(profile_valid_relaxed(meta_p, members), profile_valid_relaxed(data_p, members)))
 claim = Implies(
     policy_ok,

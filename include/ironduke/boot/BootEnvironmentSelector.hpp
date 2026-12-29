@@ -184,7 +184,7 @@ struct BootEnvCandidate {
 /// @param candidates Per-role (`Trial`, `Active`, `Fallback`) kernel load descriptors.
 /// @return `BootSelection` naming the winning verified slot or `AllEnvironmentsFailed`.
 template <typename Reader>
-// clean-allow: CC-004
+// clean-allow: CC-001, CC-004
 [[nodiscard]] inline BootSelection selectVerifiedBootSubvolume(const Reader& reader,
     const FirmwareMediaDescriptor& media, const cow::SubvolumeRootTree& tree, BootEnvPins& ioPins,
     const BootEnvCandidate (&candidates)[kMaxBootAttempts]) noexcept
@@ -218,6 +218,17 @@ template <typename Reader>
         ++out.attemptsTried;
         cow::SubvolumeRootEntry rootEntry { };
         if (cow::findRoot(tree, ids[i], rootEntry) != cow::SubvolumeStatus::Ok) {
+            continue;
+        }
+        if ((candidates[i].kernelSpec.subvolumeId != ids[i].value)
+            || (candidates[i].kernelSpec.kind != BootArtefactKind::KernelElf)) {
+            continue;
+        }
+        uint32_t rootDigestOr = 0U;
+        for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {
+            rootDigestOr |= static_cast<uint32_t>(rootEntry.rootDigest.bytes[b]);
+        }
+        if ((rootEntry.rootBlockIdx == 0ULL) || (rootDigestOr == 0U)) {
             continue;
         }
         const LoadedArtefactSummary loaded = loadVerifiedArtefact(

@@ -169,9 +169,88 @@ struct ShadowMutationContext {
         return TreeStatus::CorruptNode;
     }
     if (fromDevice && (store.cache != nullptr)) {
-        static_cast<void>(putCleanBlock(*store.cache, ptr.blockIdx, ptr.generation, raw)); // clean-allow: MISRA-M23-039
+        const CacheStatus cacheRc = putCleanBlock(*store.cache, ptr.blockIdx, ptr.generation, raw);
+        if ((cacheRc != CacheStatus::Ok) && (cacheRc != CacheStatus::AllPinnedFull)) {
+            return TreeStatus::CorruptNode;
+        }
     }
     return TreeStatus::Ok;
+}
+
+/// @brief Release one uncommitted shadow block from RAM occupancy and `ARC` dirty pins.
+/// @satisfies REQ-ID-003-08
+/// @param store Owning `ShadowBlockStore` instance.
+/// @param blockIdx Logical block index aborted before checkpoint commit.
+constexpr void releaseAbortedShadowBlockImpl(ShadowBlockStore& store, uint64_t blockIdx) noexcept
+{
+    if ((store.cache != nullptr) && invalidateUncommittedBlock(*store.cache, blockIdx)
+        && (store.deviceWrite != nullptr)) {
+        return;
+    }
+    if (store.deviceWrite != nullptr) {
+        return;
+    }
+    for (size_t s = 0U; s < kMaxShadowStoreBlocks; ++s) {
+        if (store.occupied[s] && (store.blockIndices[s] == blockIdx)) {
+            store.occupied[s]     = false;
+            store.blockIndices[s] = 0ULL;
+            store.count -= (store.count > 0U) ? 1U : 0U;
+            break;
+        }
+    }
+}
+
+/// @brief Callback adapter releasing one uncommitted shadow block from RAM and `ARC` cache.
+/// @satisfies REQ-ID-003-08
+/// @param storeVoid Opaque pointer to the owning `ShadowBlockStore`.
+/// @param blockIdx Logical block index aborted before checkpoint commit.
+constexpr void releaseAbortedShadowBlock(void* storeVoid, uint64_t blockIdx) noexcept
+{
+    if (storeVoid != nullptr) {
+        releaseAbortedShadowBlockImpl(*static_cast<ShadowBlockStore*>(storeVoid), blockIdx);
+    }
+}
+
+/// @brief Roll back newly allocated unbatched shadow blocks on mutation error.
+/// @satisfies REQ-ID-003-08
+/// @param ctx Shadow mutation context owning store and allocator.
+/// @param newBlocks Array of newly allocated block indices.
+/// @param newCount Number of valid entries in `newBlocks`.
+constexpr void rollbackShadowBlocks(
+    const ShadowMutationContext& ctx, const uint64_t* newBlocks, size_t newCount) noexcept
+{
+    if (ctx.batch != nullptr) {
+        return;
+    }
+    for (size_t r = newCount; r > 0U; --r) {
+        const uint64_t blk = newBlocks[r - 1U];
+        releaseAbortedShadowBlock(ctx.store, blk);
+        if (reclaimUncommittedExtent(*ctx.allocator, { blk, 1ULL }) != AllocStatus::Ok) {
+            break;
+        }
+    }
+}
+
+/// @brief Retire or stage-retire old shadow blocks replaced by a mutation.
+/// @satisfies REQ-ID-003-08
+/// @param ctx Shadow mutation context owning batch or allocator.
+/// @param oldBlocks Array of replaced block indices.
+/// @param oldCount Number of valid entries in `oldBlocks`.
+/// @return True when every retirement succeeded or retirement is disabled.
+[[nodiscard]] constexpr bool retireShadowBlocks(
+    const ShadowMutationContext& ctx, const uint64_t* oldBlocks, size_t oldCount) noexcept
+{
+    for (size_t r = 0U; r < oldCount; ++r) {
+        const ExtentRange ext { oldBlocks[r], 1ULL };
+        if ((ctx.batch != nullptr) && (stageRetire(*ctx.batch, ext) != BatchStatus::Ok)) {
+            return false;
+        }
+        if ((ctx.batch == nullptr) && ctx.retireReplacedNodes
+            && (releaseExtent(*ctx.allocator, ext, ctx.nextGeneration) != AllocStatus::Ok)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /// @brief Allocate a fresh shadow block and persist an encoded node without overwriting prior blocks.
@@ -200,6 +279,10 @@ struct ShadowMutationContext {
     if (!allocOk) {
         return TreeStatus::OutOfSpace;
     }
+    if (ctx.batch != nullptr) {
+        ctx.batch->abortBlockCtx = ctx.store;
+        ctx.batch->abortBlockFn  = &releaseAbortedShadowBlock;
+    }
     node.header.generation   = ctx.nextGeneration;
     node.header.nodeBlockIdx = range.startBlock;
     security::Digest256 digest { };
@@ -215,8 +298,12 @@ struct ShadowMutationContext {
             return TreeStatus::OutOfSpace;
         }
         if (ctx.store->cache != nullptr) {
-            static_cast<void>(
-                pinDirty(*ctx.store->cache, range.startBlock, ctx.nextGeneration, wire)); // clean-allow: MISRA-M23-039
+            if (pinDirty(*ctx.store->cache, range.startBlock, ctx.nextGeneration, wire) != CacheStatus::Ok) {
+                if ((ctx.batch == nullptr) && (reclaimUncommittedExtent(*ctx.allocator, range) != AllocStatus::Ok)) {
+                    return TreeStatus::OutOfSpace;
+                }
+                return TreeStatus::OutOfSpace;
+            }
         }
     } else {
         size_t slot = kMaxShadowStoreBlocks;
@@ -343,38 +430,9 @@ struct ShadowMutationContext {
     size_t newCount = 0U;
     uint64_t oldBlocks[kMaxBTreeDepth + 1U] { };
     size_t oldCount  = 0U;
-    auto rollbackNew = [&]() noexcept {
-        if (ctx.batch != nullptr) {
-            return;
-        }
-        for (size_t r = newCount; r > 0U; --r) {
-            const uint64_t blk = newBlocks[r - 1U];
-            if (ctx.store->deviceWrite == nullptr) {
-                for (size_t s = 0U; s < kMaxShadowStoreBlocks; ++s) {
-                    if (ctx.store->occupied[s] && (ctx.store->blockIndices[s] == blk)) {
-                        ctx.store->occupied[s]     = false;
-                        ctx.store->blockIndices[s] = 0ULL;
-                        --ctx.store->count;
-                        break;
-                    }
-                }
-            }
-            static_cast<void>(reclaimUncommittedExtent(*ctx.allocator, { blk, 1ULL })); // clean-allow: MISRA-M23-039
-        }
-    };
-    auto retireOld = [&]() noexcept {
-        for (size_t r = 0U; r < oldCount; ++r) {
-            const ExtentRange ext { oldBlocks[r], 1ULL };
-            if (ctx.batch != nullptr) {
-                static_cast<void>(stageRetire(*ctx.batch, ext)); // clean-allow: MISRA-M23-039
-            } else if (ctx.retireReplacedNodes) {
-                static_cast<void>(releaseExtent(*ctx.allocator, ext, ctx.nextGeneration)); // clean-allow: MISRA-M23-039
-            } else {
-                // Retain replaced nodes when automatic retirement is disabled.
-            }
-        }
-    };
-    bool hasCarry = true;
+    auto rollbackNew = [&]() noexcept { rollbackShadowBlocks(ctx, newBlocks, newCount); };
+    auto retireOld   = [&]() noexcept -> bool { return retireShadowBlocks(ctx, oldBlocks, oldCount); };
+    bool hasCarry    = true;
     BTreeNodeEntry carryEntry { entry };
     bool replaceSlot = false;
     BTreeChildPtr updatedChild { };
@@ -405,9 +463,13 @@ struct ShadowMutationContext {
             hasCarry    = true;
             replaceSlot = false;
         } else {
-            bool exact = false;
-            (void)findChildSlot(cur, entry.key, &exact); // clean-allow: MISRA-M23-039
-            replaceSlot = exact;
+            bool exact            = false;
+            const size_t matchPos = findChildSlot(cur, entry.key, &exact);
+            if (exact && (matchPos != pos)) {
+                replaceSlot = true;
+            } else {
+                replaceSlot = exact;
+            }
         }
         if (replaceSlot) {
             cur.entries[pos]     = carryEntry;
@@ -502,7 +564,10 @@ struct ShadowMutationContext {
             rollbackNew();
             return rc;
         }
-        retireOld();
+        if (!retireOld()) {
+            rollbackNew();
+            return TreeStatus::OutOfSpace;
+        }
         outRoot.subvolumeId = priorRoot.subvolumeId;
         outRoot.blockIdx    = rootPtr.blockIdx;
         outRoot.generation  = rootPtr.generation;
@@ -510,7 +575,10 @@ struct ShadowMutationContext {
         outRoot.rootDigest  = rootPtr.digest;
         return TreeStatus::Ok;
     }
-    retireOld();
+    if (!retireOld()) {
+        rollbackNew();
+        return TreeStatus::OutOfSpace;
+    }
     outRoot.subvolumeId = priorRoot.subvolumeId;
     outRoot.blockIdx    = updatedChild.blockIdx;
     outRoot.generation  = updatedChild.generation;
@@ -569,38 +637,9 @@ struct ShadowMutationContext {
     uint64_t newBlocks[kMaxBTreeDepth * 2U + 2U] { };
     size_t newCount = 0U;
     uint64_t oldBlocks[kMaxBTreeDepth * 2U + 2U] { };
-    size_t oldCount  = 0U;
-    auto rollbackNew = [&]() noexcept {
-        if (ctx.batch != nullptr) {
-            return;
-        }
-        for (size_t r = newCount; r > 0U; --r) {
-            const uint64_t blk = newBlocks[r - 1U];
-            if (ctx.store->deviceWrite == nullptr) {
-                for (size_t s = 0U; s < kMaxShadowStoreBlocks; ++s) {
-                    if (ctx.store->occupied[s] && (ctx.store->blockIndices[s] == blk)) {
-                        ctx.store->occupied[s]     = false;
-                        ctx.store->blockIndices[s] = 0ULL;
-                        --ctx.store->count;
-                        break;
-                    }
-                }
-            }
-            static_cast<void>(reclaimUncommittedExtent(*ctx.allocator, { blk, 1ULL })); // clean-allow: MISRA-M23-039
-        }
-    };
-    auto retireOld = [&]() noexcept {
-        for (size_t r = 0U; r < oldCount; ++r) {
-            const ExtentRange ext { oldBlocks[r], 1ULL };
-            if (ctx.batch != nullptr) {
-                static_cast<void>(stageRetire(*ctx.batch, ext)); // clean-allow: MISRA-M23-039
-            } else if (ctx.retireReplacedNodes) {
-                static_cast<void>(releaseExtent(*ctx.allocator, ext, ctx.nextGeneration)); // clean-allow: MISRA-M23-039
-            } else {
-                // Retain replaced nodes when automatic retirement is disabled.
-            }
-        }
-    };
+    size_t oldCount           = 0U;
+    auto rollbackNew          = [&]() noexcept { rollbackShadowBlocks(ctx, newBlocks, newCount); };
+    auto retireOld            = [&]() noexcept -> bool { return retireShadowBlocks(ctx, oldBlocks, oldCount); };
     BTreeNode pending         = path[depth];
     const size_t lPos         = childSlots[depth];
     const size_t lCnt         = static_cast<size_t>(pending.header.entryCount);
@@ -719,21 +758,20 @@ struct ShadowMutationContext {
     oldBlocks[oldCount] = pending.header.nodeBlockIdx;
     ++oldCount;
     if (pending.header.entryCount == 0U) {
-        retireOld();
-        outRoot.subvolumeId = priorRoot.subvolumeId;
-        outRoot.blockIdx    = 0ULL;
-        outRoot.generation  = ctx.nextGeneration;
-        outRoot.level       = kBTreeLeafLevel;
-        outRoot.rootDigest  = security::Digest256 { };
+        if (!retireOld()) {
+            rollbackNew();
+            return TreeStatus::OutOfSpace;
+        }
+        outRoot = { priorRoot.subvolumeId, 0ULL, ctx.nextGeneration, kBTreeLeafLevel, security::Digest256 { } };
         return TreeStatus::Ok;
     }
     if ((pending.header.level > kBTreeLeafLevel) && (pending.header.entryCount == 1U)) {
-        retireOld();
-        outRoot.subvolumeId = priorRoot.subvolumeId;
-        outRoot.blockIdx    = pending.entries[0].child.blockIdx;
-        outRoot.generation  = pending.entries[0].child.generation;
-        outRoot.level       = pending.header.level - 1U;
-        outRoot.rootDigest  = pending.entries[0].child.digest;
+        if (!retireOld()) {
+            rollbackNew();
+            return TreeStatus::OutOfSpace;
+        }
+        const BTreeChildPtr& ch = pending.entries[0].child;
+        outRoot = { priorRoot.subvolumeId, ch.blockIdx, ch.generation, pending.header.level - 1U, ch.digest };
         return TreeStatus::Ok;
     }
     BTreeChildPtr rootPtr { };
@@ -742,12 +780,11 @@ struct ShadowMutationContext {
         rollbackNew();
         return rc;
     }
-    retireOld();
-    outRoot.subvolumeId = priorRoot.subvolumeId;
-    outRoot.blockIdx    = rootPtr.blockIdx;
-    outRoot.generation  = rootPtr.generation;
-    outRoot.level       = pending.header.level;
-    outRoot.rootDigest  = rootPtr.digest;
+    if (!retireOld()) {
+        rollbackNew();
+        return TreeStatus::OutOfSpace;
+    }
+    outRoot = { priorRoot.subvolumeId, rootPtr.blockIdx, rootPtr.generation, pending.header.level, rootPtr.digest };
     return TreeStatus::Ok;
 }
 

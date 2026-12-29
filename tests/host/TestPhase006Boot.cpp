@@ -485,17 +485,19 @@ TEST(Phase006Integration, SuperblockRootDegradedRaid1LoadAndVerifiedBootSelectio
     ironduke::cow::BTreeNode rootNode { };
     rootNode.header.subvolumeId  = 1ULL;
     rootNode.header.nodeBlockIdx = 20ULL;
-    rootNode.header.generation   = 7ULL;
+    rootNode.header.generation   = 5ULL;
     rootNode.header.level        = 0U;
     rootNode.header.entryCount   = 0U;
     BlockBuffer rootWire { };
-    ASSERT_TRUE(ironduke::cow::encodeNode(rootNode, rootWire));
+    Digest256 rootDig { };
+    ASSERT_TRUE(ironduke::cow::encodeNode(rootNode, rootWire, &rootDig));
     std::memcpy(diskA.data.data() + (20U * 4096U), rootWire.bytes, 4096U);
 
     ironduke::disk::SuperblockHeader sb { };
     sb.generation        = 5ULL;
     sb.totalBlocks       = 256ULL;
     sb.subvolumeTreeRoot = 20ULL;
+    std::memcpy(sb.subvolumeTreeRootDigest, rootDig.bytes, sizeof(rootDig.bytes));
     BlockBuffer sbWire { };
     ASSERT_TRUE(ironduke::disk::encodeSuperblock(sb, sbWire));
     const uint32_t slot = ironduke::disk::slotForGeneration(sb.generation);
@@ -510,7 +512,7 @@ TEST(Phase006Integration, SuperblockRootDegradedRaid1LoadAndVerifiedBootSelectio
     ASSERT_EQ(ironduke::boot::resolveBootSuperblockAndRoot(diskA, m4k, outSb, outTree), BootLoadStatus::Ok);
     EXPECT_EQ(outSb.generation, 5ULL);
     EXPECT_EQ(outTree.blockIdx, 20ULL);
-    EXPECT_EQ(outTree.generation, 7ULL);
+    EXPECT_EQ(outTree.generation, 5ULL);
 
     // 2. Degraded RAID-1 multi-block kernel.elf load succeeds with 1 bit-rotted member.
     std::vector<uint8_t> kernel(6000U, 0x5CU);
@@ -543,11 +545,12 @@ TEST(Phase006Integration, SuperblockRootDegradedRaid1LoadAndVerifiedBootSelectio
 
     // 3. selectVerifiedBootSubvolume falls back from corrupt trial to healthy active kernel.
     SubvolumeRootTree tree { };
-    SubvolumeRootEntry trialEntry { SubvolumeId { 2ULL }, 20ULL, 8ULL, { }, false, true };
-    SubvolumeRootEntry activeEntry { SubvolumeId { 1ULL }, 20ULL, 7ULL, { }, false, true };
+    SubvolumeRootEntry trialEntry { SubvolumeId { 2ULL }, 20ULL, 8ULL, rootDig, false, true };
+    SubvolumeRootEntry activeEntry { SubvolumeId { 1ULL }, 20ULL, 5ULL, rootDig, false, true };
     ASSERT_EQ(upsertRoot(tree, trialEntry), SubvolumeStatus::Ok);
     ASSERT_EQ(upsertRoot(tree, activeEntry), SubvolumeStatus::Ok);
     BootArtefactSpec badSpec = spec;
+    badSpec.subvolumeId      = 2ULL;
     badSpec.expectedImageDigest.bytes[0] ^= 0xFFU;
     std::vector<uint8_t> trialOut(kernel.size(), 0U);
     std::vector<uint8_t> activeOut(kernel.size(), 0U);
@@ -563,6 +566,84 @@ TEST(Phase006Integration, SuperblockRootDegradedRaid1LoadAndVerifiedBootSelectio
     EXPECT_EQ(sel.chosenRole, BootSlotRole::Active);
     EXPECT_EQ(sel.subvolumeId.value, 1ULL);
     EXPECT_FALSE(pins.trialArmed);
+}
+
+TEST(Phase006Security, AuditForgedRootSpoofedSubvolAndRotatedRaidZ1)
+{
+    const FirmwareMediaDescriptor m4k { 4096U, 0ULL, 255ULL, true };
+    MockFirmwareDisk disk { 4096U, true, false, std::vector<uint8_t>(256U * 4096U, 0U) };
+
+    // Forged root with mismatched nodeBlockIdx must fail MerkleMismatch.
+    ironduke::cow::BTreeNode forged { };
+    forged.header.subvolumeId  = 1ULL;
+    forged.header.nodeBlockIdx = 99ULL;
+    forged.header.generation   = 1ULL;
+    BlockBuffer forgedWire { };
+    Digest256 forgedDig { };
+    ASSERT_TRUE(ironduke::cow::encodeNode(forged, forgedWire, &forgedDig));
+    std::memcpy(disk.data.data() + (18U * 4096U), forgedWire.bytes, 4096U);
+    ironduke::disk::SuperblockHeader sb { };
+    sb.generation        = 1ULL;
+    sb.totalBlocks       = 256ULL;
+    sb.subvolumeTreeRoot = 18ULL;
+    std::memcpy(sb.subvolumeTreeRootDigest, forgedDig.bytes, 32U);
+    BlockBuffer sbWire { };
+    ASSERT_TRUE(ironduke::disk::encodeSuperblock(sb, sbWire));
+    ironduke::disk::BlockIndex sbBlk { };
+    ASSERT_TRUE(ironduke::disk::slotBlockIndex(ironduke::disk::VolumeGeometry { 256ULL }, 1U, sbBlk));
+    std::memcpy(disk.data.data() + (sbBlk.value * 4096U), sbWire.bytes, 4096U);
+    ironduke::disk::SuperblockHeader outSb { };
+    ironduke::cow::ShadowTreeRoot outTree { };
+    EXPECT_EQ(ironduke::boot::resolveBootSuperblockAndRoot(disk, m4k, outSb, outTree), BootLoadStatus::MerkleMismatch);
+
+    // Valid nodeBlockIdx with tampered superblock root digest must fail MerkleMismatch.
+    ironduke::cow::BTreeNode goodRoot { };
+    goodRoot.header.subvolumeId  = 1ULL;
+    goodRoot.header.nodeBlockIdx = 18ULL;
+    goodRoot.header.generation   = 1ULL;
+    BlockBuffer goodWire { };
+    Digest256 goodDig { };
+    ASSERT_TRUE(ironduke::cow::encodeNode(goodRoot, goodWire, &goodDig));
+    std::memcpy(disk.data.data() + (18U * 4096U), goodWire.bytes, 4096U);
+    goodDig.bytes[0] = static_cast<uint8_t>(goodDig.bytes[0] ^ 0xFFU);
+    std::memcpy(sb.subvolumeTreeRootDigest, goodDig.bytes, 32U);
+    ASSERT_TRUE(ironduke::disk::encodeSuperblock(sb, sbWire));
+    std::memcpy(disk.data.data() + (sbBlk.value * 4096U), sbWire.bytes, 4096U);
+    EXPECT_EQ(ironduke::boot::resolveBootSuperblockAndRoot(disk, m4k, outSb, outTree), BootLoadStatus::MerkleMismatch);
+
+    // Rotated RAID-Z1 stripeIndex=1 written by raid::writeFullStripe must read cleanly via boot adapter.
+    BlockBuffer d0 { };
+    BlockBuffer d1 { };
+    d0.bytes[0]                 = 0x11U;
+    d1.bytes[0]                 = 0x22U;
+    const BlockBuffer* plain[2] = { &d0, &d1 };
+    BlockBuffer mBuf[3] { };
+    ironduke::raid::RaidZStripe z { };
+    z.profile     = ironduke::raid::RaidProfile::RaidZ1;
+    z.memberCount = 3U;
+    z.stripeIndex = 1ULL;
+    for (size_t m = 0U; m < 3U; ++m) {
+        z.memberBuffers[m] = &mBuf[m];
+        z.memberOnline[m]  = true;
+    }
+    ASSERT_EQ(ironduke::raid::writeFullStripe(z, 1ULL, 1ULL, plain, 2U), ironduke::raid::RaidZStatus::Ok);
+    MockFirmwareDisk rDrv[3] = {
+        { 4096U, true, false, std::vector<uint8_t>(256U * 4096U, 0U) },
+        { 4096U, true, false, std::vector<uint8_t>(256U * 4096U, 0U) },
+        { 4096U, true, false, std::vector<uint8_t>(256U * 4096U, 0U) },
+    };
+    for (size_t m = 0U; m < 3U; ++m) {
+        std::memcpy(rDrv[m].data.data(), mBuf[m].bytes, 4096U);
+    }
+    const MockFirmwareDisk* readers[3] = { &rDrv[0], &rDrv[1], &rDrv[2] };
+    ironduke::boot::RaidZ1ReadRequest req { };
+    req.fsBlockIdx      = 0ULL;
+    req.targetDataShard = 0U;
+    req.expectedDigest  = hashBlock(d0);
+    req.stripeIndex     = 1ULL;
+    BlockBuffer out { };
+    ASSERT_EQ(readRaidZ1StripeDataBlock(readers, m4k, req, out), UefiReadStatus::Ok);
+    EXPECT_EQ(out.bytes[0], 0x11U);
 }
 
 } // namespace

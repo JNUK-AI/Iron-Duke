@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-013",
+  "project": "ironduke",
+  "observed_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
+  "vanguard_revision": "c5b245dcfed2835d2a05f7f7e288559cf1de5c73",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "VdevPoolTopology::assemblePool filters stale lower-generation labels before checking slot collisions or latching pool geometry/profiles, producing permutation-invariant assembly.",
+  "actual_behaviour": "assemblePool checks seenSlot[cur.memberSlot] and latches expectedMembers/profiles from discovered[0] before filtering cur.labelGeneration < maxGen, rejecting a healthy 3-drive gen-2 RAID-Z1 pool with DuplicateOrStaleSlot (5) when a retired gen-1 drive remains visible.",
+  "reproduction": "Call assemblePool with 3 gen-2 RAID-Z1 labels (slots 0, 1, 2) plus 1 retired gen-1 label on slot 2 (returns DuplicateOrStaleSlot=5).",
+  "severity": "high",
+  "violated_obligation": "REQ-ID-012-01",
+  "primary_cause": "ESC-PROOF",
+  "secondary_causes": [
+    "ESC-TEST"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase003Raid.cpp",
+  "evidence_refs": [
+    "include/ironduke/raid/VdevPoolTopology.hpp",
+    "verification/smt/REQ-ID-012-01.py"
+  ],
+  "prevention_proposal": "Perform maxGen discovery and stale-label eviction in pass 1 prior to slot uniqueness and profile validation, and prove permutation invariance in REQ-ID-012-01.py.",
+  "previous_state": "validated",
+  "recurrence_detected": false,
+  "closure_evidence": {
+    "remediation_summary": "Refactored VdevPoolTopology::assemblePool into two passes filtering stale lower-generation labels before slot uniqueness and profile latching; fixed REQ-ID-012-01.py.",
+    "prevention_gate": "raid_skip_stale_gen_filter strict mutant killed in resilience_audit_mutation; FuzzRaidStatefulDiff exercises stale-gen assembly.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 """Verify Cauchy GF(256) shard bounds and Reed-Solomon erasure recovery limits."""
 
-from z3 import And, BitVecVal, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, BitVecVal, Implies, Int, Not, Or, Solver, sat, unsat
 
 # ParityStatus enum coverage:
 PARITY_OK = 0
@@ -8,7 +8,6 @@ PARITY_INVALID_CONFIG = 1
 PARITY_NULL_SHARD = 2
 PARITY_TOO_MANY_ERASURES = 3
 PARITY_SINGULAR_MATRIX = 4
-PARITY_STATUSES = ("Ok", "InvalidConfig", "NullShard", "TooManyErasures", "SingularMatrix")
 
 data_shards = Int("data_shards")
 parity_shards = Int("parity_shards")
@@ -25,7 +24,9 @@ cauchy_checks = [
 row_distinct = [BitVecVal(a, 8) != BitVecVal(b, 8) for a in range(3) for b in range(a + 1, 3)]
 col_distinct = [BitVecVal(16 + a, 8) != BitVecVal(16 + b, 8) for a in range(15) for b in range(a + 1, 15)]
 
+parity_status = Int("parity_status")
 domain = And(
+    Or(parity_status == 0, parity_status == 1, parity_status == 2, parity_status == 3, parity_status == 4),
     erased_data >= 0,
     erased_parity >= 0,
     Implies(

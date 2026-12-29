@@ -329,4 +329,32 @@ template <size_t Capacity>
     return unpinned;
 }
 
+/// @brief Unpin and evict an uncommitted dirty block belonging to an aborted batch.
+/// @satisfies REQ-ID-003-09
+/// @tparam Capacity Cache slot capacity.
+/// @param cache Block cache updated in place.
+/// @param blockIdx Logical block index aborted before checkpoint commit.
+/// @return True when an uncommitted dirty-pinned slot was evicted.
+template <size_t Capacity>
+constexpr bool invalidateUncommittedBlock(ArcBlockCache<Capacity>& cache, uint64_t blockIdx) noexcept
+{
+    const size_t slot = findCacheSlot(cache, blockIdx);
+    if ((slot == Capacity) || !cache.entries[slot].dirtyPinned) {
+        return false;
+    }
+    cache.entries[slot].valid       = false;
+    cache.entries[slot].dirtyPinned = false;
+    cache.entries[slot].frequent    = false;
+    cache.entries[slot].accessCount = 0U;
+    cache.entries[slot].blockIdx    = 0ULL;
+    cache.entries[slot].generation  = 0ULL;
+    if (cache.validCount > 0U) {
+        --cache.validCount;
+    }
+    if (cache.pinnedCount > 0U) {
+        --cache.pinnedCount;
+    }
+    return true;
+}
+
 } // namespace ironduke::cow

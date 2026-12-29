@@ -88,6 +88,44 @@ template <BlockDevice Dev>
     return CommitStatus::Ok;
 }
 
+/// @brief Validated superblock ring slot, block index, and encoded wire buffer.
+/// @satisfies REQ-ID-001-06
+struct PreparedSuperblock {
+    /// @brief Target superblock ring slot index.
+    uint32_t slot { 0U };
+    /// @brief Target logical block index in the superblock ring.
+    BlockIndex block { };
+    /// @brief Encoded `4096 B` superblock wire buffer.
+    BlockBuffer wire { };
+};
+
+/// @brief Validate and encode a checkpoint superblock header for the next rotating ring slot.
+/// @satisfies REQ-ID-001-06
+/// @param volGeom Derived volume geometry describing total blocks and ring layout.
+/// @param previousGeneration Last committed generation number (`0` for initial format).
+/// @param nextHeader New superblock header with strictly higher generation.
+/// @param out Output prepared slot, block index, and encoded wire buffer.
+/// @return `true` when header fields, generation, slot rotation, and encoding succeed.
+[[nodiscard]] constexpr bool prepareCheckpointSuperblock(const VolumeGeometry& volGeom, uint64_t previousGeneration,
+    const SuperblockHeader& nextHeader, PreparedSuperblock& out) noexcept
+{
+    const uint32_t slot = slotForGeneration(nextHeader.generation);
+    const bool badSlot  = (previousGeneration > 0ULL) && (slot != nextSlotIndex(slotForGeneration(previousGeneration)));
+    if (!validateSuperblockFields(nextHeader) || (nextHeader.totalBlocks != volGeom.totalBlocks)
+        || (nextHeader.generation <= previousGeneration) || badSlot) {
+        return false;
+    }
+    BlockIndex sbBlock { };
+    BlockBuffer sbWire { };
+    if (!slotBlockIndex(volGeom, slot, sbBlock) || !encodeSuperblock(nextHeader, sbWire)) {
+        return false;
+    }
+    out.slot  = slot;
+    out.block = sbBlock;
+    out.wire  = sbWire;
+    return true;
+}
+
 /// @brief Execute a two-barrier crash-atomic checkpoint commit onto the rotating ring.
 /// @satisfies REQ-ID-001-06
 /// @tparam Dev Block device adapter satisfying `BlockDevice`.
@@ -107,19 +145,13 @@ template <BlockDevice Dev>
     if (deriveVolumeGeometry(devGeom, volGeom) != DeviceStatus::Ok) {
         return outcome;
     }
-    const uint32_t slot = slotForGeneration(nextHeader.generation);
-    const bool badSlot  = (previousGeneration > 0ULL) && (slot != nextSlotIndex(slotForGeneration(previousGeneration)));
-    const bool badHdr   = !validateSuperblockFields(nextHeader) || (nextHeader.totalBlocks != volGeom.totalBlocks)
-        || (nextHeader.generation <= previousGeneration) || badSlot;
-    BlockIndex sbBlock { };
-    BlockBuffer sbWire { };
-    static_cast<void>(slotBlockIndex(volGeom, slot, sbBlock)); // clean-allow: MISRA-M23-039
-    if (badHdr || !encodeSuperblock(nextHeader, sbWire)) {
+    PreparedSuperblock prepared { };
+    if (!prepareCheckpointSuperblock(volGeom, previousGeneration, nextHeader, prepared)) {
         outcome.status = CommitStatus::InvalidSuperblock;
         return outcome;
     }
-    outcome.targetSlot          = slot;
-    outcome.targetBlock         = sbBlock;
+    outcome.targetSlot          = prepared.slot;
+    outcome.targetBlock         = prepared.block;
     const CommitStatus shadowRc = writeShadowBatch(dev, volGeom, writes, writeCount);
     if (shadowRc != CommitStatus::Ok) {
         outcome.status = shadowRc;
@@ -130,7 +162,7 @@ template <BlockDevice Dev>
         return outcome;
     }
     outcome.flushesCompleted = 1U;
-    if (writeBlock(dev, sbBlock, sbWire) != TransferStatus::Ok) {
+    if (writeBlock(dev, prepared.block, prepared.wire) != TransferStatus::Ok) {
         outcome.status = CommitStatus::SuperblockWriteFailed;
         return outcome;
     }

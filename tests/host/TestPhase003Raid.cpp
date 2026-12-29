@@ -727,4 +727,35 @@ TEST(Phase003Integration, DeviceMirrorRoutingSplitPolicyStaleRaidZ1AndBitmapResi
     EXPECT_EQ(rep.allocatedStripesRebuilt, 1U);
 }
 
+TEST(Phase003Integration, PoolAssemblyFiltersStaleGenerationBeforeSlotCheck)
+{
+    auto mkLbl = [](uint8_t slot, uint8_t mByte, uint64_t gen, RaidProfile prof) {
+        VdevUuidLabel lbl { };
+        lbl.poolUuid.bytes[0]   = 0xAAU;
+        lbl.memberUuid.bytes[0] = mByte;
+        lbl.labelGeneration     = gen;
+        lbl.memberBlocks        = 256ULL;
+        lbl.memberSlot          = slot;
+        lbl.expectedMembers     = 3U;
+        lbl.metadataProfile     = prof;
+        lbl.dataProfile         = prof;
+        BlockBuffer blk { };
+        EXPECT_TRUE(encodeVdevLabel(lbl, blk));
+        VdevUuidLabel out { };
+        EXPECT_TRUE(decodeVdevLabel(blk, out));
+        return out;
+    };
+    const VdevUuidLabel drives[4] = {
+        mkLbl(2U, 9U, 1ULL, RaidProfile::RaidZ1),
+        mkLbl(0U, 1U, 2ULL, RaidProfile::RaidZ1),
+        mkLbl(1U, 2U, 2ULL, RaidProfile::RaidZ1),
+        mkLbl(2U, 3U, 2ULL, RaidProfile::RaidZ1),
+    };
+    PoolTopology topo { };
+    ASSERT_EQ(assemblePool(drives, 4U, topo), TopologyStatus::Ok);
+    EXPECT_EQ(topo.activeGeneration, 2ULL);
+    EXPECT_EQ(topo.boundMembers, 3U);
+    EXPECT_EQ(topo.staleMembers, 1U);
+}
+
 } // namespace

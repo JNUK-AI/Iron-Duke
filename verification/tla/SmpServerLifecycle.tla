@@ -12,13 +12,13 @@ VARIABLES
     flushing,
     mounted,
     gen,
-    lastStatus
+    lastStatus,
+    activeRank
 
-\* LockRank domain: None, ReadShared, CommitExclusive, CheckpointFlush
-\* DispatchStatus domain: Ok, InvalidArgs, LockOrderViolation, Busy, NotMounted
+LockRanks == {"None", "ReadShared", "CommitExclusive", "CheckpointFlush"}
 DispatchStatuses == {"Ok", "InvalidArgs", "LockOrderViolation", "Busy", "NotMounted"}
 
-vars == <<readers, writer, flushing, mounted, gen, lastStatus>>
+vars == <<readers, writer, flushing, mounted, gen, lastStatus, activeRank>>
 
 Init ==
     /\ readers = 0
@@ -27,6 +27,7 @@ Init ==
     /\ mounted = TRUE
     /\ gen = 1
     /\ lastStatus = "Ok"
+    /\ activeRank = "None"
 
 StartRead ==
     /\ mounted
@@ -35,12 +36,14 @@ StartRead ==
     /\ readers < Workers
     /\ readers' = readers + 1
     /\ lastStatus' = "Ok"
+    /\ activeRank' = "ReadShared"
     /\ UNCHANGED <<writer, flushing, mounted, gen>>
 
 FinishRead ==
     /\ readers > 0
     /\ readers' = readers - 1
     /\ lastStatus' = "Ok"
+    /\ activeRank' = IF readers = 1 THEN "None" ELSE "ReadShared"
     /\ UNCHANGED <<writer, flushing, mounted, gen>>
 
 StartCommit ==
@@ -51,6 +54,7 @@ StartCommit ==
     /\ gen < MaxGen
     /\ writer' = TRUE
     /\ lastStatus' = "Ok"
+    /\ activeRank' = "CommitExclusive"
     /\ UNCHANGED <<readers, flushing, mounted, gen>>
 
 StartCheckpointFlush ==
@@ -60,12 +64,14 @@ StartCheckpointFlush ==
     /\ readers = 0
     /\ flushing' = TRUE
     /\ lastStatus' = "Ok"
+    /\ activeRank' = "CheckpointFlush"
     /\ UNCHANGED <<readers, writer, mounted, gen>>
 
 FinishCheckpointFlush ==
     /\ flushing
     /\ flushing' = FALSE
     /\ lastStatus' = "Ok"
+    /\ activeRank' = "CommitExclusive"
     /\ UNCHANGED <<readers, writer, mounted, gen>>
 
 FinishCommit ==
@@ -74,18 +80,19 @@ FinishCommit ==
     /\ writer' = FALSE
     /\ gen' = gen + 1
     /\ lastStatus' = "Ok"
+    /\ activeRank' = "None"
     /\ UNCHANGED <<readers, flushing, mounted>>
 
 RejectUnmounted ==
     /\ ~mounted
     /\ lastStatus' = "NotMounted"
-    /\ UNCHANGED <<readers, writer, flushing, mounted, gen>>
+    /\ UNCHANGED <<readers, writer, flushing, mounted, gen, activeRank>>
 
 RejectBusy ==
     /\ mounted
     /\ (writer \/ flushing)
     /\ lastStatus' = "Busy"
-    /\ UNCHANGED <<readers, writer, flushing, mounted, gen>>
+    /\ UNCHANGED <<readers, writer, flushing, mounted, gen, activeRank>>
 
 ShutdownOrCrash ==
     /\ mounted
@@ -94,12 +101,14 @@ ShutdownOrCrash ==
     /\ readers = 0
     /\ mounted' = FALSE
     /\ lastStatus' = "Ok"
+    /\ activeRank' = "None"
     /\ UNCHANGED <<readers, writer, flushing, gen>>
 
 RestartRecover ==
     /\ ~mounted
     /\ mounted' = TRUE
     /\ lastStatus' = "Ok"
+    /\ activeRank' = "None"
     /\ UNCHANGED <<readers, writer, flushing, gen>>
 
 Next ==
@@ -123,6 +132,7 @@ TypeOK ==
     /\ mounted \in BOOLEAN
     /\ gen \in 1..MaxGen
     /\ lastStatus \in DispatchStatuses
+    /\ activeRank \in LockRanks
 
 ReadWriteExclusive ==
     (writer \/ flushing) => (readers = 0)

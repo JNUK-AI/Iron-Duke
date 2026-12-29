@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ironduke/disk/BlockDeviceContract.hpp"
+#include "ironduke/disk/SectorTransport.hpp"
+#include "ironduke/disk/SuperblockRing.hpp"
 #include "ironduke/security/Blake3Hasher.hpp"
 #include "ironduke/security/MerkleVerifier.hpp"
 #include "ironduke/security/ReedSolomonParity.hpp"
@@ -166,10 +168,10 @@ struct ScrubStripeDescriptor {
             }
         }
     }
-    uint8_t remData   = 0U;
-    uint8_t remParity = 0U;
-    static_cast<void>(inspectStripeIntegrity(stripe, remData, remParity)); // clean-allow: MISRA-M23-039
-    if ((remData != 0U) || (remParity != 0U)) {
+    uint8_t remData            = 0U;
+    uint8_t remParity          = 0U;
+    const size_t verifiedAfter = inspectStripeIntegrity(stripe, remData, remParity);
+    if ((verifiedAfter == 0U) || (remData != 0U) || (remParity != 0U)) {
         outHealedBlocks = 0U;
         return ParityStatus::TooManyErasures;
     }
@@ -244,6 +246,29 @@ inline void scrubSingleStripe(ScrubStripeDescriptor& stripe, ScrubBatchReport& r
     return outReport.outcome;
 }
 
+/// @brief Return true when every data and parity physical block lies outside protected metadata regions.
+/// @satisfies REQ-ID-002-08
+/// @param geom Validated volume geometry guarding boot pad and superblock ring slots.
+/// @param st Candidate stripe descriptor holding physical block addresses.
+/// @return True when every shard block index is valid and unprotected.
+[[nodiscard]] constexpr bool areStripePhysicalBlocksWritable(
+    const disk::VolumeGeometry& geom, const ScrubStripeDescriptor& st) noexcept
+{
+    for (size_t d = 0U; d < st.parityConfig.dataShards; ++d) {
+        const disk::BlockIndex idx { st.dataPhysicalBlocks[d] };
+        if (!disk::validateBlockIndex(geom, idx) || disk::isMetadataProtectedBlock(geom, idx)) {
+            return false;
+        }
+    }
+    for (size_t p = 0U; p < st.parityConfig.parityShards; ++p) {
+        const disk::BlockIndex idx { st.parityPhysicalBlocks[p] };
+        if (!disk::validateBlockIndex(geom, idx) || disk::isMetadataProtectedBlock(geom, idx)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// @brief Scrub a batch of stripes and persist healed shards onto `dev`.
 /// @satisfies REQ-ID-002-07
 /// @tparam Dev Block device adapter satisfying `disk::BlockDevice`.
@@ -258,9 +283,18 @@ template <disk::BlockDevice Dev>
     Dev& dev, ScrubStripeDescriptor* stripes, size_t stripeCount, ScrubBatchReport& outReport) noexcept
 {
     outReport = ScrubBatchReport { };
-    if ((stripes == nullptr) || (stripeCount == 0U) || (stripeCount > kMaxScrubBatchStripes) || !dev.isInitialised()) {
+    const disk::DeviceGeometry devGeom { dev.sectorCount(), dev.sectorBytes(), dev.isInitialised() };
+    disk::VolumeGeometry volGeom { };
+    if ((stripes == nullptr) || (stripeCount == 0U) || (stripeCount > kMaxScrubBatchStripes)
+        || (disk::deriveVolumeGeometry(devGeom, volGeom) != disk::DeviceStatus::Ok)) {
         outReport.outcome = ScrubOutcome::InvalidBatch;
         return ScrubOutcome::InvalidBatch;
+    }
+    for (size_t i = 0U; i < stripeCount; ++i) {
+        if (!validateParityConfig(stripes[i].parityConfig) || !areStripePhysicalBlocksWritable(volGeom, stripes[i])) {
+            outReport.outcome = ScrubOutcome::InvalidBatch;
+            return ScrubOutcome::InvalidBatch;
+        }
     }
     for (size_t i = 0U; i < stripeCount; ++i) {
         ScrubStripeDescriptor& st = stripes[i];

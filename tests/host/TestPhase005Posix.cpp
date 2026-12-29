@@ -2103,4 +2103,36 @@ TEST(Phase005Fault, EscapeRemediationPathDirOrphanTruncateAndReflink)
     }
 }
 
+TEST(Phase005Security, TrailingSlashSymlinkPortalAndOrphanRenameRejected)
+{
+    auto view                     = std::make_unique<PathNamespaceView>();
+    view->chrootInode             = { 1ULL };
+    view->rootSubvolumeId         = 1ULL;
+    view->dirCount                = 1U;
+    view->directories[0].dirInode = { 1ULL };
+    ASSERT_EQ(insertDirEntry(view->directories[0], "file.txt", 8U, { 2ULL }, PosixNodeKind::Regular), DirStatus::Ok);
+    ASSERT_EQ(insertDirEntry(view->directories[0], "sym", 3U, { 3ULL }, PosixNodeKind::Symlink), DirStatus::Ok);
+    view->symlinkCount             = 1U;
+    view->symlinks[0].active       = true;
+    view->symlinks[0].symlinkInode = { 3ULL };
+    std::memcpy(view->symlinks[0].target, "file.txt", 8U);
+    view->symlinks[0].targetLen = 8U;
+    ResolvedPath res { };
+    EXPECT_EQ(resolvePath(*view, "/sym/", 5U, res), PathStatus::NotDirectory);
+
+    auto ns = std::make_unique<MutableNamespace>();
+    initRootNamespace(*ns, 1ULL);
+    InodeId oDir { };
+    InodeId live { };
+    ASSERT_EQ(createNode(*ns, { 1ULL }, "odir", 4U, PosixNodeKind::Directory, oDir), MutationStatus::Ok);
+    ASSERT_EQ(createNode(*ns, { 1ULL }, "live", 4U, PosixNodeKind::Regular, live), MutationStatus::Ok);
+    const size_t oSlot                = findInodeSlot(*ns, oDir);
+    ns->inodes[oSlot].openDescriptors = 1U;
+    ASSERT_EQ(unlinkEntry(*ns, { 1ULL }, "odir", 4U), MutationStatus::Ok);
+    EXPECT_EQ(renameEntry(*ns, { 1ULL }, "live", oDir, "stranded"), MutationStatus::NotFound);
+    InodeId badKind { };
+    EXPECT_EQ(
+        createNode(*ns, { 1ULL }, "bad", 3U, static_cast<PosixNodeKind>(99U), badKind), MutationStatus::InvalidArgs);
+}
+
 } // namespace

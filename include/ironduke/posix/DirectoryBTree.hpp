@@ -232,6 +232,19 @@ struct DirectoryBTree {
             return (trc == cow::TreeStatus::CorruptNode) ? DirStatus::CorruptWire : DirStatus::DirectoryFull;
         }
         dir.btreeRoot = nextRoot;
+        for (size_t i = 0U; i < kMaxDirectoryEntries; ++i) {
+            if (!dir.entries[i].active) {
+                dir.entries[i].nameHash    = lo;
+                dir.entries[i].targetInode = target;
+                dir.entries[i].kind        = kind;
+                dir.entries[i].nameLength  = static_cast<uint8_t>(len);
+                dir.entries[i].active      = true;
+                for (size_t c = 0U; c < kMaxNameBytes + 1U; ++c) {
+                    dir.entries[i].name[c] = (c < len) ? name[c] : '\0';
+                }
+                break;
+            }
+        }
         ++dir.count;
         return DirStatus::Ok;
     }
@@ -341,6 +354,36 @@ struct DirectoryBTree {
     return DirStatus::NotFound;
 }
 
+/// @brief Clear the mirrored `entries[]` slot matching `name` and `nameHash`.
+/// @satisfies REQ-ID-004-10
+/// @param dir Directory index owning the mirrored entries table.
+/// @param name Target entry name bytes.
+/// @param len Byte length of `name`.
+/// @param nameHash Precomputed `64`-bit hash key for `name`.
+constexpr void clearMirroredDirEntry(DirectoryBTree& dir, const char* name, size_t len, uint64_t nameHash) noexcept
+{
+    for (size_t i = 0U; i < kMaxDirectoryEntries; ++i) {
+        if (!dir.entries[i].active || (static_cast<size_t>(dir.entries[i].nameLength) != len)
+            || (dir.entries[i].nameHash != nameHash)) {
+            continue;
+        }
+        bool same = true;
+        for (size_t c = 0U; c < len; ++c) {
+            if (dir.entries[i].name[c] != name[c]) {
+                same = false;
+                break;
+            }
+        }
+        if (same) {
+            dir.entries[i].active      = false;
+            dir.entries[i].nameHash    = 0ULL;
+            dir.entries[i].nameLength  = 0U;
+            dir.entries[i].targetInode = { 0ULL };
+            return;
+        }
+    }
+}
+
 /// @brief Remove a directory entry matching both hash key and full raw name bytes.
 /// @satisfies REQ-ID-004-02
 /// @param dir Directory index updated in place.
@@ -389,6 +432,7 @@ struct DirectoryBTree {
             *outRemoved = found;
         }
         dir.btreeRoot = nextRoot;
+        clearMirroredDirEntry(dir, name, len, lo);
         --dir.count;
         return DirStatus::Ok;
     }

@@ -363,4 +363,103 @@ TEST(Phase011Security, CheckpointFlushMutualExclusionAndFieldPreservation)
     EXPECT_EQ(rec.header.subvolumeTreeRoot, 21ULL);
 }
 
+TEST(Phase011Security, AuditReservedBytesBoundsAndBackendDispatch)
+{
+    Digest256 key { };
+    key.bytes[0] = 0x77U;
+    DecodedIpcRequest req { };
+    req.opcode  = IronDukeOp::StatNode;
+    req.pathLen = 2U;
+    std::memcpy(req.path, "/a", 2U);
+    auto frame = std::make_unique<SharedIpcFrame>();
+    ASSERT_EQ(encodeFrame(key, req, nullptr, *frame), FrameStatus::Ok);
+    frame->bytes[8168] = 0xDEU;
+    DecodedIpcRequest outReq { };
+    EXPECT_EQ(decodeFrame(key, *frame, outReq), FrameStatus::InvalidCredsTail);
+
+    MockBlkBackend mem(256ULL);
+    BlkIpcAdapter adapter = makeAdapter(mem, true);
+    uint8_t buf[512] { };
+    EXPECT_EQ(adapter.readSectors(999999ULL, 1U, buf, sizeof(buf)), 0U);
+    EXPECT_EQ(adapter.readSectors(0ULL, 0U, buf, sizeof(buf)), 0U);
+
+    SmpServerDispatcher disp { };
+    ironduke::ipc::ServerBackendContext backend { };
+    backend.blk = &adapter;
+    ironduke::workspace::SubvolumeManager mgr { };
+    backend.subvols = &mgr;
+    DecodedIpcRequest mReq { };
+    mReq.opcode = IronDukeOp::MountVolume;
+    ASSERT_EQ(ironduke::ipc::dispatchRequestWithBackend(disp, 0U, mReq, backend), DispatchStatus::Ok);
+    DecodedIpcRequest sReq { };
+    sReq.opcode   = IronDukeOp::CreateSubvolume;
+    sReq.tail.pid = 7U;
+    ASSERT_EQ(ironduke::ipc::dispatchRequestWithBackend(disp, 0U, sReq, backend), DispatchStatus::Ok);
+    size_t slot = 0U;
+    EXPECT_TRUE(ironduke::workspace::findSubvolumeSlot(mgr, { 7ULL }, slot));
+
+    // Cover remaining backend opcodes and error guards.
+    ServerLifecycle life { };
+    backend.lifecycle = &life;
+    ironduke::posix::MutableNamespace ns { };
+    backend.ns = &ns;
+    ironduke::cas::CasDeduplicator cas { };
+    backend.cas = &cas;
+    ironduke::meta::ProvenanceLedger ledger { };
+    backend.ledger = &ledger;
+    ironduke::meta::VectorSimilarityIndex vectors { };
+    backend.vectors = &vectors;
+    ironduke::cow::ShadowBlockStore store { };
+    ironduke::cow::ExtentAllocator alloc { };
+    ASSERT_EQ(ironduke::cow::initExtentAllocator(alloc, 128ULL, 1ULL), ironduke::cow::AllocStatus::Ok);
+    ironduke::cow::ShadowMutationContext cowCtx { &store, &alloc, 1ULL, 2ULL, nullptr, false };
+    backend.cowCtx = &cowCtx;
+    ironduke::workspace::SnapshotEngine snaps { };
+    backend.snapshots = &snaps;
+
+    DecodedIpcRequest badWorker { };
+    badWorker.opcode = IronDukeOp::StatNode;
+    EXPECT_EQ(dispatchRequestWithBackend(disp, kMaxWorkers, badWorker, backend), DispatchStatus::InvalidArgs);
+
+    const IronDukeOp opsToExercise[] = {
+        IronDukeOp::OpenNode,
+        IronDukeOp::ReadBytes,
+        IronDukeOp::WriteBytes,
+        IronDukeOp::CloseNode,
+        IronDukeOp::StatNode,
+        IronDukeOp::MutateNamespace,
+        IronDukeOp::ReflinkClone,
+        IronDukeOp::MapTensorWindow,
+        IronDukeOp::AppendProvenance,
+        IronDukeOp::QueryVectorTopK,
+    };
+    for (IronDukeOp op : opsToExercise) {
+        DecodedIpcRequest r { };
+        r.opcode = op;
+        EXPECT_EQ(dispatchRequestWithBackend(disp, 0U, r, backend), DispatchStatus::Ok);
+    }
+    DecodedIpcRequest snapReq { };
+    snapReq.opcode   = IronDukeOp::CaptureSnapshot;
+    snapReq.tail.pid = 7U;
+    snapReq.tail.tid = 8U;
+    EXPECT_EQ(dispatchRequestWithBackend(disp, 0U, snapReq, backend), DispatchStatus::Ok);
+    DecodedIpcRequest rbReq { };
+    rbReq.opcode   = IronDukeOp::RollbackSubvolume;
+    rbReq.tail.pid = 7U;
+    rbReq.tail.tid = 8U;
+    EXPECT_EQ(dispatchRequestWithBackend(disp, 0U, rbReq, backend), DispatchStatus::Ok);
+    DecodedIpcRequest scrubReq { };
+    scrubReq.opcode = IronDukeOp::ScrubBatch;
+    EXPECT_EQ(dispatchRequestWithBackend(disp, 0U, scrubReq, backend), DispatchStatus::InvalidArgs);
+    ironduke::security::ScrubStripeDescriptor scrubDesc { };
+    backend.scrubStripe = &scrubDesc;
+    EXPECT_EQ(dispatchRequestWithBackend(disp, 0U, scrubReq, backend), DispatchStatus::InvalidArgs);
+    DecodedIpcRequest stopReq { };
+    stopReq.opcode = IronDukeOp::Shutdown;
+    EXPECT_EQ(dispatchRequestWithBackend(disp, 0U, stopReq, backend), DispatchStatus::InvalidArgs);
+    backend.lifecycle = nullptr;
+    EXPECT_EQ(dispatchRequestWithBackend(disp, 0U, stopReq, backend), DispatchStatus::Ok);
+    EXPECT_FALSE(disp.volumeMounted);
+}
+
 } // namespace

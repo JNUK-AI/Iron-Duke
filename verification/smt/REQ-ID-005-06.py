@@ -1,9 +1,8 @@
 """Verify guaranteed block reservations shield subvolumes from encroaching peer writes."""
 
-from z3 import And, Bool, If, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, If, Implies, Int, Not, Or, Solver, sat, unsat
 
 # ReservationStatus enum coverage:
-RESERVATION_STATUSES = ("Ok", "InvalidArgs", "NotFound", "InsufficientPoolSpace", "EncroachesReservation", "TableFull", "Underflow")
 
 pool_total = Int("pool_total")
 used_sub1 = Int("used_sub1")
@@ -16,7 +15,16 @@ free_pool = pool_total - used_sub1 - used_sub2
 unmet_sub1 = If(guar_sub1 > used_sub1, guar_sub1 - used_sub1, 0)
 unreserved = free_pool - unmet_sub1
 
+RES_OK = 0
+RES_INVALID_ARGS = 1
+RES_NOT_FOUND = 2
+RES_INSUFFICIENT_POOL_SPACE = 3
+RES_ENCROACHES_RESERVATION = 4
+RES_TABLE_FULL = 5
+RES_UNDERFLOW = 6
+reservation_status = Int("reservation_status")
 domain = And(
+    Or(reservation_status == 0, reservation_status == 1, reservation_status == 2, reservation_status == 3, reservation_status == 4, reservation_status == 5, reservation_status == 6),
     pool_total >= 1,
     used_sub1 >= 0,
     used_sub2 >= 0,

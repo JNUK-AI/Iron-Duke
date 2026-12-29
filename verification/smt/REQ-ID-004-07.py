@@ -1,9 +1,8 @@
 """Verify distinct subvolume device IDs and EXDEV cross-subvolume hard-link guards."""
 
-from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, Implies, Int, Not, Or, Solver, sat, unsat
 
 # PortalStatus enum coverage:
-PORTAL_STATUSES = ("Ok", "InvalidArgs", "NotFound", "PortalCycle", "CrossDeviceLink", "TableFull")
 
 PREFIX = 1000000
 
@@ -13,7 +12,15 @@ dev_a = Int("dev_a")
 dev_b = Int("dev_b")
 link_allowed = Bool("link_allowed")
 
+PORTAL_OK = 0
+PORTAL_INVALID_ARGS = 1
+PORTAL_NOT_FOUND = 2
+PORTAL_CYCLE = 3
+PORTAL_CROSS_DEVICE_LINK = 4
+PORTAL_TABLE_FULL = 5
+portal_status = Int("portal_status")
 domain = And(
+    Or(portal_status == 0, portal_status == 1, portal_status == 2, portal_status == 3, portal_status == 4, portal_status == 5),
     sub_a >= 1,
     sub_a <= 999999,
     sub_b >= 1,

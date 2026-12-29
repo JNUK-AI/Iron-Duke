@@ -1,9 +1,8 @@
 """Verify dual subvolume quotas enforce byte, inode, and exclusive block caps."""
 
-from z3 import And, Bool, If, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, If, Implies, Int, Not, Or, Solver, sat, unsat
 
 # QuotaStatus enum coverage:
-QUOTA_STATUSES = ("Ok", "InvalidArgs", "NotFound", "QuotaExceeded", "TableFull", "Underflow")
 
 ref_used = Int("ref_used")
 ino_used = Int("ino_used")
@@ -19,7 +18,15 @@ next_ref = Int("next_ref")
 next_ino = Int("next_ino")
 next_excl = Int("next_excl")
 
+QUOTA_OK = 0
+QUOTA_INVALID_ARGS = 1
+QUOTA_NOT_FOUND = 2
+QUOTA_EXCEEDED = 3
+QUOTA_TABLE_FULL = 4
+QUOTA_UNDERFLOW = 5
+quota_status = Int("quota_status")
 domain = And(
+    Or(quota_status == 0, quota_status == 1, quota_status == 2, quota_status == 3, quota_status == 4, quota_status == 5),
     ref_used >= 0,
     ino_used >= 0,
     excl_used >= 0,

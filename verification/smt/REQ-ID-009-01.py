@@ -3,24 +3,6 @@
 from z3 import And, Bool, Implies, Int, Not, Or, Solver, sat, unsat
 
 # IronDukeOp enum coverage:
-IRONDUKE_OPS = (
-    "MountVolume",
-    "OpenNode",
-    "ReadBytes",
-    "WriteBytes",
-    "CloseNode",
-    "StatNode",
-    "MutateNamespace",
-    "CreateSubvolume",
-    "CaptureSnapshot",
-    "RollbackSubvolume",
-    "ReflinkClone",
-    "MapTensorWindow",
-    "AppendProvenance",
-    "QueryVectorTopK",
-    "ScrubBatch",
-    "Shutdown",
-)
 
 OP_MIN = 0x701
 OP_MAX = 0x7FF
@@ -30,7 +12,9 @@ OP_SHUTDOWN = 0x7FF
 opcode = Int("opcode")
 valid = Bool("valid")
 
+enum_op = Int("enum_op")
 domain = And(
+    Or(enum_op == 1793, enum_op == 1794, enum_op == 1795, enum_op == 1796, enum_op == 1797, enum_op == 1798, enum_op == 1799, enum_op == 1800, enum_op == 1801, enum_op == 1802, enum_op == 1803, enum_op == 1804, enum_op == 1805, enum_op == 1806, enum_op == 1807, enum_op == 2047),
     valid == Or(And(opcode >= OP_MIN, opcode <= OP_DATA_MAX), opcode == OP_SHUTDOWN),
 )
 

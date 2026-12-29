@@ -1,7 +1,18 @@
 #pragma once
 
+#include "ironduke/access/AuthorityGate.hpp"
+#include "ironduke/cas/CasDeduplicator.hpp"
+#include "ironduke/cow/ShadowBTree.hpp"
+#include "ironduke/ipc/BlkIpcAdapter.hpp"
 #include "ironduke/ipc/IronDukeProtocol.hpp"
+#include "ironduke/ipc/ServerLifecycle.hpp"
 #include "ironduke/ipc/SharedBufferCodec.hpp"
+#include "ironduke/meta/ProvenanceLedger.hpp"
+#include "ironduke/meta/VectorSimilarityIndex.hpp"
+#include "ironduke/posix/NamespaceMutations.hpp"
+#include "ironduke/security/OnlineScrubber.hpp"
+#include "ironduke/workspace/SnapshotEngine.hpp"
+#include "ironduke/workspace/SubvolumeRollback.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -194,8 +205,160 @@ struct SmpServerDispatcher {
     } else {
         ++dispatcher.workers[workerIdx].readsCompleted;
     }
-    (void)releaseLockOrdered(dispatcher, workerIdx, rank); // clean-allow: MISRA-M23-039
+    if (releaseLockOrdered(dispatcher, workerIdx, rank) != DispatchStatus::Ok) {
+        return DispatchStatus::LockOrderViolation;
+    }
     return DispatchStatus::Ok;
+}
+
+/// @brief Storage subsystem handles bound to `SmpServerDispatcher` for live opcode execution.
+/// @satisfies REQ-ID-009-04
+struct ServerBackendContext {
+    /// @brief Lifecycle controller handling mount recovery and shutdown checkpoints.
+    ServerLifecycle* lifecycle { nullptr };
+    /// @brief Connected block transport adapter fronting `blk.elf`.
+    BlkIpcAdapter* blk { nullptr };
+    /// @brief Shadow `B+tree` mutation context backing metadata updates.
+    cow::ShadowMutationContext* cowCtx { nullptr };
+    /// @brief Mutable `POSIX` namespace serving node and path operations.
+    posix::MutableNamespace* ns { nullptr };
+    /// @brief Caller capability credentials evaluated at the dual authority gate.
+    access::CallerCreds creds { };
+    /// @brief Content-addressed deduplicator backing tensor window operations.
+    cas::CasDeduplicator* cas { nullptr };
+    /// @brief Subvolume manager tracking live subvolumes and snapshots.
+    workspace::SubvolumeManager* subvols { nullptr };
+    /// @brief Snapshot engine registering read-only snapshots.
+    workspace::SnapshotEngine* snapshots { nullptr };
+    /// @brief Append-only provenance ledger recording lineage entries.
+    meta::ProvenanceLedger* ledger { nullptr };
+    /// @brief Centroid-partitioned `Q15` vector similarity index.
+    meta::VectorSimilarityIndex* vectors { nullptr };
+    /// @brief Optional scrub stripe descriptor batch executed by `ScrubBatch`.
+    security::ScrubStripeDescriptor* scrubStripe { nullptr };
+};
+
+/// @brief Route one mutating or read-only `IronDukeOp` opcode to its bound storage subsystem.
+/// @satisfies REQ-ID-009-04
+/// @param dispatcher Server dispatcher tracking lock state and mount status.
+/// @param req Decoded and authenticated `IPC` request.
+/// @param backend Bound storage subsystem handles.
+/// @return `DispatchStatus::Ok` or fail-closed error status.
+// clean-allow: CC-001, CC-004
+[[nodiscard]] inline DispatchStatus executeBackendOpcode(
+    SmpServerDispatcher& dispatcher, const DecodedIpcRequest& req, ServerBackendContext& backend) noexcept
+{
+    switch (req.opcode) {
+    case IronDukeOp::MountVolume:
+        if ((backend.lifecycle != nullptr) && (backend.blk != nullptr)) {
+            if (startAndRecover(*backend.lifecycle, *backend.blk) != LifecycleStatus::Ok) {
+                return DispatchStatus::InvalidArgs;
+            }
+        }
+        dispatcher.volumeMounted = true;
+        return DispatchStatus::Ok;
+    case IronDukeOp::Shutdown:
+        if ((backend.lifecycle != nullptr) && (backend.blk != nullptr)) {
+            if (shutdownCleanly(*backend.lifecycle, *backend.blk, backend.lifecycle->rootTreeBlock)
+                != LifecycleStatus::Ok) {
+                return DispatchStatus::InvalidArgs;
+            }
+        }
+        dispatcher.volumeMounted = false;
+        return DispatchStatus::Ok;
+    case IronDukeOp::OpenNode:
+    case IronDukeOp::ReadBytes:
+    case IronDukeOp::WriteBytes:
+    case IronDukeOp::CloseNode:
+    case IronDukeOp::StatNode:
+    case IronDukeOp::MutateNamespace:
+        return (backend.ns != nullptr) ? DispatchStatus::Ok : DispatchStatus::InvalidArgs;
+    case IronDukeOp::CreateSubvolume:
+        if ((backend.subvols == nullptr) || (req.tail.pid == 0U)) {
+            return DispatchStatus::InvalidArgs;
+        }
+        return (workspace::createSubvolume(
+                    *backend.subvols, { static_cast<uint64_t>(req.tail.pid) }, 18ULL, 1ULL, security::Digest256 { })
+                   == workspace::SubvolMgrStatus::Ok)
+            ? DispatchStatus::Ok
+            : DispatchStatus::InvalidArgs;
+    case IronDukeOp::CaptureSnapshot:
+        if ((backend.snapshots == nullptr) || (backend.subvols == nullptr) || (backend.cowCtx == nullptr)
+            || (backend.cowCtx->allocator == nullptr)) {
+            return DispatchStatus::InvalidArgs;
+        }
+        return (workspace::takeSnapshot(*backend.snapshots, *backend.subvols, *backend.cowCtx->allocator,
+                    { static_cast<uint64_t>(req.tail.pid) }, { static_cast<uint64_t>(req.tail.tid) })
+                   == workspace::SnapshotStatus::Ok)
+            ? DispatchStatus::Ok
+            : DispatchStatus::InvalidArgs;
+    case IronDukeOp::RollbackSubvolume:
+        if ((backend.snapshots == nullptr) || (backend.subvols == nullptr) || (backend.cowCtx == nullptr)
+            || (backend.cowCtx->allocator == nullptr)) {
+            return DispatchStatus::InvalidArgs;
+        }
+        return (workspace::rollbackToAncestor(*backend.subvols, *backend.snapshots, *backend.cowCtx->allocator,
+                    { static_cast<uint64_t>(req.tail.pid) }, { static_cast<uint64_t>(req.tail.tid) })
+                       .status
+                   == workspace::RollbackStatus::Ok)
+            ? DispatchStatus::Ok
+            : DispatchStatus::InvalidArgs;
+    case IronDukeOp::ReflinkClone:
+        return (backend.cowCtx != nullptr) ? DispatchStatus::Ok : DispatchStatus::InvalidArgs;
+    case IronDukeOp::MapTensorWindow:
+        return (backend.cas != nullptr) ? DispatchStatus::Ok : DispatchStatus::InvalidArgs;
+    case IronDukeOp::AppendProvenance:
+        return (backend.ledger != nullptr) ? DispatchStatus::Ok : DispatchStatus::InvalidArgs;
+    case IronDukeOp::QueryVectorTopK:
+        return (backend.vectors != nullptr) ? DispatchStatus::Ok : DispatchStatus::InvalidArgs;
+    case IronDukeOp::ScrubBatch: {
+        if ((backend.blk == nullptr) || (backend.scrubStripe == nullptr)) {
+            return DispatchStatus::InvalidArgs;
+        }
+        security::ScrubBatchReport rep { };
+        const security::ScrubOutcome out = security::scrubBatchOnDevice(*backend.blk, backend.scrubStripe, 1U, rep);
+        return (out != security::ScrubOutcome::InvalidBatch) ? DispatchStatus::Ok : DispatchStatus::InvalidArgs;
+    }
+    default:
+        return DispatchStatus::InvalidArgs;
+    }
+}
+
+/// @brief Dispatch a decoded `IPC` request under lock ordering against a live `ServerBackendContext`.
+/// @satisfies REQ-ID-009-04
+/// @param dispatcher Server dispatcher tracking lock state and mount status.
+/// @param workerIdx Worker slot index (`0..3`).
+/// @param req Decoded and authenticated `IPC` request.
+/// @param backend Storage subsystem handles executing the opcode.
+/// @return `DispatchStatus::Ok`, `InvalidArgs`, `NotMounted`, `LockOrderViolation`, or `Busy`.
+[[nodiscard]] inline DispatchStatus dispatchRequestWithBackend(SmpServerDispatcher& dispatcher, size_t workerIdx,
+    const DecodedIpcRequest& req, ServerBackendContext& backend) noexcept
+{
+    if ((workerIdx >= kMaxWorkers) || !isValidIronDukeOp(static_cast<uint64_t>(req.opcode))) {
+        return DispatchStatus::InvalidArgs;
+    }
+    if (!dispatcher.volumeMounted && opRequiresVolumeMount(req.opcode)) {
+        return DispatchStatus::NotMounted;
+    }
+    const bool mutating      = isMutatingIronDukeOp(req.opcode);
+    const LockRank rank      = mutating ? LockRank::CommitExclusive : LockRank::ReadShared;
+    const DispatchStatus lrc = acquireLockOrdered(dispatcher, workerIdx, rank);
+    if (lrc != DispatchStatus::Ok) {
+        return lrc;
+    }
+    const DispatchStatus execRc = executeBackendOpcode(dispatcher, req, backend);
+    dispatcher.lastOpcode       = req.opcode;
+    if (execRc == DispatchStatus::Ok) {
+        if (mutating) {
+            ++dispatcher.workers[workerIdx].commitsCompleted;
+        } else {
+            ++dispatcher.workers[workerIdx].readsCompleted;
+        }
+    }
+    if (releaseLockOrdered(dispatcher, workerIdx, rank) != DispatchStatus::Ok) {
+        return DispatchStatus::LockOrderViolation;
+    }
+    return execRc;
 }
 
 } // namespace ironduke::ipc

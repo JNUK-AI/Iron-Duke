@@ -17,9 +17,9 @@ VARIABLES
     clonePromoted,    \* True when clone detached its origin dependency
     branchActive,     \* True when an isolated agent branch is open
     branchBaseVer,    \* Base version recorded when the agent branch spawned
-    silentOverwrite   \* True when a conflicting merge altered base content
+    commitOutcome     \* Latest merge outcome token
 
-vars == <<baseVer, baseContent, snapExists, snapVer, snapContent, snapDeps, cloneExists, clonePromoted, branchActive, branchBaseVer, silentOverwrite>>
+vars == <<baseVer, baseContent, snapExists, snapVer, snapContent, snapDeps, cloneExists, clonePromoted, branchActive, branchBaseVer, commitOutcome>>
 
 Init ==
     /\ baseVer = 1
@@ -32,13 +32,13 @@ Init ==
     /\ clonePromoted = FALSE
     /\ branchActive = FALSE
     /\ branchBaseVer = 0
-    /\ silentOverwrite = FALSE
+    /\ commitOutcome = "idle"
 
 BaseWrite ==
     /\ baseVer < MaxGen
     /\ baseVer' = baseVer + 1
     /\ baseContent' = baseVer + 1
-    /\ UNCHANGED <<snapExists, snapVer, snapContent, snapDeps, cloneExists, clonePromoted, branchActive, branchBaseVer, silentOverwrite>>
+    /\ UNCHANGED <<snapExists, snapVer, snapContent, snapDeps, cloneExists, clonePromoted, branchActive, branchBaseVer, commitOutcome>>
 
 TakeSnapshot ==
     /\ ~snapExists
@@ -46,7 +46,7 @@ TakeSnapshot ==
     /\ snapVer' = baseVer
     /\ snapContent' = baseContent
     /\ snapDeps' = 0
-    /\ UNCHANGED <<baseVer, baseContent, cloneExists, clonePromoted, branchActive, branchBaseVer, silentOverwrite>>
+    /\ UNCHANGED <<baseVer, baseContent, cloneExists, clonePromoted, branchActive, branchBaseVer, commitOutcome>>
 
 CreateClone ==
     /\ snapExists
@@ -55,7 +55,7 @@ CreateClone ==
     /\ cloneExists' = TRUE
     /\ clonePromoted' = FALSE
     /\ snapDeps' = snapDeps + 1
-    /\ UNCHANGED <<baseVer, baseContent, snapExists, snapVer, snapContent, branchActive, branchBaseVer, silentOverwrite>>
+    /\ UNCHANGED <<baseVer, baseContent, snapExists, snapVer, snapContent, branchActive, branchBaseVer, commitOutcome>>
 
 PromoteClone ==
     /\ cloneExists
@@ -63,14 +63,14 @@ PromoteClone ==
     /\ snapDeps > 0
     /\ clonePromoted' = TRUE
     /\ snapDeps' = snapDeps - 1
-    /\ UNCHANGED <<baseVer, baseContent, snapExists, snapVer, snapContent, cloneExists, branchActive, branchBaseVer, silentOverwrite>>
+    /\ UNCHANGED <<baseVer, baseContent, snapExists, snapVer, snapContent, cloneExists, branchActive, branchBaseVer, commitOutcome>>
 
 DeleteClone ==
     /\ cloneExists
     /\ cloneExists' = FALSE
     /\ snapDeps' = IF ~clonePromoted /\ snapDeps > 0 THEN snapDeps - 1 ELSE snapDeps
     /\ clonePromoted' = FALSE
-    /\ UNCHANGED <<baseVer, baseContent, snapExists, snapVer, snapContent, branchActive, branchBaseVer, silentOverwrite>>
+    /\ UNCHANGED <<baseVer, baseContent, snapExists, snapVer, snapContent, branchActive, branchBaseVer, commitOutcome>>
 
 DeleteSnapshot ==
     /\ snapExists
@@ -78,14 +78,15 @@ DeleteSnapshot ==
     /\ snapExists' = FALSE
     /\ snapVer' = 0
     /\ snapContent' = 0
-    /\ UNCHANGED <<baseVer, baseContent, snapDeps, cloneExists, clonePromoted, branchActive, branchBaseVer, silentOverwrite>>
+    /\ UNCHANGED <<baseVer, baseContent, snapDeps, cloneExists, clonePromoted, branchActive, branchBaseVer, commitOutcome>>
 
 RollbackToSnapshot ==
     /\ snapExists
     /\ baseVer < MaxGen
     /\ baseVer' = baseVer + 1
     /\ baseContent' = snapContent
-    /\ UNCHANGED <<snapExists, snapVer, snapContent, snapDeps, cloneExists, clonePromoted, branchActive, branchBaseVer, silentOverwrite>>
+    /\ commitOutcome' = "idle"
+    /\ UNCHANGED <<snapExists, snapVer, snapContent, snapDeps, cloneExists, clonePromoted, branchActive, branchBaseVer>>
 
 SpawnBranch ==
     /\ snapExists
@@ -94,7 +95,8 @@ SpawnBranch ==
     /\ branchActive' = TRUE
     /\ branchBaseVer' = snapVer
     /\ snapDeps' = snapDeps + 1
-    /\ UNCHANGED <<baseVer, baseContent, snapExists, snapVer, snapContent, cloneExists, clonePromoted, silentOverwrite>>
+    /\ commitOutcome' = "idle"
+    /\ UNCHANGED <<baseVer, baseContent, snapExists, snapVer, snapContent, cloneExists, clonePromoted>>
 
 DiscardBranch ==
     /\ branchActive
@@ -102,7 +104,8 @@ DiscardBranch ==
     /\ branchActive' = FALSE
     /\ branchBaseVer' = 0
     /\ snapDeps' = snapDeps - 1
-    /\ UNCHANGED <<baseVer, baseContent, snapExists, snapVer, snapContent, cloneExists, clonePromoted, silentOverwrite>>
+    /\ commitOutcome' = "idle"
+    /\ UNCHANGED <<baseVer, baseContent, snapExists, snapVer, snapContent, cloneExists, clonePromoted>>
 
 CommitBranchClean ==
     /\ branchActive
@@ -114,14 +117,14 @@ CommitBranchClean ==
     /\ branchActive' = FALSE
     /\ branchBaseVer' = 0
     /\ snapDeps' = snapDeps - 1
-    /\ UNCHANGED <<snapExists, snapVer, snapContent, cloneExists, clonePromoted, silentOverwrite>>
+    /\ commitOutcome' = "committed"
+    /\ UNCHANGED <<snapExists, snapVer, snapContent, cloneExists, clonePromoted>>
 
 AttemptConflictCommit ==
     /\ branchActive
     /\ baseVer /= branchBaseVer
-    /\ baseContent' = baseContent
-    /\ silentOverwrite' = (baseContent' /= baseContent)
-    /\ UNCHANGED <<baseVer, snapExists, snapVer, snapContent, snapDeps, cloneExists, clonePromoted, branchActive, branchBaseVer>>
+    /\ commitOutcome' = "conflict_rejected"
+    /\ UNCHANGED <<baseVer, baseContent, snapExists, snapVer, snapContent, snapDeps, cloneExists, clonePromoted, branchActive, branchBaseVer>>
 
 Stutter == UNCHANGED vars
 
@@ -152,7 +155,7 @@ TypeOK ==
     /\ clonePromoted \in BOOLEAN
     /\ branchActive \in BOOLEAN
     /\ branchBaseVer \in 0..MaxGen
-    /\ silentOverwrite \in BOOLEAN
+    /\ commitOutcome \in {"idle", "committed", "conflict_rejected"}
 
 DependentClonesBlockSnapshotDelete ==
     (snapDeps > 0) => snapExists
@@ -161,6 +164,6 @@ FrozenSnapshotImmutable ==
     snapExists => (snapVer >= 1 /\ snapVer <= baseVer /\ snapContent >= 1)
 
 NoSilentOverwriteOnConflict ==
-    ~silentOverwrite
+    (commitOutcome = "conflict_rejected") => (branchActive /\ baseVer /= branchBaseVer)
 
 =============================================================================

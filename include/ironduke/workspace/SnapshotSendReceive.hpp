@@ -509,10 +509,29 @@ struct StreamReceiveContext {
         }
         while (allocExtCount > 0U) {
             --allocExtCount;
-            // clean-allow: MISRA-M23-039
-            static_cast<void>(cow::reclaimUncommittedExtent(*dstCtx.allocator, allocExts[allocExtCount]));
+            if (cow::reclaimUncommittedExtent(*dstCtx.allocator, allocExts[allocExtCount]) != cow::AllocStatus::Ok) {
+                break;
+            }
         }
         writtenRamCount = 0U;
+    };
+    cow::TransactionBatch treeBatch { };
+    const uint64_t batchPriorGen = (targetGen > 0ULL) ? (targetGen - 1ULL) : 0ULL;
+    if (cow::beginBatch(treeBatch, batchPriorGen, stagedRoot.blockIdx) != cow::BatchStatus::Ok) {
+        drainStaging();
+        return StreamStatus::TreeFailure;
+    }
+    cow::ShadowMutationContext stagedTreeCtx = dstCtx;
+    stagedTreeCtx.batch                      = &treeBatch;
+    stagedTreeCtx.retireReplacedNodes        = true;
+    auto abortAllTree                        = [&]() noexcept {
+        if (treeBatch.state == cow::BatchState::Active) {
+            if (cow::abortBatch(treeBatch, *dstCtx.allocator) != cow::BatchStatus::Ok) {
+                // Best-effort abort during receive unwinding.
+            }
+        }
+        rollbackPayloads();
+        drainStaging();
     };
     for (size_t d = 0U; d < deltaCount; ++d) {
         const DeltaKind kind = static_cast<DeltaKind>(packet.deltas[d].bytes[0]);
@@ -527,8 +546,7 @@ struct StreamReceiveContext {
         if ((kind != DeltaKind::Removed) && (packet.deltas[d].bytes[1] == 1U)) {
             cow::ExtentRange dstExt { };
             if (cow::allocateExtent(*dstCtx.allocator, 1ULL, dstExt) != cow::AllocStatus::Ok) {
-                rollbackPayloads();
-                drainStaging();
+                abortAllTree();
                 return StreamStatus::TreeFailure;
             }
             bool stored = (dstCtx.store->deviceWrite != nullptr)
@@ -549,32 +567,41 @@ struct StreamReceiveContext {
             if (!stored) {
                 allocExts[allocExtCount] = dstExt;
                 ++allocExtCount;
-                rollbackPayloads();
-                drainStaging();
+                abortAllTree();
                 return StreamStatus::TreeFailure;
             }
             if (dstCtx.store->cache != nullptr) {
-                // clean-allow: MISRA-M23-039
-                (void)cow::putCleanBlock(*dstCtx.store->cache, dstExt.startBlock, targetGen, packet.payloads[d]);
+                if (cow::putCleanBlock(*dstCtx.store->cache, dstExt.startBlock, targetGen, packet.payloads[d])
+                    != cow::CacheStatus::Ok) {
+                    allocExts[allocExtCount] = dstExt;
+                    ++allocExtCount;
+                    abortAllTree();
+                    return StreamStatus::TreeFailure;
+                }
             }
             allocExts[allocExtCount] = dstExt;
             ++allocExtCount;
-            (void)attachSubvolumeExtent(dstMgr, recvCtx.tempStagingId, dstExt); // clean-allow: MISRA-M23-039
+            if (attachSubvolumeExtent(dstMgr, recvCtx.tempStagingId, dstExt) != SubvolMgrStatus::Ok) {
+                abortAllTree();
+                return StreamStatus::TreeFailure;
+            }
             ptr.blockIdx = dstExt.startBlock;
         }
         cow::ShadowTreeRoot nextRoot { };
         const cow::TreeStatus rc = (kind == DeltaKind::Removed)
-            ? cow::removeShadow(dstCtx, stagedRoot, key, nextRoot)
-            : cow::insertShadow(dstCtx, stagedRoot, { key, ptr }, nextRoot);
+            ? cow::removeShadow(stagedTreeCtx, stagedRoot, key, nextRoot)
+            : cow::insertShadow(stagedTreeCtx, stagedRoot, { key, ptr }, nextRoot);
         if (rc != cow::TreeStatus::Ok) {
-            rollbackPayloads();
-            drainStaging();
+            abortAllTree();
             return StreamStatus::TreeFailure;
         }
         stagedRoot = nextRoot;
     }
     size_t stageSlot = 0U;
-    (void)findSubvolumeSlot(dstMgr, recvCtx.tempStagingId, stageSlot); // clean-allow: MISRA-M23-039
+    if (!findSubvolumeSlot(dstMgr, recvCtx.tempStagingId, stageSlot)) {
+        abortAllTree();
+        return StreamStatus::TreeFailure;
+    }
     dstMgr.slots[stageSlot].rootBlockIdx = stagedRoot.blockIdx;
     dstMgr.slots[stageSlot].rootLevel    = stagedRoot.level;
     dstMgr.slots[stageSlot].generation   = targetGen;
@@ -582,12 +609,30 @@ struct StreamReceiveContext {
     const SnapshotStatus snapRc
         = takeSnapshot(dstEngine, dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, cow::SubvolumeId { targetId });
     if (snapRc != SnapshotStatus::Ok) {
-        rollbackPayloads();
-    }
-    drainStaging();
-    if (snapRc != SnapshotStatus::Ok) {
+        abortAllTree();
         return StreamStatus::TreeFailure;
     }
+    for (size_t i = 0U; i < treeBatch.retireCount; ++i) {
+        const cow::ExtentRange r = treeBatch.stagedRetires[i];
+        bool isTemp              = false;
+        for (size_t k = 0U; k < treeBatch.allocCount; ++k) {
+            if ((treeBatch.stagedAllocs[k].range.startBlock == r.startBlock)
+                && (treeBatch.stagedAllocs[k].range.blockCount == r.blockCount)) {
+                isTemp = true;
+                break;
+            }
+        }
+        if (isTemp) {
+            for (uint64_t off = 0ULL; off < r.blockCount; ++off) {
+                cow::releaseAbortedShadowBlock(dstCtx.store, r.startBlock + off);
+            }
+            if (cow::reclaimUncommittedExtent(*dstCtx.allocator, r) != cow::AllocStatus::Ok) {
+                break;
+            }
+        }
+    }
+    treeBatch.state = cow::BatchState::Committed;
+    drainStaging();
     size_t finalSnapSlot = 0U;
     if (findSnapshotSlot(dstEngine, cow::SubvolumeId { targetId }, finalSnapSlot)) {
         dstEngine.snapshots[finalSnapSlot].parentSubvolumeId = cow::SubvolumeId { parentId };

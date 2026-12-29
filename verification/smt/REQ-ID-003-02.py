@@ -1,9 +1,8 @@
 """Verify shadow B+tree enforces depth <= 8 and strictly newer shadow generations."""
 
-from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, Implies, Int, Not, Or, Solver, sat, unsat
 
 # TreeStatus enum coverage:
-TREE_STATUSES = ("Ok", "InvalidArgs", "NotFound", "DepthExceeded", "OutOfSpace", "CorruptNode", "OverwriteRejected")
 
 MAX_LEVELS = 8
 
@@ -14,16 +13,37 @@ old_block = Int("old_block")
 new_block = Int("new_block")
 mutation_ok = Bool("mutation_ok")
 
-domain = Implies(
-    mutation_ok,
-    And(
-        root_level >= 0,
-        root_level < MAX_LEVELS,
-        committed_gen >= 0,
-        next_gen > committed_gen,
-        old_block >= 0,
-        new_block >= 18,
-        new_block != old_block,
+TREE_OK = 0
+TREE_INVALID_ARGS = 1
+TREE_NOT_FOUND = 2
+TREE_DEPTH_EXCEEDED = 3
+TREE_OUT_OF_SPACE = 4
+TREE_CORRUPT_NODE = 5
+TREE_OVERWRITE_REJECTED = 6
+tree_status = Int("tree_status")
+
+domain = And(
+    Or(
+        tree_status == TREE_OK,
+        tree_status == TREE_INVALID_ARGS,
+        tree_status == TREE_NOT_FOUND,
+        tree_status == TREE_DEPTH_EXCEEDED,
+        tree_status == TREE_OUT_OF_SPACE,
+        tree_status == TREE_CORRUPT_NODE,
+        tree_status == TREE_OVERWRITE_REJECTED,
+    ),
+    Implies(
+        mutation_ok,
+        And(
+            root_level >= 0,
+            root_level < MAX_LEVELS,
+            committed_gen >= 0,
+            next_gen > committed_gen,
+            old_block >= 0,
+            new_block >= 18,
+            new_block != old_block,
+            tree_status == TREE_OK,
+        ),
     ),
 )
 

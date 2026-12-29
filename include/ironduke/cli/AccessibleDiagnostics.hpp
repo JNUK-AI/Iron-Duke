@@ -72,17 +72,19 @@ struct DiagnosticRecord {
 /// @param rec Diagnostic record to render.
 /// @param outBuf Destination character buffer (`kMaxDiagOutputBytes`).
 /// @param outLen Output written length excluding trailing null terminator.
+/// @param monochrome True when colour escape sequences are suppressed.
 /// @return True when rendering completed within buffer limits.
 // clean-allow: CC-004
 [[nodiscard]] constexpr bool renderPlainText(
-    const DiagnosticRecord& rec, char (&outBuf)[kMaxDiagOutputBytes], size_t& outLen) noexcept
+    const DiagnosticRecord& rec, char (&outBuf)[kMaxDiagOutputBytes], size_t& outLen, bool monochrome = true) noexcept
 {
     outLen        = 0U;
     auto pushChar = [&](char ch) constexpr noexcept -> bool {
         if ((outLen + 1U) >= kMaxDiagOutputBytes) {
             return false;
         }
-        outBuf[outLen] = (static_cast<uint8_t>(ch) == 0x1BU) ? '?' : ch;
+        const uint8_t b = static_cast<uint8_t>(ch);
+        outBuf[outLen]  = (monochrome && (b == 0x1BU)) ? '?' : ch;
         ++outLen;
         return true;
     };
@@ -144,10 +146,29 @@ struct DiagnosticRecord {
         return true;
     };
     auto pushStr = [&](const char* s, bool sanitize) constexpr noexcept -> bool {
+        const char hex[] = "0123456789abcdef";
         for (size_t i = 0U; (s != nullptr) && (s[i] != '\0'); ++i) {
             const uint8_t b = static_cast<uint8_t>(s[i]);
-            if (sanitize && ((b == 0x1BU) || (b == '"') || (b == '\\'))) {
-                if (!pushChar('?')) {
+            if (sanitize && ((b == '"') || (b == '\\'))) {
+                if (!pushChar('\\') || !pushChar(s[i])) {
+                    return false;
+                }
+            } else if (sanitize && (b == '\n')) {
+                if (!pushChar('\\') || !pushChar('n')) {
+                    return false;
+                }
+            } else if (sanitize && (b == '\r')) {
+                if (!pushChar('\\') || !pushChar('r')) {
+                    return false;
+                }
+            } else if (sanitize && (b == '\t')) {
+                if (!pushChar('\\') || !pushChar('t')) {
+                    return false;
+                }
+            } else if (sanitize && (b < 0x20U)) {
+                if (!pushChar('\\') || !pushChar('u') || !pushChar('0') || !pushChar('0')
+                    || !pushChar(hex[(static_cast<uint32_t>(b) >> 4U) & 0x0FU])
+                    || !pushChar(hex[static_cast<uint32_t>(b) & 0x0FU])) {
                     return false;
                 }
             } else if (!pushChar(s[i])) {

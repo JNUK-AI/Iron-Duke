@@ -150,7 +150,7 @@ struct DecodedIpcRequest {
 /// @param frame Candidate `8192 B` frame received from `vfs.elf`.
 /// @param outReq Destination decoded request descriptor.
 /// @return `FrameStatus::Ok` or fail-closed error status.
-// clean-allow: CC-001
+// clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr FrameStatus decodeFrame(
     const security::Digest256& authKey, const SharedIpcFrame& frame, DecodedIpcRequest& outReq) noexcept
 {
@@ -186,6 +186,13 @@ struct DecodedIpcRequest {
     }
     if (pathLen >= kPathBytes) {
         return FrameStatus::InvalidPath;
+    }
+    uint32_t reservedOr = 0U;
+    for (size_t i = 0U; i < 24U; ++i) {
+        reservedOr |= static_cast<uint32_t>(frame.bytes[tOff + 64U + i]);
+    }
+    if (reservedOr != 0U) {
+        return FrameStatus::InvalidCredsTail;
     }
     security::Digest256 storedTag { };
     for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {

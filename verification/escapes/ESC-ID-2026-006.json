@@ -2,14 +2,22 @@
   "schema_version": 1,
   "escape_id": "ESC-ID-2026-006",
   "project": "ironduke",
-  "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
-  "vanguard_revision": "0dc51acb09390617df8c3b097675cfb3684324bf",
+  "observed_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
+  "vanguard_revision": "c5b245dcfed2835d2a05f7f7e288559cf1de5c73",
   "environment": "native-linux-x86_64",
-  "expected_behaviour": "ServerLifecycle preserves extentTreeRoot, casTreeRoot, activeBootSubvolId, and flags across mount/checkpoint/shutdown round trips, SuperblockHeader binds root pointers with cryptographic digests, and metadata-protected superblock slots cannot be assigned as tree roots.",
-  "actual_behaviour": "After cli::formatImage(adapter, {256, 1, 18}) sets activeBootSubvolId=1 at generation 1, ipc::startAndRecover followed by ipc::shutdownCleanly commits generation 2 with activeBootSubvolId=0 (and zeroed extentTreeRoot, casTreeRoot, and flags). disk::validateSuperblockFields returns true for subvolumeTreeRoot=16 and subvolumeTreeRoot=255 (ring slots 0 and 3 on a 256-block volume), and cli::formatImage accepts rootTreeBlock=254 (overlapping mirror superblock slot 2).",
-  "reproduction": "Format a 256-block MemDev via cli::formatImage({256, 1, 18}), call ipc::startAndRecover then ipc::shutdownCleanly(lc, adapter, 18), and read disk::selectLatestValidSuperblock: generation=2 with activeBootSubvolId=0. Call disk::validateSuperblockFields with subvolumeTreeRoot=16 and 255 (both true) and cli::formatImage({256, 1, 254}) (returns FormatStatus::Ok).",
+  "previous_state": "validated",
+  "recurrence_detected": false,
+  "prior_closure_evidence": {
+    "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
+    "closed_at_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
+    "prior_disposition": "fixed",
+    "prior_verification_link": "include/ironduke/ipc/ServerLifecycle.hpp"
+  },
+  "expected_behaviour": "SuperblockHeader binds tree roots with BLAKE3 digests, resolveBootSuperblockAndRoot rejects misdirected/forged root blocks, and selectVerifiedBootSubvolume binds kernel artefacts to the selected subvolume and KernelElf kind.",
+  "actual_behaviour": "SuperblockHeader still lacks BLAKE3 root digests; resolveBootSuperblockAndRoot accepts a forged BTreeNode at block 18 with nodeBlockIdx=99, subvolumeId=777, and generation=999 > sb.generation=1; selectVerifiedBootSubvolume accepts a spoofed IronDukeServerElf from subvolumeId=999 for subvolumeId=1.",
+  "reproduction": "Write a BTreeNode with nodeBlockIdx=99 and generation=999 to block 18 and invoke resolveBootSuperblockAndRoot (returns Ok). Call selectVerifiedBootSubvolume with kernelSpec.subvolumeId=999 and kind=IronDukeServerElf (returns Selected for subvolumeId=1).",
   "severity": "critical",
-  "violated_obligation": "REQ-ID-009-05",
+  "violated_obligation": "REQ-ID-011-03",
   "primary_cause": "ESC-SPEC",
   "secondary_causes": [
     "ESC-PROOF",
@@ -19,14 +27,31 @@
   "state": "closed",
   "disposition": "fixed",
   "owner": "ironduke-maintainers",
-  "verification_link": "include/ironduke/ipc/ServerLifecycle.hpp",
+  "verification_link": "tests/host/TestPhase006Boot.cpp",
   "evidence_refs": [
     "include/ironduke/disk/SuperblockWire.hpp",
-    "include/ironduke/disk/SuperblockRing.hpp",
     "include/ironduke/boot/VerifiedBootLoader.hpp",
-    "include/ironduke/cli/VolumeFormatter.hpp",
-    "verification/tla/SmpServerLifecycle.tla",
-    "verification/tla/SuperblockCheckpoint.tla"
+    "include/ironduke/boot/BootEnvironmentSelector.hpp"
   ],
-  "prevention_proposal": "Require round-trip field-preservation assertions and stateful differential testing (candidate rule STATEFUL_MUTATOR_DIFF_COVERAGE) on lifecycle/checkpoint codecs. Preserve all SuperblockHeader fields in ServerLifecycle, add BLAKE3 root digests and nodeBlockIdx checks in SuperblockWire/VerifiedBootLoader, and reject protected block indices in validateSuperblockFields and formatImage."
+  "prevention_proposal": "Add BLAKE3 root digests to SuperblockHeader and enforce totalBlocks, nodeBlockIdx, generation, subvolumeId, and BootArtefactKind checks in VerifiedBootLoader and BootEnvironmentSelector.",
+  "closure_evidence": {
+    "remediation_summary": "Extended SuperblockHeader to 160 B with 3 x 32 B BLAKE3 root digests, enforced totalBlocks, nodeBlockIdx, generation, and root digest verification in VerifiedBootLoader, and bound kernel artefact subvolumeId and kind.",
+    "prevention_gate": "boot_skip_root_digest_check strict mutant killed in resilience_audit_mutation; TestPhase006Boot.cpp passes.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
 }

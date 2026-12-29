@@ -161,7 +161,7 @@ struct SubvolumeRootTree {
 /// @param tree Subvolume root directory updated in place.
 /// @param entry Validated subvolume root record to insert or update.
 /// @return `SubvolumeStatus::Ok`, `InvalidArgs`, `ReadOnlyViolation`, or `TableFull`.
-// clean-allow: CC-004
+// clean-allow: CC-001, CC-004
 [[nodiscard]] inline SubvolumeStatus upsertRoot(SubvolumeRootTree& tree, const SubvolumeRootEntry& entry) noexcept
 {
     if (!isValidSubvolumeEntry(entry)) {
@@ -180,7 +180,9 @@ struct SubvolumeRootTree {
             return SubvolumeStatus::ReadOnlyViolation;
         }
         uint64_t packed = 0ULL;
-        static_cast<void>(packSubvolumeLeaf(entry.generation, entry.readOnly, packed)); // clean-allow: MISRA-M23-039
+        if (!packSubvolumeLeaf(entry.generation, entry.readOnly, packed)) {
+            return SubvolumeStatus::InvalidArgs;
+        }
         ShadowTreeRoot nextRoot { };
         if (insertShadow(
                 *tree.shadowCtx, tree.btreeRoot, { key, { entry.rootBlockIdx, packed, entry.rootDigest } }, nextRoot)
@@ -261,6 +263,42 @@ struct SubvolumeRootTree {
             }
             --tree.count;
             return SubvolumeStatus::Ok;
+        }
+    }
+    return SubvolumeStatus::NotFound;
+}
+
+/// @brief Remove a snapshot root entry from both flat array and `ShadowBTree` storage.
+/// @satisfies REQ-ID-003-10
+/// @param tree Subvolume root directory updated in place.
+/// @param id Target read-only snapshot identifier being deleted after dependency checks.
+/// @return `SubvolumeStatus::Ok`, `InvalidArgs`, or `NotFound`.
+[[nodiscard]] inline SubvolumeStatus removeSnapshotRoot(SubvolumeRootTree& tree, SubvolumeId id) noexcept
+{
+    if (id.value == 0ULL) {
+        return SubvolumeStatus::InvalidArgs;
+    }
+    if (tree.shadowCtx != nullptr) {
+        if ((tree.shadowCtx->store == nullptr) || (tree.shadowCtx->allocator == nullptr)) {
+            return SubvolumeStatus::InvalidArgs;
+        }
+        BTreeChildPtr existing { };
+        const BTreeKey key { 0ULL, id.value };
+        if (lookup(*tree.shadowCtx->store, tree.btreeRoot, key, existing) != TreeStatus::Ok) {
+            return SubvolumeStatus::NotFound;
+        }
+        ShadowTreeRoot nextRoot { };
+        if (removeShadow(*tree.shadowCtx, tree.btreeRoot, key, nextRoot) != TreeStatus::Ok) {
+            return SubvolumeStatus::NotFound;
+        }
+        tree.btreeRoot = nextRoot;
+        --tree.count;
+        return SubvolumeStatus::Ok;
+    }
+    for (size_t i = 0U; i < kMaxSubvolumeRoots; ++i) {
+        if (tree.entries[i].active && (tree.entries[i].id.value == id.value)) {
+            tree.entries[i].readOnly = false;
+            return removeRoot(tree, id);
         }
     }
     return SubvolumeStatus::NotFound;

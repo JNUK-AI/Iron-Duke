@@ -15,7 +15,7 @@ namespace ironduke::workspace {
 inline constexpr size_t kMaxManagedSubvolumes = 32U;
 
 /// @brief Maximum owned extent descriptors tracked directly on one subvolume slot.
-inline constexpr size_t kMaxSubvolOwnedExtents = 16U;
+inline constexpr size_t kMaxSubvolOwnedExtents = 32U;
 
 /// @brief Maximum extents reclaimed during one bounded deletion batch.
 inline constexpr size_t kMaxDeleteReclaimBatch = 8U;
@@ -270,7 +270,11 @@ struct SubvolumeManager {
         return result;
     }
     if (mgr.slots[slot].state == SubvolLifecycleState::Live) {
-        (void)cow::removeRoot(mgr.rootTree, id); // clean-allow: MISRA-M23-039
+        const cow::SubvolumeStatus rmRc = cow::removeRoot(mgr.rootTree, id);
+        if ((rmRc != cow::SubvolumeStatus::Ok) && (rmRc != cow::SubvolumeStatus::NotFound)) {
+            result.status = SubvolMgrStatus::AllocFailure;
+            return result;
+        }
         const cow::SubvolumeId origin = mgr.slots[slot].originSnapshotId;
         size_t originSlot             = 0U;
         if ((origin.value != 0ULL) && findSubvolumeSlot(mgr, origin, originSlot)

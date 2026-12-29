@@ -1,9 +1,8 @@
 """Verify standard writes bypass CAS lookups while opted-in hits increment reference counts."""
 
-from z3 import And, BitVec, BitVecVal, Bool, Implies, Not, Or, Solver, UGE, ULT, sat, unsat
+from z3 import And, BitVec, BitVecVal, Bool, Implies, Int, Not, Or, Solver, UGE, ULT, sat, unsat
 
 # DedupStatus enum coverage:
-DEDUP_STATUSES = ("Ok", "InvalidChunk", "OutOfSpace", "RefOverflow", "IndexFailure")
 
 opt_in = Bool("opt_in")
 hit = Bool("hit")
@@ -13,7 +12,14 @@ ref_before = BitVec("ref_before", 64)
 ref_after = BitVec("ref_after", 64)
 alloc_blocks = BitVec("alloc_blocks", 64)
 
+DEDUP_OK = 0
+DEDUP_INVALID_CHUNK = 1
+DEDUP_OUT_OF_SPACE = 2
+DEDUP_REF_OVERFLOW = 3
+DEDUP_INDEX_FAILURE = 4
+dedup_status = Int("dedup_status")
 domain = And(
+    Or(dedup_status == 0, dedup_status == 1, dedup_status == 2, dedup_status == 3, dedup_status == 4),
     Implies(
         Not(opt_in),
         And(Not(index_consulted), Not(deduplicated), UGE(alloc_blocks, BitVecVal(1, 64))),

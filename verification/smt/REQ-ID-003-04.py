@@ -1,10 +1,8 @@
 """Verify transaction batch abort restores exact free block count and prior root."""
 
-from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, Implies, Int, Not, Or, Solver, sat, unsat
 
 # BatchState and BatchStatus enum coverage:
-BATCH_STATES = ("Idle", "Active", "Committed", "Aborted")
-BATCH_STATUSES = ("Ok", "InvalidState", "InvalidArgs", "BatchFull", "OutOfSpace", "TableFull", "NotFound")
 
 free_before = Int("free_before")
 staged_blocks = Int("staged_blocks")
@@ -15,7 +13,22 @@ prior_root = Int("prior_root")
 root_after_abort = Int("root_after_abort")
 aborted = Bool("aborted")
 
+BATCH_STATE_IDLE = 0
+BATCH_STATE_ACTIVE = 1
+BATCH_STATE_COMMITTED = 2
+BATCH_STATE_ABORTED = 3
+BATCH_OK = 0
+BATCH_INVALID_STATE = 1
+BATCH_INVALID_ARGS = 2
+BATCH_FULL = 3
+BATCH_OUT_OF_SPACE = 4
+BATCH_TABLE_FULL = 5
+BATCH_NOT_FOUND = 6
+batch_state = Int("batch_state")
+batch_status = Int("batch_status")
 domain = And(
+    Or(batch_state == BATCH_STATE_IDLE, batch_state == BATCH_STATE_ACTIVE, batch_state == BATCH_STATE_COMMITTED, batch_state == BATCH_STATE_ABORTED),
+    Or(batch_status == BATCH_OK, batch_status == BATCH_INVALID_STATE, batch_status == BATCH_INVALID_ARGS, batch_status == BATCH_FULL, batch_status == BATCH_OUT_OF_SPACE, batch_status == BATCH_TABLE_FULL, batch_status == BATCH_NOT_FOUND),
     free_before >= 0,
     staged_blocks >= 0,
     staged_blocks <= free_before,

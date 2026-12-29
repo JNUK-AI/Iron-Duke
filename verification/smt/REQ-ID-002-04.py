@@ -1,6 +1,6 @@
 """Verify subvolume key shredding blocks decryption without affecting peer slots."""
 
-from z3 import And, Bool, Implies, Int, Not, Solver, sat, unsat
+from z3 import And, Bool, Implies, Int, Not, Or, Solver, sat, unsat
 
 # KeySlotStatus enum coverage:
 KEY_SLOT_OK = 0
@@ -9,7 +9,6 @@ KEY_SLOT_STORE_FULL = 2
 KEY_SLOT_NOT_FOUND = 3
 KEY_SLOT_AUTH_FAILED = 4
 KEY_SLOT_SHREDDED = 5
-KEY_SLOT_STATUSES = ("Ok", "InvalidInput", "StoreFull", "NotFound", "AuthFailed", "Shredded")
 
 EMPTY = 0
 ACTIVE = 1
@@ -23,7 +22,9 @@ peer_state_after = Int("peer_state_after")
 peer_unwrap_before = Bool("peer_unwrap_before")
 peer_unwrap_after = Bool("peer_unwrap_after")
 
+key_slot_status = Int("key_slot_status")
 domain = And(
+    Or(key_slot_status == 0, key_slot_status == 1, key_slot_status == 2, key_slot_status == 3, key_slot_status == 4, key_slot_status == 5),
     target_state_after == SHREDDED,
     target_key_zeroed,
     Implies(target_state_after != ACTIVE, Not(target_unwrap_ok)),

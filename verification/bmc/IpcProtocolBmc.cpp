@@ -51,6 +51,8 @@ int main()
     assert(ironduke::ipc::readBlockIpc(adapter, { 0ULL }, buf) == ironduke::disk::TransferStatus::InvalidDevice);
     assert(ironduke::ipc::writeBlockIpc(adapter, { 0ULL }, buf) == ironduke::disk::TransferStatus::InvalidDevice);
     assert(!ironduke::ipc::flushIpc(adapter));
+    uint8_t secBuf[512] { };
+    assert(adapter.readSectors(0ULL, 1U, secBuf, sizeof(secBuf)) == 0U);
     assert(kBlkTransferSectors == 8U);
     assert(kBlkMaxTransferBytes == 7680U);
 

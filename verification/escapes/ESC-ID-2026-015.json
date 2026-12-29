@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2026-015",
+  "project": "ironduke",
+  "observed_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
+  "vanguard_revision": "c5b245dcfed2835d2a05f7f7e288559cf1de5c73",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Z3 and TLA+ proofs faithfully constrain implementation invariants and enum domains without vacuity, and Vanguard DAG, fuzzer, and entrypoint checks validate AST/model semantics rather than raw text substrings.",
+  "actual_behaviour": "REQ-ID-009-04.py allows CommitExclusive with active_readers=4; 19 SMT enum tuples and 2 TLA+ enum listings are dead text; RaidPoolResilver.tla and SnapshotAndWorkspaceCommit.tla contain tautological/contradictory invariants; dag_check.py, sanitisers_check.py, and code_standards.py pass unconnected ports, missing cow stateful fuzzing, and unscanned src/irondukectl/main.cpp.",
+  "reproduction": "Query REQ-ID-009-04.py domain with active_readers=4 and self_holds_read=True (returns sat). Scan verification/smt/*.py with Python AST for unreferenced string tuples (19 found). Inspect tools/vanguard/vanguard/{proof_hygiene.py,dag_check.py,sanitisers_check.py,code_standards.py}.",
+  "severity": "critical",
+  "violated_obligation": "REQ-ID-009-04",
+  "primary_cause": "ESC-VACUITY",
+  "secondary_causes": [
+    "ESC-PROOF",
+    "ESC-TOOL",
+    "ESC-WAIVER"
+  ],
+  "exposure_class": "pre_release",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "verification/smt/REQ-ID-009-04.py",
+  "evidence_refs": [
+    "verification/smt/REQ-ID-009-04.py",
+    "verification/tla/RaidPoolResilver.tla",
+    "verification/tla/SnapshotAndWorkspaceCommit.tla",
+    "verification/tla/SuperblockCheckpoint.tla",
+    "verification/tla/SmpServerLifecycle.tla",
+    "verification/assurance_debt.json",
+    "vanguard.toml"
+  ],
+  "prevention_proposal": "Fix REQ-ID-009-04.py and TLA+ vacuous invariants, bind all enum domains to solver constraints, retire BMC symbol waivers, and upgrade Vanguard proof_hygiene, dag_check, sanitisers_check, and code_standards to AST/model-level checks.",
+  "previous_state": "validated",
+  "recurrence_detected": false,
+  "closure_evidence": {
+    "remediation_summary": "Fixed REQ-ID-009-04.py lock exclusivity, removed 18 dead SMT enum tuples, repaired 4 TLA+ models, retired 14 BMC symbol waivers, and added 7 model-first leaf requirements.",
+    "prevention_gate": "Hardened Vanguard proof_hygiene.py, dag_check.py, sanitisers_check.py, and code_standards.py with paired unit tests.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
+}

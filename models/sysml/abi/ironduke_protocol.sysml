@@ -44,8 +44,9 @@ package IronDukeAbiProtocol {
     }
 
     part def SuperblockWireConstants {
-        doc /* Fixed superblock version, digest size, and block byte size matching SuperblockWire.hpp. */
+        doc /* Fixed superblock version, header size, digest size, and block byte size matching SuperblockWire.hpp. */
         attribute kFormatVersion : Integer = 1;
+        attribute kSuperblockHeaderBytes : Integer = 160;
         attribute kSuperblockDigestBytes : Integer = 32;
         attribute kSuperblockBytes : Integer = 4096;
     }
@@ -199,7 +200,7 @@ package IronDukeAbiProtocol {
     part def WorkspaceSubvolConstants {
         doc /* Fixed subvolume lifecycle, owned extent, and batch reclaim caps matching SubvolumeManager.hpp. */
         attribute kMaxManagedSubvolumes : Integer = 32;
-        attribute kMaxSubvolOwnedExtents : Integer = 16;
+        attribute kMaxSubvolOwnedExtents : Integer = 32;
         attribute kMaxDeleteReclaimBatch : Integer = 8;
     }
 
@@ -255,10 +256,11 @@ package IronDukeAbiProtocol {
     }
 
     part def MetaVectorIndexConstants {
-        doc /* Fixed centroid bucket and top-K result limits matching VectorSimilarityIndex.hpp. */
+        doc /* Fixed centroid bucket, block wire size, and top-K result limits matching VectorSimilarityIndex.hpp. */
         attribute kMaxCentroidBuckets : Integer = 8;
         attribute kMaxVectorsPerBucket : Integer = 16;
         attribute kMaxTopKResults : Integer = 16;
+        attribute kVectorBlockBytes : Integer = 4096;
     }
 
     part def IpcFrameConstants {

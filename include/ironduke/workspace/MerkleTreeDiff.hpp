@@ -84,10 +84,11 @@ struct LeafCollectBuffer {
 /// @satisfies REQ-ID-007-04
 /// @param lhs First child pointer.
 /// @param rhs Second child pointer.
-/// @return True when block address and `256`-bit `BLAKE3` digest match identically.
+/// @return True when block address, generation, and `256`-bit `BLAKE3` digest match identically.
 [[nodiscard]] constexpr bool subtreesIdentical(const cow::BTreeChildPtr& lhs, const cow::BTreeChildPtr& rhs) noexcept
 {
-    return (lhs.blockIdx == rhs.blockIdx) && security::constantTimeDigestEqual(lhs.digest, rhs.digest);
+    return (lhs.blockIdx == rhs.blockIdx) && (lhs.generation == rhs.generation)
+        && security::constantTimeDigestEqual(lhs.digest, rhs.digest);
 }
 
 /// @brief Insert one leaf entry into `buf` keeping keys sorted ascending without duplicates.

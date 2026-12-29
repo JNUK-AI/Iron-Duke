@@ -15,12 +15,11 @@ VARIABLES
     slotValid,        \* Validity flag for each ring slot 0..3
     slotGen,          \* Generation stored in each ring slot 0..3
     slotShadowOk,     \* True when shadow blocks for that slot passed barrier 1
-    recoveredGen      \* Generation selected by MountRecovery after crash or idle mount
+    recoveredGen,     \* Generation selected by MountRecovery after crash or idle mount
+    lastCommitStatus  \* Latest CommitStatus outcome recorded by commit or rejection
 
 Slots == 0..3
 Phases == {"idle", "shadow_written", "barrier1_done", "slot_written", "crashed"}
-\* CommitStatus outcomes: Ok, InvalidDevice, InvalidSuperblock, InvalidShadowBatch,
-\* ShadowWriteFailed, FirstFlushFailed, SuperblockWriteFailed, SecondFlushFailed.
 CommitStatuses == {
     "Ok",
     "InvalidDevice",
@@ -32,7 +31,7 @@ CommitStatuses == {
     "SecondFlushFailed"
 }
 
-vars == <<phase, nextGen, committedGen, bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk, recoveredGen>>
+vars == <<phase, nextGen, committedGen, bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk, recoveredGen, lastCommitStatus>>
 
 Init ==
     /\ phase = "idle"
@@ -44,6 +43,7 @@ Init ==
     /\ slotGen = [s \in Slots |-> IF s = 1 THEN 1 ELSE 0]
     /\ slotShadowOk = [s \in Slots |-> s = 1]
     /\ recoveredGen = 1
+    /\ lastCommitStatus = "Ok"
 
 WriteShadow ==
     /\ phase = "idle"
@@ -52,11 +52,13 @@ WriteShadow ==
        IN /\ lastWrittenBlock' = blk
           /\ bootPadDirty' = (blk < 16)
     /\ phase' = "shadow_written"
+    /\ lastCommitStatus' = "Ok"
     /\ UNCHANGED <<nextGen, committedGen, slotValid, slotGen, slotShadowOk, recoveredGen>>
 
 FlushBarrier1 ==
     /\ phase = "shadow_written"
     /\ phase' = "barrier1_done"
+    /\ lastCommitStatus' = "Ok"
     /\ UNCHANGED <<nextGen, committedGen, bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk, recoveredGen>>
 
 WriteSuperblockSlot ==
@@ -69,6 +71,7 @@ WriteSuperblockSlot ==
           /\ lastWrittenBlock' = blk
           /\ bootPadDirty' = (blk < 16)
     /\ phase' = "slot_written"
+    /\ lastCommitStatus' = "Ok"
     /\ UNCHANGED <<nextGen, committedGen, recoveredGen>>
 
 FlushBarrier2 ==
@@ -76,11 +79,13 @@ FlushBarrier2 ==
     /\ committedGen' = nextGen
     /\ nextGen' = nextGen + 1
     /\ phase' = "idle"
+    /\ lastCommitStatus' = "Ok"
     /\ UNCHANGED <<bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk, recoveredGen>>
 
 PowerLossBeforeSlot ==
     /\ phase \in {"shadow_written", "barrier1_done"}
     /\ phase' = "crashed"
+    /\ lastCommitStatus' = IF phase = "shadow_written" THEN "ShadowWriteFailed" ELSE "FirstFlushFailed"
     /\ UNCHANGED <<nextGen, committedGen, bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk, recoveredGen>>
 
 PowerLossTornSlot ==
@@ -90,7 +95,14 @@ PowerLossTornSlot ==
           /\ slotGen' = [slotGen EXCEPT ![target] = 0]
           /\ slotShadowOk' = [slotShadowOk EXCEPT ![target] = FALSE]
     /\ phase' = "crashed"
+    /\ lastCommitStatus' = "SuperblockWriteFailed"
     /\ UNCHANGED <<nextGen, committedGen, bootPadDirty, lastWrittenBlock, recoveredGen>>
+
+RejectCommit(st) ==
+    /\ phase = "idle"
+    /\ st \in {"InvalidDevice", "InvalidSuperblock", "InvalidShadowBatch", "SecondFlushFailed"}
+    /\ lastCommitStatus' = st
+    /\ UNCHANGED <<phase, nextGen, committedGen, bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk, recoveredGen>>
 
 RecoverMount ==
     /\ phase \in {"idle", "crashed"}
@@ -101,6 +113,7 @@ RecoverMount ==
           /\ committedGen' = maxG
           /\ nextGen' = maxG + 1
           /\ phase' = "idle"
+          /\ lastCommitStatus' = "Ok"
     /\ UNCHANGED <<bootPadDirty, lastWrittenBlock, slotValid, slotGen, slotShadowOk>>
 
 Next ==
@@ -110,6 +123,7 @@ Next ==
     \/ FlushBarrier2
     \/ PowerLossBeforeSlot
     \/ PowerLossTornSlot
+    \/ \E st \in {"InvalidDevice", "InvalidSuperblock", "InvalidShadowBatch", "SecondFlushFailed"} : RejectCommit(st)
     \/ RecoverMount
 
 Spec == Init /\ [][Next]_vars
@@ -124,6 +138,7 @@ TypeOK ==
     /\ slotGen \in [Slots -> 0..MaxGen]
     /\ slotShadowOk \in [Slots -> BOOLEAN]
     /\ recoveredGen \in 1..MaxGen
+    /\ lastCommitStatus \in CommitStatuses
 
 BootPadUntouched == bootPadDirty = FALSE
 

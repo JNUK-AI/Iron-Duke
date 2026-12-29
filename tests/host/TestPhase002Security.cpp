@@ -739,4 +739,68 @@ TEST(Phase002Security, KeyWrapGenerationMonotonicAcrossReclaimAndPoly1305CarryEd
     EXPECT_EQ(memcmp(tag1.bytes, expected, 16U), 0);
 }
 
+TEST(Phase002Security, ScrubberRejectsProtectedBootPadAndSuperblockRingWrites)
+{
+    struct LocalScrubDev {
+        std::vector<uint8_t> bytes;
+        uint64_t totalSectors { 0ULL };
+        explicit LocalScrubDev(uint64_t blocks)
+            : bytes(static_cast<size_t>(blocks * 4096ULL), 0U)
+            , totalSectors(blocks * 8ULL)
+        {
+        }
+        bool isInitialised() const noexcept
+        {
+            return true;
+        }
+        uint64_t sectorCount() const noexcept
+        {
+            return totalSectors;
+        }
+        uint32_t sectorBytes() const noexcept
+        {
+            return 512U;
+        }
+        uint32_t readSectors(uint64_t lba, uint32_t count, uint8_t* dst, size_t len) noexcept
+        {
+            const uint64_t off = lba * 512ULL;
+            const size_t need  = static_cast<size_t>(count) * 512U;
+            if ((len < need) || ((off + need) > bytes.size())) {
+                return 0U;
+            }
+            memcpy(dst, bytes.data() + off, need);
+            return count;
+        }
+        uint32_t writeSectors(uint64_t lba, uint32_t count, const uint8_t* src, size_t len) noexcept
+        {
+            const uint64_t off = lba * 512ULL;
+            const size_t need  = static_cast<size_t>(count) * 512U;
+            if ((len < need) || ((off + need) > bytes.size())) {
+                return 0U;
+            }
+            memcpy(bytes.data() + off, src, need);
+            return count;
+        }
+        bool flush() noexcept
+        {
+            return true;
+        }
+    };
+    LocalScrubDev dev(256ULL);
+    ScrubStripeDescriptor desc { };
+    desc.parityConfig            = ParityConfig { 2U, 1U };
+    desc.dataPhysicalBlocks[0]   = 0ULL;
+    desc.dataPhysicalBlocks[1]   = 20ULL;
+    desc.parityPhysicalBlocks[0] = 21ULL;
+    ScrubBatchReport rep { };
+    EXPECT_EQ(scrubBatchOnDevice(dev, &desc, 1U, rep), ScrubOutcome::InvalidBatch);
+
+    desc.dataPhysicalBlocks[0]   = 19ULL;
+    desc.parityPhysicalBlocks[0] = 17ULL;
+    EXPECT_EQ(scrubBatchOnDevice(dev, &desc, 1U, rep), ScrubOutcome::InvalidBatch);
+
+    desc.parityPhysicalBlocks[0] = 255ULL;
+    EXPECT_EQ(scrubBatchOnDevice(dev, &desc, 1U, rep), ScrubOutcome::InvalidBatch);
+}
+
 } // namespace

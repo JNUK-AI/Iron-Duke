@@ -143,8 +143,17 @@ struct TypedAttribute {
 // clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr AttrStatus encodeAttribute(const TypedAttribute& attr, uint8_t* outBuf, size_t outCap) noexcept
 {
+    const uint8_t kindVal = static_cast<uint8_t>(attr.kind);
+    if ((kindVal < 1U) || (kindVal > 5U)) {
+        return AttrStatus::InvalidArgs;
+    }
     if ((outBuf == nullptr) || (attr.nameLen == 0U) || (attr.nameLen > kMaxAttrNameBytes)) {
         return AttrStatus::InvalidArgs;
+    }
+    for (size_t i = 0U; i < static_cast<size_t>(attr.nameLen); ++i) {
+        if (attr.name[i] == '\0') {
+            return AttrStatus::InvalidArgs;
+        }
     }
     if (attr.valueLen > kMaxSpilledAttrBytes) {
         return AttrStatus::InvalidArgs;
@@ -267,6 +276,30 @@ struct TypedAttribute {
         if ((bits & expMask) == expMask) {
             return AttrStatus::NonFiniteFloat;
         }
+    }
+    return AttrStatus::Ok;
+}
+
+/// @brief Validate an external spilled attribute payload (`257..65536 B`) against its schema kind.
+/// @satisfies REQ-ID-008-03
+/// @param kind Attribute schema kind.
+/// @param data Pointer to spilled payload bytes.
+/// @param len Logical payload byte length (`kMaxInlineAttrBytes + 1 .. kMaxSpilledAttrBytes`).
+/// @return `AttrStatus::Ok`, `InvalidArgs`, or `InvalidUtf8`.
+[[nodiscard]] constexpr AttrStatus validateSpilledPayload(AttrKind kind, const uint8_t* data, size_t len) noexcept
+{
+    const uint8_t kindVal = static_cast<uint8_t>(kind);
+    if ((kindVal < 1U) || (kindVal > 5U) || (data == nullptr)) {
+        return AttrStatus::InvalidArgs;
+    }
+    if ((len <= kMaxInlineAttrBytes) || (len > kMaxSpilledAttrBytes)) {
+        return AttrStatus::InvalidArgs;
+    }
+    if ((kind == AttrKind::Int64) || (kind == AttrKind::Float64) || (kind == AttrKind::Digest256)) {
+        return AttrStatus::InvalidArgs;
+    }
+    if ((kind == AttrKind::Utf8) && !isValidUtf8(data, len)) {
+        return AttrStatus::InvalidUtf8;
     }
     return AttrStatus::Ok;
 }

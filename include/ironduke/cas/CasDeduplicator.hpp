@@ -153,13 +153,39 @@ struct CasDeduplicator {
         return outOutcome.status;
     }
     if (insertDigest(dedup.index, ctx, CasEntry { digest, freshRange, byteLen }) != CasIndexStatus::Ok) {
-        static_cast<void>(cow::reclaimUncommittedExtent(*ctx.allocator, freshRange)); // clean-allow: MISRA-M23-039
+        if (cow::reclaimUncommittedExtent(*ctx.allocator, freshRange) != cow::AllocStatus::Ok) {
+            outOutcome.status = DedupStatus::IndexFailure;
+            return outOutcome.status;
+        }
         outOutcome.status = DedupStatus::IndexFailure;
         return outOutcome.status;
     }
     outOutcome.extent = freshRange;
     outOutcome.status = DedupStatus::Ok;
     return outOutcome.status;
+}
+
+/// @brief Check whether `range` exists as an active allocator entry with reference count `1`.
+/// @satisfies REQ-ID-006-02
+/// @param alloc Extent allocator holding active extent entries.
+/// @param range Target extent range to search.
+/// @param outFound Set to `true` when an exact matching active entry exists.
+/// @return `true` when the matching entry has `refCount == 1`.
+[[nodiscard]] constexpr bool isLastExtentReference(
+    const cow::ExtentAllocator& alloc, const cow::ExtentRange& range, bool& outFound) noexcept
+{
+    outFound = false;
+    for (size_t e = 0U; e < alloc.entryCount; ++e) {
+        if (!alloc.entries[e].active) {
+            continue;
+        }
+        if ((alloc.entries[e].range.startBlock == range.startBlock)
+            && (alloc.entries[e].range.blockCount == range.blockCount)) {
+            outFound = true;
+            return alloc.entries[e].refCount == 1ULL;
+        }
+    }
+    return false;
 }
 
 /// @brief Release one opted-in `CAS` digest reference and remove the index entry on last reference.
@@ -179,13 +205,10 @@ struct CasDeduplicator {
     if (findDigest(dedup.index, *ctx.store, digest, entry) != CasIndexStatus::Ok) {
         return DedupStatus::IndexFailure;
     }
-    bool wasLastRef = false;
-    for (size_t e = 0U; e < ctx.allocator->entryCount; ++e) {
-        if (ctx.allocator->entries[e].active && (ctx.allocator->entries[e].range.startBlock == entry.extent.startBlock)
-            && (ctx.allocator->entries[e].range.blockCount == entry.extent.blockCount)) {
-            wasLastRef = (ctx.allocator->entries[e].refCount == 1ULL);
-            break;
-        }
+    bool foundExtent      = false;
+    const bool wasLastRef = isLastExtentReference(*ctx.allocator, entry.extent, foundExtent);
+    if (!foundExtent) {
+        return DedupStatus::IndexFailure;
     }
     if (cow::releaseExtent(*ctx.allocator, entry.extent, retireGeneration) != cow::AllocStatus::Ok) {
         return DedupStatus::IndexFailure;
@@ -213,11 +236,17 @@ struct CasDeduplicator {
         return outcome;
     }
     if (mode == WriteMode::Standard) {
-        (void)ingestStandardChunk(dedup, *ctx.allocator, byteLen, outcome); // clean-allow: MISRA-M23-039
+        const DedupStatus src = ingestStandardChunk(dedup, *ctx.allocator, byteLen, outcome);
+        if (src != DedupStatus::Ok) {
+            outcome.status = src;
+        }
         return outcome;
     }
     const security::Digest256 digest = security::hashBytes(payload, byteLen);
-    (void)ingestOptInDigest(dedup, ctx, digest, byteLen, outcome); // clean-allow: MISRA-M23-039
+    const DedupStatus drc            = ingestOptInDigest(dedup, ctx, digest, byteLen, outcome);
+    if (drc != DedupStatus::Ok) {
+        outcome.status = drc;
+    }
     return outcome;
 }
 

@@ -1,6 +1,6 @@
 """Verify monotonic LockRank ordering and CheckpointFlush exclusion across 4 SMP workers."""
 
-from z3 import And, Bool, Implies, Int, Not, Or, Solver, sat, unsat
+from z3 import And, Bool, If, Implies, Int, Not, Or, Solver, sat, unsat
 
 # LockRank encoding: None=0, ReadShared=1, CommitExclusive=2, CheckpointFlush=3.
 # DispatchStatus encoding: Ok=0, InvalidArgs=1, LockOrderViolation=2, Busy=3, NotMounted=4.
@@ -25,10 +25,12 @@ self_holds_read = Bool("self_holds_read")
 self_holds_commit = Bool("self_holds_commit")
 status = Int("status")
 
+other_readers = active_readers - If(self_holds_read, 1, 0)
+
 is_busy = Or(
     And(req_rank == RANK_READ_SHARED, Or(commit_held, flush_held)),
-    And(req_rank == RANK_COMMIT_EXCLUSIVE, Or(commit_held, flush_held, And(active_readers > 0, Not(self_holds_read)))),
-    And(req_rank == RANK_CHECKPOINT_FLUSH, Or(flush_held, And(commit_held, Not(self_holds_commit)), And(active_readers > 0, Not(self_holds_read)))),
+    And(req_rank == RANK_COMMIT_EXCLUSIVE, Or(commit_held, flush_held, other_readers > 0)),
+    And(req_rank == RANK_CHECKPOINT_FLUSH, Or(flush_held, And(commit_held, Not(self_holds_commit)), other_readers > 0)),
 )
 
 domain = And(
@@ -72,8 +74,8 @@ mutant_domain = And(
 claim = And(
     Implies(status == STATUS_OK, req_rank > held_rank),
     Implies(And(status == STATUS_OK, req_rank == RANK_READ_SHARED), Not(Or(commit_held, flush_held))),
-    Implies(And(status == STATUS_OK, req_rank == RANK_CHECKPOINT_FLUSH, Not(self_holds_commit)), Not(commit_held)),
-    Implies(And(status == STATUS_OK, req_rank == RANK_COMMIT_EXCLUSIVE, Not(self_holds_read)), active_readers == 0),
+    Implies(And(status == STATUS_OK, req_rank == RANK_CHECKPOINT_FLUSH), And(other_readers == 0, Implies(Not(self_holds_commit), Not(commit_held)))),
+    Implies(And(status == STATUS_OK, req_rank == RANK_COMMIT_EXCLUSIVE), other_readers == 0),
 )
 
 witness = And(

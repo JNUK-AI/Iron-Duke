@@ -2,18 +2,25 @@
   "schema_version": 1,
   "escape_id": "ESC-ID-2026-007",
   "project": "ironduke",
-  "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
-  "vanguard_revision": "0dc51acb09390617df8c3b097675cfb3684324bf",
+  "observed_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
+  "vanguard_revision": "c5b245dcfed2835d2a05f7f7e288559cf1de5c73",
   "environment": "native-linux-x86_64",
-  "expected_behaviour": "ChaCha20-Poly1305 final reduction propagates carries across all limbs without bitwise-OR overlap, SubvolumeKeyStore never reuses a (KEK, nonce) pair across wrap/shred/reclaim cycles, and OnlineScrubber cleanly heals misdirected blocks without overwriting protected blocks.",
-  "actual_behaviour": "In ChaChaPolyAead.hpp, poly1305Mac adds acc[1] += c without propagating carry into acc[2] and packs hLo using bitwise '|' instead of '+'. In SubvolumeKeyStore.hpp, shredKeySlot followed by reclaimShreddedSlot resets wrapGeneration to 0 so storing a new key for subvolumeId=7 reuses wrapGeneration=1 under the same master-derived KEK and nonce. In OnlineScrubber.hpp, healVerifiedStripe restores shard 0 bytes on a misdirected read (hasActualIdentities=true) but never updates actualDataIdentities[0], causing post-heal verification to fail with ParityStatus::TooManyErasures (3).",
-  "reproduction": "Call storeSubvolumeKey(ks, master, 7, kA) (gen1=1), shredKeySlot(ks, 7), reclaimShreddedSlot(ks, 7), and storeSubvolumeKey(ks, master, 7, kB) (gen2=1, identical KEK+nonce). Run inspectStripeIntegrity and healVerifiedStripe on a 2+1 stripe with actualDataIdentities[0]={1, 999, 1} (badD=1, bytesRestored=true, healRc=TooManyErasures). Inspect poly1305Mac lines performing acc[1] += c and hLo = acc[0] | (acc[1] << 26U) | (acc[2] << 52U).",
+  "previous_state": "validated",
+  "recurrence_detected": false,
+  "prior_closure_evidence": {
+    "observed_revision": "c431582e62560e518f19dadb0959b4938a972d4a",
+    "closed_at_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
+    "prior_disposition": "fixed",
+    "prior_verification_link": "tests/host/TestPhase002Security.cpp"
+  },
+  "expected_behaviour": "OnlineScrubber::scrubBatchOnDevice rejects protected boot-pad (0..15) and superblock ring (16, 17, N-2, N-1) physical block indices before writing healed shards.",
+  "actual_behaviour": "scrubBatchOnDevice writes healed data and parity shards directly to dataPhysicalBlocks[d] (default 0) and parityPhysicalBlocks[p] without checking isMetadataProtectedBlock, overwriting boot-pad block 0 and destroying active superblock slot 17.",
+  "reproduction": "Call scrubBatchOnDevice with dataPhysicalBlocks[0]=0 and parityPhysicalBlocks[0]=17 on a corrupted stripe over a formatted 256-block disk (boot-pad signature 0x55AA overwritten with 0xCCCC; selectLatestValidSuperblock returns NoValidSuperblock).",
   "severity": "critical",
-  "violated_obligation": "REQ-ID-002-03",
+  "violated_obligation": "REQ-ID-002-07",
   "primary_cause": "ESC-TEST",
   "secondary_causes": [
-    "ESC-PROOF",
-    "ESC-MUTATION"
+    "ESC-PROOF"
   ],
   "exposure_class": "pre_release",
   "state": "closed",
@@ -21,11 +28,29 @@
   "owner": "ironduke-maintainers",
   "verification_link": "tests/host/TestPhase002Security.cpp",
   "evidence_refs": [
-    "include/ironduke/security/ChaChaPolyAead.hpp",
-    "include/ironduke/security/SubvolumeKeyStore.hpp",
     "include/ironduke/security/OnlineScrubber.hpp",
-    "verification/tla/KeyErasureAndScrub.tla",
-    "verification/bmc/SecurityCryptoBmc.cpp"
+    "include/ironduke/disk/DiskGeometry.hpp",
+    "include/ironduke/disk/SuperblockRing.hpp"
   ],
-  "prevention_proposal": "Require adversarial crypto/scrub test vectors (RFC 8439 Poly1305 carry-edge vectors, wrap/shred/reclaim nonce-uniqueness checks, and misdirected-block heal tests) as part of STATEFUL_MUTATOR_DIFF_COVERAGE. Fix poly1305Mac carry propagation, persist monotonic wrapGeneration or random salts across slot reclamation, and update actualDataIdentities and check protected blocks in OnlineScrubber."
+  "prevention_proposal": "Derive VolumeGeometry and reject protected data/parity physical block indices in scrubBatchOnDevice with negative tests on blocks 0 and 17.",
+  "closure_evidence": {
+    "remediation_summary": "Added areStripePhysicalBlocksWritable (REQ-ID-002-08) and upfront deriveVolumeGeometry/isMetadataProtectedBlock checks in OnlineScrubber::scrubBatchOnDevice.",
+    "prevention_gate": "scrubber_skip_metadata_guard strict mutant killed in resilience_audit_mutation; FuzzSecurityStatefulDiff asserts InvalidBatch on protected blocks.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
 }

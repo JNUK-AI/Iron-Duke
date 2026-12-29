@@ -55,6 +55,12 @@ struct ServerLifecycle {
     uint64_t casTreeRoot { 0ULL };
     /// @brief Active boot environment subvolume identifier preserved across checkpoints.
     uint64_t activeBootSubvolId { 0ULL };
+    /// @brief Root `BLAKE3` digest authenticating `rootTreeBlock` across checkpoints.
+    uint8_t subvolumeTreeRootDigest[disk::kSuperblockDigestBytes] { };
+    /// @brief Root `BLAKE3` digest authenticating `extentTreeRoot` across checkpoints.
+    uint8_t extentTreeRootDigest[disk::kSuperblockDigestBytes] { };
+    /// @brief Root `BLAKE3` digest authenticating `casTreeRoot` across checkpoints.
+    uint8_t casTreeRootDigest[disk::kSuperblockDigestBytes] { };
     /// @brief Count of clean checkpoint commits executed since startup.
     uint64_t checkpointsCommitted { 0ULL };
 };
@@ -84,6 +90,11 @@ struct ServerLifecycle {
     lifecycle.extentTreeRoot     = rec.header.extentTreeRoot;
     lifecycle.casTreeRoot        = rec.header.casTreeRoot;
     lifecycle.activeBootSubvolId = rec.header.activeBootSubvolId;
+    for (size_t b = 0U; b < disk::kSuperblockDigestBytes; ++b) {
+        lifecycle.subvolumeTreeRootDigest[b] = rec.header.subvolumeTreeRootDigest[b];
+        lifecycle.extentTreeRootDigest[b]    = rec.header.extentTreeRootDigest[b];
+        lifecycle.casTreeRootDigest[b]       = rec.header.casTreeRootDigest[b];
+    }
     return LifecycleStatus::Ok;
 }
 
@@ -112,6 +123,11 @@ struct ServerLifecycle {
     nextHdr.extentTreeRoot     = lifecycle.extentTreeRoot;
     nextHdr.casTreeRoot        = lifecycle.casTreeRoot;
     nextHdr.activeBootSubvolId = lifecycle.activeBootSubvolId;
+    for (size_t b = 0U; b < disk::kSuperblockDigestBytes; ++b) {
+        nextHdr.subvolumeTreeRootDigest[b] = lifecycle.subvolumeTreeRootDigest[b];
+        nextHdr.extentTreeRootDigest[b]    = lifecycle.extentTreeRootDigest[b];
+        nextHdr.casTreeRootDigest[b]       = lifecycle.casTreeRootDigest[b];
+    }
     const disk::CommitOutcome res
         = disk::commitCheckpoint(adapter, lifecycle.mountedGeneration, nextHdr, writes, writeCount);
     if (res.status != disk::CommitStatus::Ok) {

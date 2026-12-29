@@ -146,22 +146,6 @@
       "mandatory": true
     },
     {
-      "id": "BMC_SYM_WAIVER:include/ironduke/cow/SubvolumeRootTree.hpp:findRoot",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
-      "id": "BMC_SYM_WAIVER:include/ironduke/cow/SubvolumeRootTree.hpp:removeRoot",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
       "id": "BMC_SYM_WAIVER:include/ironduke/posix/InodeRecord.hpp:decodeInode",
       "kind": "proof_waiver",
       "owner": "ironduke-maintainers",
@@ -314,30 +298,6 @@
       "mandatory": true
     },
     {
-      "id": "BMC_SYM_WAIVER:include/ironduke/access/AdvisoryLockTable.hpp:coalesceScratchLocks",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
-      "id": "BMC_SYM_WAIVER:include/ironduke/access/AdvisoryLockTable.hpp:releaseProcessLocks",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
-      "id": "BMC_SYM_WAIVER:include/ironduke/access/SubvolumeQuotaTracker.hpp:releaseQuota",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
       "id": "BMC_SYM_WAIVER:include/ironduke/cas/CasDigestIndex.hpp:findDigest",
       "kind": "proof_waiver",
       "owner": "ironduke-maintainers",
@@ -354,14 +314,6 @@
       "mandatory": true
     },
     {
-      "id": "BMC_SYM_WAIVER:include/ironduke/cas/CasDigestIndex.hpp:lookup",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
       "id": "BMC_SYM_WAIVER:include/ironduke/cas/CasDigestIndex.hpp:removeDigest",
       "kind": "proof_waiver",
       "owner": "ironduke-maintainers",
@@ -370,47 +322,7 @@
       "mandatory": true
     },
     {
-      "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorExtentAligner.hpp:alignUpToBlockBoundary",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
       "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorExtentAligner.hpp:planGgufTensorLayout",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
-      "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorExtentAligner.hpp:prevalidateTensorPlan",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
-      "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorExtentAligner.hpp:validateGgufPrefix",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
-      "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorSharedWindow.hpp:authoriseOperation",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
-      "id": "BMC_SYM_WAIVER:include/ironduke/cas/TensorSharedWindow.hpp:clientMappedBytes",
       "kind": "proof_waiver",
       "owner": "ironduke-maintainers",
       "review_date": "2027-06-30",
@@ -450,14 +362,6 @@
       "mandatory": true
     },
     {
-      "id": "BMC_SYM_WAIVER:include/ironduke/workspace/SnapshotSendReceive.hpp:putCleanBlock",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
       "id": "BMC_SYM_WAIVER:include/ironduke/workspace/SnapshotSendReceive.hpp:takeSnapshot",
       "kind": "proof_waiver",
       "owner": "ironduke-maintainers",
@@ -490,22 +394,6 @@
       "mandatory": true
     },
     {
-      "id": "BMC_SYM_WAIVER:include/ironduke/ipc/BlkIpcAdapter.hpp:readSectors",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
-      "id": "BMC_SYM_WAIVER:include/ironduke/cli/VolumeFormatter.hpp:populateFromDirectory",
-      "kind": "proof_waiver",
-      "owner": "ironduke-maintainers",
-      "review_date": "2027-06-30",
-      "disposition": "tracked-waiver",
-      "mandatory": true
-    },
-    {
       "id": "BMC_SYM_WAIVER:include/ironduke/cli/VolumeFormatter.hpp:populateFromTar",
       "kind": "proof_waiver",
       "owner": "ironduke-maintainers",
@@ -522,7 +410,7 @@
       "mandatory": true
     },
     {
-      "id": "CLEAN_ALLOW_CAP:MISRA-M23-039=45",
+      "id": "CLEAN_ALLOW_CAP:MISRA-M23-039=0",
       "kind": "suppression_cap",
       "owner": "ironduke-maintainers",
       "review_date": "2027-06-30",

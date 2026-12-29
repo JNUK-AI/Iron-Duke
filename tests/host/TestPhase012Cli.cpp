@@ -310,4 +310,114 @@ TEST(Phase012Integration, NestedTarImportPreservesPayloadAndRejectsMirrorRoot)
     EXPECT_EQ(std::memcmp(ns->inodes[kSlot].inode.inlineBytes, "ELF!", 4U), 0);
 }
 
+TEST(Phase012System, AuditExecuteCommandJsonEscapingAndTarExtents)
+{
+    DiagnosticRecord rec { };
+    rec.code = IronDukeExitCode::Ok;
+    std::memcpy(rec.message, "line1\nline2\t\"q\"", 15U);
+    rec.messageLen = 15U;
+    char jsonOut[kMaxDiagOutputBytes] { };
+    size_t jsonLen = 0U;
+    ASSERT_TRUE(renderJson(rec, jsonOut, jsonLen));
+    for (size_t i = 0U; (i + 1U) < jsonLen; ++i) {
+        EXPECT_GE(static_cast<uint8_t>(jsonOut[i]), 0x20U);
+    }
+
+    const char* argvMkfs[3] = { "irondukectl", "mkfs", "vol.img" };
+    const ParsedArgs parsed = parseArgs(3, argvMkfs);
+    EXPECT_FALSE(parsed.parseError);
+    EXPECT_EQ(parsed.command, CliCommand::Mkfs);
+    ASSERT_NE(parsed.targetPath, nullptr);
+    EXPECT_STREQ(parsed.targetPath, "vol.img");
+
+    MockImg img(256ULL);
+    BlkIpcAdapter adapter = makeImgAdapter(img, true);
+    DiagnosticRecord diag { };
+    ASSERT_EQ(ironduke::cli::executeCommand(parsed, &adapter, diag), IronDukeExitCode::Ok);
+    EXPECT_EQ(diag.bytesMetric, 256ULL * ironduke::disk::kBlockBytes);
+
+    // 512 B TAR payload rejected by inline-only populateFromTar, persisted by populateFromTarWithExtents.
+    auto ns = std::make_unique<MutableNamespace>();
+    initRootNs(*ns);
+    std::vector<uint8_t> tar(2048U, 0U);
+    std::memcpy(tar.data(), "boot/kernel.elf", 15U);
+    std::snprintf(reinterpret_cast<char*>(tar.data() + 124U), 12U, "%011o", 512U);
+    tar[156U] = '0';
+    std::memset(tar.data() + 512U, 0x7FU, 512U);
+    ImportEntrySummary sum { };
+    EXPECT_EQ(populateFromTar(*ns, tar.data(), tar.size(), sum), FormatStatus::InvalidArgs);
+
+    auto ns2 = std::make_unique<MutableNamespace>();
+    initRootNs(*ns2);
+    auto alloc = std::make_unique<ironduke::cow::ExtentAllocator>();
+    ASSERT_EQ(ironduke::cow::initExtentAllocator(*alloc, 256ULL, 1ULL), ironduke::cow::AllocStatus::Ok);
+    auto maps = std::make_unique<ironduke::posix::FileExtentMap[]>(ironduke::posix::kMaxMutableNodes);
+    ironduke::cli::TarExtentContext<BlkIpcAdapter> extCtx {
+        &adapter,
+        alloc.get(),
+        reinterpret_cast<ironduke::posix::FileExtentMap(*)[ironduke::posix::kMaxMutableNodes]>(maps.get()),
+    };
+    ASSERT_EQ(ironduke::cli::populateFromTarWithExtents(*ns2, extCtx, tar.data(), tar.size(), sum), FormatStatus::Ok);
+    EXPECT_EQ(sum.entriesImported, 1U);
+    EXPECT_EQ(sum.totalBytes, 512ULL);
+    EXPECT_EQ(maps[2].extentCount, 1U);
+
+    // Exercise executeCommand branches (version, help, conformance, unknown, missing image).
+    const char* badArgv[2] = { "irondukectl", "--bad" };
+    EXPECT_EQ(executeCommand(parseArgs(2, badArgv), nullptr, diag), IronDukeExitCode::UsageError);
+    const char* verArgv[2] = { "irondukectl", "--version" };
+    EXPECT_EQ(executeCommand(parseArgs(2, verArgv), nullptr, diag), IronDukeExitCode::Ok);
+    const char* hlpArgv[2] = { "irondukectl", "--help" };
+    EXPECT_EQ(executeCommand(parseArgs(2, hlpArgv), nullptr, diag), IronDukeExitCode::Ok);
+    const char* confArgv[2] = { "irondukectl", "conformance" };
+    EXPECT_EQ(executeCommand(parseArgs(2, confArgv), nullptr, diag), IronDukeExitCode::Ok);
+    EXPECT_EQ(executeCommand(parsed, nullptr, diag), IronDukeExitCode::UsageError);
+    const char* subArgv[3] = { "irondukectl", "subvol", "vol.img" };
+    EXPECT_EQ(executeCommand(parseArgs(3, subArgv), nullptr, diag), IronDukeExitCode::UsageError);
+    EXPECT_EQ(executeCommand(parseArgs(3, subArgv), &adapter, diag), IronDukeExitCode::Ok);
+    MockImg blankImg(256ULL);
+    BlkIpcAdapter blankAdapter = makeImgAdapter(blankImg, true);
+    EXPECT_EQ(executeCommand(parseArgs(3, subArgv), &blankAdapter, diag), IronDukeExitCode::IntegrityError);
+
+    // Exercise VolumeFormatter inline, zero-byte, and error branches.
+    EXPECT_EQ(populateFromTarWithExtents(*ns2, extCtx, nullptr, 0U, sum), FormatStatus::InvalidArgs);
+    std::vector<uint8_t> smallTar(1024U, 0U);
+    std::memcpy(smallTar.data(), "tiny.txt", 8U);
+    std::snprintf(reinterpret_cast<char*>(smallTar.data() + 124U), 12U, "%011o", 4U);
+    smallTar[156U] = '0';
+    std::memcpy(smallTar.data() + 512U, "abcd", 4U);
+    EXPECT_EQ(populateFromTarWithExtents(*ns2, extCtx, smallTar.data(), smallTar.size(), sum), FormatStatus::Ok);
+    std::vector<uint8_t> zeroTar(1024U, 0U);
+    std::memcpy(zeroTar.data(), "empty.txt", 9U);
+    zeroTar[156U] = '0';
+    EXPECT_EQ(populateFromTarWithExtents(*ns2, extCtx, zeroTar.data(), zeroTar.size(), sum), FormatStatus::Ok);
+    std::vector<uint8_t> absTar(512U, 0U);
+    std::memcpy(absTar.data(), "/abs", 4U);
+    absTar[156U] = '0';
+    EXPECT_EQ(
+        populateFromTarWithExtents(*ns2, extCtx, absTar.data(), absTar.size(), sum), FormatStatus::CorruptArchive);
+    std::vector<uint8_t> slashFileTar(512U, 0U);
+    std::memcpy(slashFileTar.data(), "dir/", 4U);
+    slashFileTar[156U] = '0';
+    EXPECT_EQ(populateFromTarWithExtents(*ns2, extCtx, slashFileTar.data(), slashFileTar.size(), sum),
+        FormatStatus::CorruptArchive);
+    EXPECT_EQ(ironduke::cli::persistTarPayload(adapter, *alloc, nullptr, 0U, { nullptr, nullptr }),
+        FormatStatus::InvalidArgs);
+    std::vector<uint8_t> dirSlashTar(512U, 0U);
+    std::memcpy(dirSlashTar.data(), "d/", 2U);
+    dirSlashTar[156U] = '5';
+    EXPECT_EQ(populateFromTarWithExtents(*ns2, extCtx, dirSlashTar.data(), dirSlashTar.size(), sum), FormatStatus::Ok);
+    std::vector<uint8_t> badOctTar(512U, 0U);
+    std::memcpy(badOctTar.data(), "bad", 3U);
+    std::memcpy(badOctTar.data() + 124U, "999", 3U);
+    badOctTar[156U] = '0';
+    EXPECT_EQ(populateFromTarWithExtents(*ns2, extCtx, badOctTar.data(), badOctTar.size(), sum),
+        FormatStatus::CorruptArchive);
+    std::vector<uint8_t> emptyNameTar(512U, 0U);
+    emptyNameTar[0] = 0U;
+    EXPECT_EQ(
+        populateFromTarWithExtents(*ns2, extCtx, emptyNameTar.data(), emptyNameTar.size(), sum), FormatStatus::Ok);
+    EXPECT_EQ(renderJson(rec, jsonOut, jsonLen), true);
+}
+
 } // namespace

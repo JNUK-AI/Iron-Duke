@@ -2,6 +2,7 @@
 
 #include "ironduke/posix/DirectoryBTree.hpp"
 #include "ironduke/posix/InodeRecord.hpp"
+#include "ironduke/posix/SubvolumePortal.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -255,10 +256,11 @@ constexpr void extractNextComponent(
 /// @param rawPath Input path bytes to resolve.
 /// @param rawLen Byte length of `rawPath`.
 /// @param outResolved Output canonical path, inode, and symlink hop count.
+/// @param portals Optional nested subvolume portal table for cross-subvolume traversal.
 /// @return `PathStatus::Ok`, `SymlinkLoop`, `NotFound`, `NotDirectory`, or `InvalidPath`.
 // clean-allow: CC-001, CC-004
-[[nodiscard]] constexpr PathStatus resolvePath(
-    const PathNamespaceView& view, const char* rawPath, size_t rawLen, ResolvedPath& outResolved) noexcept
+[[nodiscard]] constexpr PathStatus resolvePath(const PathNamespaceView& view, const char* rawPath, size_t rawLen,
+    ResolvedPath& outResolved, const SubvolumePortalTable* portals = nullptr) noexcept
 {
     if ((rawPath == nullptr) || (rawLen == 0U)) {
         return PathStatus::InvalidPath;
@@ -271,15 +273,17 @@ constexpr void extractNextComponent(
             return PathStatus::InvalidPath;
         }
     }
+    const bool trailingSlashRequired = (rawPath[rawLen - 1U] == '/');
     char work[kMaxPathBytes] { };
     for (size_t i = 0U; i < rawLen; ++i) {
         work[i] = rawPath[i];
     }
-    work[rawLen]     = '\0';
-    size_t workLen   = rawLen;
-    InodeId curInode = view.chrootInode;
-    uint32_t hops    = 0U;
-    size_t pos       = 0U;
+    work[rawLen]       = '\0';
+    size_t workLen     = rawLen;
+    InodeId curInode   = view.chrootInode;
+    uint64_t curSubvol = view.rootSubvolumeId;
+    uint32_t hops      = 0U;
+    size_t pos         = 0U;
     InodeId parentStack[64] { };
     char nameStack[64][kMaxNameBytes + 1U] { };
     size_t nameLens[64] { };
@@ -344,8 +348,9 @@ constexpr void extractNextComponent(
             workLen = nextLen;
             pos     = 0U;
             if (sym.target[0] == '/') {
-                curInode = view.chrootInode;
-                depth    = 0U;
+                curInode  = view.chrootInode;
+                curSubvol = view.rootSubvolumeId;
+                depth     = 0U;
             }
             continue;
         }
@@ -359,8 +364,16 @@ constexpr void extractNextComponent(
         }
         ++depth;
         curInode = entry.targetInode;
+        if ((portals != nullptr) && isPortalAttachment(*portals, curSubvol, curInode)) {
+            cow::SubvolumeId targetSub { };
+            InodeId targetRoot { };
+            if (traversePortal(*portals, curSubvol, curInode, targetSub, targetRoot) == PortalStatus::Ok) {
+                curSubvol = targetSub.value;
+                curInode  = targetRoot;
+            }
+        }
     }
-    if ((workLen > 0U) && (work[workLen - 1U] == '/') && (findDirInView(view, curInode) == kMaxResolverNodes)) {
+    if (trailingSlashRequired && (findDirInView(view, curInode) == kMaxResolverNodes)) {
         return PathStatus::NotDirectory;
     }
     outResolved.canonical[0] = '/';
@@ -384,7 +397,7 @@ constexpr void extractNextComponent(
     outResolved.canonical[w] = '\0';
     outResolved.byteLength   = w;
     outResolved.targetInode  = curInode;
-    outResolved.subvolumeId  = view.rootSubvolumeId;
+    outResolved.subvolumeId  = curSubvol;
     outResolved.symlinkHops  = hops;
     return PathStatus::Ok;
 }

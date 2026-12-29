@@ -272,8 +272,10 @@ static_assert(sizeof(GgufHeaderPrefixWire) == 24U, "GgufHeaderPrefixWire must eq
     if (failRc != AlignStatus::Ok) {
         while (placedCount > 0U) {
             --placedCount;
-            // clean-allow: MISRA-M23-039
-            static_cast<void>(cow::reclaimUncommittedExtent(alloc, outPlan.placements[placedCount].physicalExtent));
+            if (cow::reclaimUncommittedExtent(alloc, outPlan.placements[placedCount].physicalExtent)
+                != cow::AllocStatus::Ok) {
+                break;
+            }
         }
         outPlan = AlignedExtentPlan { };
         return failRc;

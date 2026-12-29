@@ -222,10 +222,23 @@ struct CommitOutcome {
         outOutcome.status = CommitStatus::ConflictDetected;
         return outOutcome.status;
     }
+    cow::TransactionBatch batch { };
+    const uint64_t batchPriorGen = (ctx.nextGeneration > 0ULL) ? (ctx.nextGeneration - 1ULL) : 0ULL;
+    if (cow::beginBatch(batch, batchPriorGen, liveRoot.blockIdx) != cow::BatchStatus::Ok) {
+        outOutcome.status = CommitStatus::TreeFailure;
+        return outOutcome.status;
+    }
     cow::ShadowMutationContext stagedCtx = ctx;
-    stagedCtx.retireReplacedNodes        = false;
+    stagedCtx.batch                      = &batch;
+    stagedCtx.retireReplacedNodes        = true;
     cow::ShadowTreeRoot newRoot { };
     if (applyStagedEdits(stagedCtx, liveRoot, sandbox.branches[branchSlot], newRoot) != CommitStatus::Ok) {
+        if (batch.state == cow::BatchState::Active) {
+            if (cow::abortBatch(batch, *ctx.allocator) != cow::BatchStatus::Ok) {
+                outOutcome.status = CommitStatus::TreeFailure;
+                return outOutcome.status;
+            }
+        }
         outOutcome.status = CommitStatus::TreeFailure;
         return outOutcome.status;
     }
@@ -238,13 +251,42 @@ struct CommitOutcome {
         true,
     };
     if (cow::upsertRoot(mgr.rootTree, updatedEntry) != cow::SubvolumeStatus::Ok) {
+        if (batch.state == cow::BatchState::Active) {
+            if (cow::abortBatch(batch, *ctx.allocator) != cow::BatchStatus::Ok) {
+                outOutcome.status = CommitStatus::TreeFailure;
+                return outOutcome.status;
+            }
+        }
         outOutcome.status = CommitStatus::TreeFailure;
         return outOutcome.status;
     }
-    if (ctx.retireReplacedNodes && (liveRoot.blockIdx != 0ULL) && (liveRoot.blockIdx != newRoot.blockIdx)) {
-        // clean-allow: MISRA-M23-039
-        static_cast<void>(cow::releaseExtent(*ctx.allocator, { liveRoot.blockIdx, 1ULL }, newRoot.generation));
+    for (size_t i = 0U; i < batch.retireCount; ++i) {
+        const cow::ExtentRange r = batch.stagedRetires[i];
+        bool isTemp              = false;
+        for (size_t k = 0U; k < batch.allocCount; ++k) {
+            if ((batch.stagedAllocs[k].range.startBlock == r.startBlock)
+                && (batch.stagedAllocs[k].range.blockCount == r.blockCount)) {
+                isTemp = true;
+                break;
+            }
+        }
+        if (isTemp) {
+            for (uint64_t off = 0ULL; off < r.blockCount; ++off) {
+                cow::releaseAbortedShadowBlock(ctx.store, r.startBlock + off);
+            }
+            if (cow::reclaimUncommittedExtent(*ctx.allocator, r) != cow::AllocStatus::Ok) {
+                outOutcome.status = CommitStatus::TreeFailure;
+                return outOutcome.status;
+            }
+        } else if (ctx.retireReplacedNodes) {
+            if (cow::releaseExtent(*ctx.allocator, r, newRoot.generation) != cow::AllocStatus::Ok) {
+                // Keep committed root even if an external reference already retired r.
+            }
+        } else {
+            // Retain replaced nodes when automatic retirement is disabled.
+        }
     }
+    batch.state                         = cow::BatchState::Committed;
     mgr.slots[baseSlot].rootBlockIdx    = newRoot.blockIdx;
     mgr.slots[baseSlot].rootLevel       = newRoot.level;
     mgr.slots[baseSlot].generation      = newRoot.generation;
