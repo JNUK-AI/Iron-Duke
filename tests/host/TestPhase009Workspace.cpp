@@ -940,6 +940,14 @@ TEST(Phase009Fault, FailedCommitPreservesLiveRootAndBranchIdReuseSucceeds)
     ASSERT_EQ(spawnAgentBranch(*sandbox, *snaps, *mgr, *alloc, { 1ULL, { 2ULL }, { 4ULL }, 1ULL, key, b2 }),
         SandboxStatus::Ok);
     EXPECT_EQ(stageBranchEdit(*sandbox, 1ULL, key, b2, e0), SandboxStatus::Ok);
+
+    // Forged key passed to stageBranchEdit must fail closed with BadgeDenied.
+    Digest256 wrongKey { };
+    wrongKey.bytes[0] = 0xE1U;
+    CapabilityBadge forgedBadge { };
+    ASSERT_EQ(
+        mintRootBadge(wrongKey, 4ULL, { 1ULL }, 1ULL, ironduke::access::kRightWrite, forgedBadge), BadgeStatus::Ok);
+    EXPECT_EQ(stageBranchEdit(*sandbox, 1ULL, wrongKey, forgedBadge, e0), SandboxStatus::BadgeDenied);
 }
 
 TEST(Phase009Security, AuditShadowSnapshotDeleteRollbackAndMerkleDiffGen)
@@ -972,6 +980,15 @@ TEST(Phase009Security, AuditShadowSnapshotDeleteRollbackAndMerkleDiffGen)
     const RollbackResult rb = rollbackToAncestor(*rMgr, *rSnaps, *rAlloc, { 1ULL }, { 2ULL });
     ASSERT_EQ(rb.status, RollbackStatus::Ok);
     EXPECT_EQ(rb.restoredGeneration, 3ULL);
+
+    // Failed releaseReplacedExtents reverts rootTree back to the prior root without leaking snapshot refs.
+    rMgr->slots[0].trackedExtents[rMgr->slots[0].extentCount] = { 999ULL, 1ULL };
+    ++rMgr->slots[0].extentCount;
+    const RollbackResult badRb = rollbackToAncestor(*rMgr, *rSnaps, *rAlloc, { 1ULL }, { 2ULL });
+    EXPECT_EQ(badRb.status, RollbackStatus::ExtentError);
+    ironduke::cow::SubvolumeRootEntry reverted { };
+    ASSERT_EQ(ironduke::cow::findRoot(rMgr->rootTree, { 1ULL }, reverted), ironduke::cow::SubvolumeStatus::Ok);
+    EXPECT_EQ(reverted.generation, 3ULL);
 
     // MerkleTreeDiff distinguishes changed BTreeChildPtr::generation.
     EXPECT_FALSE(subtreesIdentical({ 18ULL, 10ULL, { } }, { 18ULL, 99ULL, { } }));

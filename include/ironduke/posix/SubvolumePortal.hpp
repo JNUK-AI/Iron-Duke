@@ -181,6 +181,9 @@ struct SubvolumePortalTable {
     if (!crossed) {
         return PortalStatus::NotFound;
     }
+    if (isPortalAttachment(table, curSub, curDir)) {
+        return PortalStatus::PortalCycle;
+    }
     outSubvolumeId = cow::SubvolumeId { curSub };
     outRootInode   = curDir;
     return PortalStatus::Ok;

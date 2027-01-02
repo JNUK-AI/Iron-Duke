@@ -400,4 +400,63 @@ TEST(Phase007Fault, RunawayPeerStopsAtReservationPreservingGuaranteedSpace)
     EXPECT_EQ(transient.count, 0U);
 }
 
+TEST(Phase007Security, AuthorityGateFailClosedCycleOrderAndBounds)
+{
+    auto ns                  = std::make_unique<ironduke::posix::MutableNamespace>();
+    ns->subvolumeId          = 1ULL;
+    ns->nextInodeNumber      = 4ULL;
+    ns->inodes[0].active     = true;
+    ns->inodes[0].inode.id   = InodeId { 1ULL };
+    ns->inodes[0].inode.kind = PosixNodeKind::Directory;
+    ns->inodes[0].parentDir  = InodeId { 2ULL };
+    ns->inodes[1].active     = true;
+    ns->inodes[1].inode.id   = InodeId { 2ULL };
+    ns->inodes[1].inode.kind = PosixNodeKind::Directory;
+    ns->inodes[1].parentDir  = InodeId { 1ULL };
+    ns->inodes[2].active     = true;
+    ns->inodes[2].inode.id   = InodeId { 3ULL };
+    ns->inodes[2].inode.kind = PosixNodeKind::Directory;
+    ns->inodes[2].parentDir  = InodeId { 1ULL };
+
+    // Parent cycle (1 -> 2 -> 1) must fail closed for subtree confinement.
+    EXPECT_FALSE(ironduke::access::verifyBadgeSubtreeConfinement(*ns, InodeId { 3ULL }, InodeId { 1ULL }));
+    // Non-existent matching inode must fail closed.
+    EXPECT_FALSE(ironduke::access::verifyBadgeSubtreeConfinement(*ns, InodeId { 99ULL }, InodeId { 99ULL }));
+
+    // Invalid badge MAC must report AuthenticationFailed before probing subtree confinement.
+    Digest256 key { };
+    key.bytes[0] = 0x77U;
+    CapabilityBadge forged { };
+    ASSERT_EQ(mintRootBadge(key, 1ULL, InodeId { 3ULL }, 1ULL, kRightRead, forged), BadgeStatus::Ok);
+    forged.tag.bytes[0] ^= 0xFFU;
+    CallerCreds creds { 1000U, 1000U, 0U, { } };
+    InodeRecord outside = ns->inodes[0].inode;
+    outside.subvolumeId = 1ULL;
+    outside.mode        = 0777U;
+    AuthorityContext ctx { key, 1ULL, 1ULL, false, kRightRead, ns.get() };
+    const AuthorityDecision dec = authoriseOperation(ctx, forged, creds, outside, { kAccessRead, false, 0U, 0U });
+    EXPECT_EQ(dec.verdict, GateVerdict::DeniedByBadge);
+    EXPECT_EQ(dec.badgeOutcome, BadgeStatus::AuthenticationFailed);
+
+    // Cross-subvolume mismatch must fail closed with ScopeMismatch.
+    CapabilityBadge validBadge { };
+    ASSERT_EQ(mintRootBadge(key, 2ULL, InodeId { 1ULL }, 1ULL, kRightRead, validBadge), BadgeStatus::Ok);
+    AuthorityContext wrongSubCtx { key, 2ULL, 1ULL, true, kRightRead, ns.get() };
+    const AuthorityDecision subDec
+        = authoriseOperation(wrongSubCtx, validBadge, creds, outside, { kAccessRead, false, 0U, 0U });
+    EXPECT_EQ(subDec.verdict, GateVerdict::DeniedByBadge);
+    EXPECT_EQ(subDec.badgeOutcome, BadgeStatus::ScopeMismatch);
+
+    // Invalid LockKind must be rejected fail-closed.
+    AdvisoryLockTable locks { };
+    ByteRangeLock badLock { 1ULL, InodeId { 1ULL }, 10ULL, 0ULL, 16ULL, static_cast<LockKind>(99U), true };
+    EXPECT_EQ(applyLock(locks, badLock), LockStatus::InvalidRange);
+
+    // SpaceReservationGuard rejects over-consumed pool state fail-closed.
+    SpaceReservationGuard guard { };
+    ASSERT_EQ(initReservationGuard(guard, 100ULL), ReservationStatus::Ok);
+    guard.totalUsedBlocks = 150ULL;
+    EXPECT_EQ(setReservation(guard, SubvolumeId { 1ULL }, 10ULL), ReservationStatus::InvalidArgs);
+}
+
 } // namespace

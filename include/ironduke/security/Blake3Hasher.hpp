@@ -35,7 +35,7 @@ inline constexpr size_t kBlake3Rounds = 7U;
 inline constexpr size_t kBlake3MaxContextBytes = 256U;
 
 /// @brief Maximum tree stack depth for bounded iterative `BLAKE3` reduction.
-inline constexpr size_t kBlake3MaxStackDepth = 32U;
+inline constexpr size_t kBlake3MaxStackDepth = 56U;
 
 /// @brief Domain flag marking the first block of a chunk.
 inline constexpr uint32_t kBlake3ChunkStart = 1U;
@@ -297,7 +297,8 @@ template <typename ByteT>
         chunkCount = 1U;
     }
     uint32_t stack[kBlake3MaxStackDepth][kBlake3CvWords] { };
-    size_t stackLen = 0U;
+    size_t stackLen     = 0U;
+    size_t maxStackUsed = 0U;
     for (size_t c = 0U; c < chunkCount; ++c) {
         const size_t offset = c * kBlake3ChunkBytes;
         size_t cLen         = effLen - offset;
@@ -310,6 +311,9 @@ template <typename ByteT>
         const uint32_t cFlags = baseFlags | ((chunkCount == 1U) ? kBlake3SingleChunkRootBit : 0U);
         compressChunkBlocks(src + offset, cLen, static_cast<uint64_t>(c), cFlags, stack[stackLen]);
         ++stackLen;
+        if (stackLen > maxStackUsed) {
+            maxStackUsed = stackLen;
+        }
         size_t total       = c + 1U;
         const bool isFinal = total == chunkCount;
         while ((stackLen >= 2U) && (isFinal || ((total & 1U) == 0U))) {
@@ -333,7 +337,7 @@ template <typename ByteT>
         out.bytes[(i * 4U) + 3U] = static_cast<uint8_t>((stack[0][i] >> 24U) & 0xFFU);
     }
     if !consteval {
-        for (size_t s = 0U; s < kBlake3MaxStackDepth; ++s) {
+        for (size_t s = 0U; s < maxStackUsed; ++s) {
             for (size_t i = 0U; i < kBlake3CvWords; ++i) {
                 volatile uint32_t* slot = &stack[s][i];
                 *slot                   = 0U;

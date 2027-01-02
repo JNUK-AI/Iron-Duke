@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 436" width="1200" height="436" role="img" aria-labelledby="id-ver-title id-ver-desc">
   <title id="id-ver-title">Vanguard Verification and Assurance Highlights</title>
-  <desc id="id-ver-desc">High-contrast KPI strip and five-stage verification pipeline for Iron Duke Stage R5.1 showing 93.8 percent gcov line coverage, 1664 B maximum stream stack frame, 87 formal proofs, 8 of 8 curated mutants killed, and 77 of 77 passing gates with zero waivers.</desc>
+  <desc id="id-ver-desc">High-contrast KPI strip and five-stage verification pipeline for Iron Duke post-audit showing 92.2 percent gcov line coverage, 1664 B maximum stream stack frame, 100 formal proofs, 18 of 18 strict mutants killed, and 78 of 78 passing gates with zero test waivers.</desc>
 
   <defs>
     <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
@@ -34,7 +34,6 @@
     </style>
   </defs>
 
-  <!-- Outer obsidian canvas and high-contrast frame -->
   <rect x="0" y="0" width="1200" height="436" rx="14" fill="url(#bg-grad)"/>
   <rect x="8" y="8" width="1184" height="420" rx="10" fill="none" stroke="#4f6d8c" stroke-width="1.5"/>
   <path d="M 8 36 L 8 18 Q 8 8 18 8 L 44 8" fill="none" stroke="#67e8f9" stroke-width="3" stroke-linecap="round"/>
@@ -42,86 +41,79 @@
   <path d="M 8 400 L 8 418 Q 8 428 18 428 L 44 428" fill="none" stroke="#67e8f9" stroke-width="3" stroke-linecap="round"/>
   <path d="M 1156 428 L 1182 428 Q 1192 428 1192 418 L 1192 400" fill="none" stroke="#67e8f9" stroke-width="3" stroke-linecap="round"/>
 
-  <!-- Top Header -->
   <text x="28" y="36" class="sans title">Vanguard Verification &amp; Assurance Highlights</text>
-  <text x="434" y="36" class="mono subtitle">Stage R5.1 · 77/77 gates · 0 waivers</text>
+  <text x="434" y="36" class="mono subtitle">2027-01-02 · 78/78 gates · 21/21 escapes closed</text>
   <text x="1172" y="36" text-anchor="end" class="mono subtitle">SysML v2 · Z3 · TLA+ · ESBMC · libFuzzer</text>
 
-  <!-- ===================================================================== -->
-  <!-- KPI Strip (4 high-contrast cards)                                     -->
-  <!-- ===================================================================== -->
   <rect x="22" y="52" width="277" height="78" rx="8" fill="#151f2e" stroke="#67e8f9" stroke-width="1.5"/>
   <rect x="22" y="52" width="5" height="78" rx="2.5" fill="#67e8f9"/>
-  <text x="42" y="86" class="mono kpi-val">93.8%</text>
+  <text x="42" y="86" class="mono kpi-val">92.2%</text>
   <text x="42" y="105" class="sans kpi-label">Host Line Coverage (gcov)</text>
-  <text x="42" y="120" class="mono kpi-sub">99.8% func · 81.2% branch</text>
+  <text x="42" y="120" class="mono kpi-sub">99.4% func · 78.0% branch</text>
 
   <rect x="315" y="52" width="277" height="78" rx="8" fill="#151f2e" stroke="#fcd34d" stroke-width="1.5"/>
   <rect x="315" y="52" width="5" height="78" rx="2.5" fill="#fcd34d"/>
   <text x="335" y="86" class="mono kpi-val-gold">1664 B</text>
   <text x="335" y="105" class="sans kpi-label">Max Stream Stack (-O2)</text>
-  <text x="335" y="120" class="mono kpi-sub">-91.8% vs 20192 B · ≤ 4096 B</text>
+  <text x="335" y="120" class="mono kpi-sub">OCI 1664 B · host 1648 B</text>
 
   <rect x="608" y="52" width="277" height="78" rx="8" fill="#151f2e" stroke="#6685a6" stroke-width="1.4"/>
   <rect x="608" y="52" width="5" height="78" rx="2.5" fill="#67e8f9"/>
-  <text x="628" y="86" class="mono kpi-val">87 Proofs</text>
+  <text x="628" y="86" class="mono kpi-val">100 Proofs</text>
   <text x="628" y="105" class="sans kpi-label">Formal Verification Suite</text>
-  <text x="628" y="120" class="mono kpi-sub">62 Z3 · 12 TLA+ · 13 ESBMC</text>
+  <text x="628" y="120" class="mono kpi-sub">75 Z3 · 12 TLA+ · 13 ESBMC</text>
 
   <rect x="901" y="52" width="277" height="78" rx="8" fill="#151f2e" stroke="#6685a6" stroke-width="1.4"/>
   <rect x="901" y="52" width="5" height="78" rx="2.5" fill="#67e8f9"/>
-  <text x="921" y="86" class="mono kpi-val">8 / 8</text>
-  <text x="921" y="105" class="sans kpi-label">Curated Mutants Killed</text>
-  <text x="921" y="120" class="mono kpi-sub">30 sanitiser/fuzz · 0 waivers</text>
+  <text x="921" y="86" class="mono kpi-val">18 / 18</text>
+  <text x="921" y="105" class="sans kpi-label">Strict Mutants Killed</text>
+  <text x="921" y="120" class="mono kpi-sub">35 sanitiser/fuzz · 0 waivers</text>
 
-  <!-- ===================================================================== -->
-  <!-- Bottom Panel: 5-Stage Model-Driven Verification Pipeline              -->
-  <!-- ===================================================================== -->
   <rect x="22" y="148" width="1156" height="268" rx="8" fill="#0f1621" stroke="#506c8a" stroke-width="1.2"/>
   <rect x="22" y="148" width="5.5" height="268" rx="2.75" fill="#fcd34d"/>
 
   <text x="40" y="174" class="sans panel-tag-gold">PROOF PIPELINE</text>
   <text x="166" y="174" class="sans panel-title">Model-Driven Verification &amp; Release Pipeline</text>
-  <text x="1158" y="174" text-anchor="end" class="mono subtitle">11/11 disciplines · 0 waivers</text>
+  <text x="1158" y="174" text-anchor="end" class="mono subtitle">11/11 disciplines · 0 test waivers</text>
 
   <rect x="41" y="192" width="206" height="170" rx="6" fill="#151f2e" stroke="#6685a6" stroke-width="1.3"/>
   <text x="144" y="216" text-anchor="middle" class="sans stage-num">STAGE 1 · SPEC</text>
   <text x="144" y="238" text-anchor="middle" class="sans stage-title">SysML v2 Models</text>
-  <text x="144" y="270" text-anchor="middle" class="mono stage-big">88</text>
+  <text x="144" y="270" text-anchor="middle" class="mono stage-big">99</text>
   <text x="144" y="294" text-anchor="middle" class="sans stage-sub">100% @NormativeRef</text>
-  <text x="144" y="314" text-anchor="middle" class="sans stage-sub">98 ABI constants</text>
+  <text x="144" y="314" text-anchor="middle" class="sans stage-sub">100 ABI constants</text>
   <text x="144" y="334" text-anchor="middle" class="sans stage-sub">12-module DAG spec</text>
 
   <rect x="269" y="192" width="206" height="170" rx="6" fill="#151f2e" stroke="#6685a6" stroke-width="1.3"/>
   <text x="372" y="216" text-anchor="middle" class="sans stage-num">STAGE 2 · CODE</text>
   <text x="372" y="238" text-anchor="middle" class="sans stage-title">Freestanding C++23</text>
   <text x="372" y="270" text-anchor="middle" class="mono stage-big">74</text>
-  <text x="372" y="294" text-anchor="middle" class="sans stage-sub">623 @satisfies symbols</text>
+  <text x="372" y="294" text-anchor="middle" class="sans stage-sub">658 @satisfies symbols</text>
   <text x="372" y="314" text-anchor="middle" class="sans stage-sub">MISRA C++:2023 clean</text>
   <text x="372" y="334" text-anchor="middle" class="sans stage-sub">Doxygen + STE100</text>
 
   <rect x="497" y="192" width="206" height="170" rx="6" fill="#151f2e" stroke="#67e8f9" stroke-width="1.6"/>
   <text x="600" y="216" text-anchor="middle" class="sans stage-num">STAGE 3 · PROOFS</text>
   <text x="600" y="238" text-anchor="middle" class="sans stage-title">Formal Proofs</text>
-  <text x="600" y="270" text-anchor="middle" class="mono stage-big">87</text>
-  <text x="600" y="294" text-anchor="middle" class="sans stage-sub">62 Z3 SMT proofs</text>
+  <text x="600" y="270" text-anchor="middle" class="mono stage-big">100</text>
+  <text x="600" y="294" text-anchor="middle" class="sans stage-sub">75 Z3 SMT proofs</text>
   <text x="600" y="314" text-anchor="middle" class="sans stage-sub">12 TLA+ / TLC models</text>
   <text x="600" y="334" text-anchor="middle" class="sans stage-sub">13 ESBMC + vacuity</text>
 
   <rect x="725" y="192" width="206" height="170" rx="6" fill="#151f2e" stroke="#6685a6" stroke-width="1.3"/>
   <text x="828" y="216" text-anchor="middle" class="sans stage-num">STAGE 4 · DYNAMIC</text>
   <text x="828" y="238" text-anchor="middle" class="sans stage-title">Tests &amp; Fuzzing</text>
-  <text x="828" y="270" text-anchor="middle" class="mono stage-big">30</text>
+  <text x="828" y="270" text-anchor="middle" class="mono stage-big">35</text>
   <text x="828" y="294" text-anchor="middle" class="sans stage-sub">16 ASan/UBSan suites</text>
-  <text x="828" y="314" text-anchor="middle" class="sans stage-sub">14 libFuzzer targets</text>
-  <text x="828" y="334" text-anchor="middle" class="sans stage-sub">stack + mutation gates</text>
+  <text x="828" y="314" text-anchor="middle" class="sans stage-sub">19 libFuzzer targets</text>
+  <text x="828" y="334" text-anchor="middle" class="sans stage-sub">18/18 strict mutants</text>
 
   <rect x="953" y="192" width="206" height="170" rx="6" fill="#151f2e" stroke="#fcd34d" stroke-width="1.6"/>
   <text x="1056" y="216" text-anchor="middle" class="sans stage-num-gold">STAGE 5 · GATE</text>
   <text x="1056" y="238" text-anchor="middle" class="sans stage-title">Zero-Waiver Gate</text>
-  <text x="1056" y="270" text-anchor="middle" class="mono stage-big-gold">77/77</text>
+  <text x="1056" y="270" text-anchor="middle" class="mono stage-big-gold">78/78</text>
   <text x="1056" y="294" text-anchor="middle" class="sans stage-sub">11/11 disciplines pass</text>
-  <text x="1056" y="314" text-anchor="middle" class="sans stage-sub">0 active waivers</text>
+  <text x="1056" y="314" text-anchor="middle" class="sans stage-sub">21/21 escapes closed</text>
   <text x="1056" y="334" text-anchor="middle" class="sans stage-sub">0 B Ring-0 TCB</text>
 
   <line x1="247" y1="277" x2="267" y2="277" stroke="#67e8f9" stroke-width="2" marker-end="url(#arrow-cyan)"/>
@@ -129,7 +121,6 @@
   <line x1="703" y1="277" x2="723" y2="277" stroke="#67e8f9" stroke-width="2" marker-end="url(#arrow-cyan)"/>
   <line x1="931" y1="277" x2="951" y2="277" stroke="#fcd34d" stroke-width="2.1" marker-end="url(#arrow-gold)"/>
 
-  <!-- Footer strip -->
   <rect x="41" y="376" width="1118" height="28" rx="5" fill="#0b111b" stroke="#3b526b" stroke-width="1"/>
-  <text x="600" y="394" text-anchor="middle" class="sans note-text">Host builds verify all 12 phases plus Stage R5.1  ·  QEMU + OVMF guest boot and Ring-3 static PIE linking sit outside host CMake</text>
+  <text x="600" y="394" text-anchor="middle" class="sans note-text">Verified on host GCC 14.2 and offline OCI GCC 16.2 · QEMU + OVMF guest boot and Ring-3 PIE link sit outside host CMake</text>
 </svg>

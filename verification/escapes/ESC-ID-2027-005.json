@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2027-005",
+  "project": "ironduke",
+  "observed_revision": "fd789d952d31b4af93880f256218680586555100",
+  "vanguard_revision": "a53b90a492dad645845c2e54808e5e7865aa6feb",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Public storage, pool, cache, lock, reservation, CAS, metadata, IPC, and diagnostic APIs validate struct counts, enum values, wire padding, and unsigned arithmetic bounds fail-closed.",
+  "actual_behaviour": "Unvalidated memberCount/replicaCount/bucketCount/validCount/extentCount/pool.count, invalid LockKind/LockRank/WriteMode/ExitCode enums, embedded null attribute names, unzeroed Poly1305/reconstructed buffers, and unchecked unsigned subtractions caused OOB accesses, underflows, or malformed output.",
+  "reproduction": "Call transitionMemberHealth with state.memberCount = 20 and memberSlot = 18, or call computeAvailableUnreserved with totalUsedBlocks > totalPoolBlocks, or pass invalid LockKind/WriteMode/LockRank values.",
+  "severity": "high",
+  "violated_obligation": "REQ-ID-012-05",
+  "primary_cause": "ESC-BOUND",
+  "secondary_causes": [
+    "ESC-PROOF"
+  ],
+  "exposure_class": "pre_release",
+  "previous_state": "validated",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase003Raid.cpp",
+  "evidence_refs": [
+    "include/ironduke/raid/DegradedPoolController.hpp",
+    "include/ironduke/raid/LiveResilverEngine.hpp",
+    "include/ironduke/cow/ArcBlockCache.hpp",
+    "include/ironduke/access/AdvisoryLockTable.hpp",
+    "include/ironduke/access/SpaceReservationGuard.hpp",
+    "include/ironduke/ipc/SmpServerDispatcher.hpp"
+  ],
+  "prevention_proposal": "Enforce explicit count, enum, null-byte, padding, and checked-arithmetic guards across all affected modules with volatileZero on secret/reconstructed buffers and add regression tests.",
+  "closure_evidence": {
+    "remediation_summary": "Added bounded count, enum, padding, embedded-null, and overflow/underflow checks across security, raid, cow, posix, boot, access, cas, meta, ipc, and cli headers, plus volatileZero scrubbing on Poly1305 and failed reconstructed buffers.",
+    "prevention_gate": "Regression tests in TestPhase003Raid, TestPhase005Posix, TestPhase006Boot, TestPhase007Access, TestPhase010Meta, TestPhase011Ipc, and TestPhase012Cli pass under ASan, UBSan, unsigned-integer-overflow, and libFuzzer.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
+}

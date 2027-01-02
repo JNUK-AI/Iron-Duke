@@ -20,11 +20,11 @@ Fixed `4096 B` Merkle `B+tree` nodes cap tree depth at eight levels without over
 
 Inodes store `64`-bit identifiers, node kinds, link counts, modes, and nanosecond timestamps. Hash-indexed `B+tree` directories accept names up to `255 B` excluding slash and null bytes. Tiny payloads up to `256 B` store inline, and sparse holes read as zero bytes.
 
-Positional streams execute atomic `CoW` writes, appends, and truncations. Path resolution confines `chroot` walks and caps symlink expansion at `40` hops returning `ELOOP`. Nested subvolume portals assign distinct device identifiers and reject cross-subvolume hard links with `EXDEV`. Reflinks clone files without copying data blocks.
+Positional streams execute atomic `CoW` writes, appends, and truncations. Path resolution confines `chroot` walks, restores portal subvolume identifiers on parent steps, rejects portal cycles, and caps symlink expansion at `40` hops returning `ELOOP`. Nested subvolume portals assign distinct device identifiers and reject cross-subvolume hard links with `EXDEV`. Reflinks clone files without copying data blocks.
 
 ## Clause 5: Access Control, Locks, and Quotas (`REQ-ID-005`)
 
-Keyed `BLAKE3` capability badges scope subvolumes, subtrees, and monotonic rights masks. Discretionary checks enforce `POSIX.1-2024` user, group, supplementary-group, sticky-bit, and special-bit rules. The authority gate grants access only when both badge and discretionary checks pass. Advisory lock tables manage byte ranges per subvolume inode and clear locks on close. Dual quotas enforce referenced byte, inode, and exclusive block caps returning `EDQUOT`, while reservations shield guaranteed minimum blocks.
+Keyed `BLAKE3` capability badges scope subvolumes, subtrees, and monotonic rights masks. Discretionary checks enforce `POSIX.1-2024` user, group, supplementary-group, sticky-bit, and special-bit rules. The authority gate authenticates badges before subtree checks, fails closed on parent cycles or subvolume mismatches, and requires both checks to pass. Advisory lock tables manage byte ranges per subvolume inode and clear locks on close. Dual quotas enforce referenced byte, inode, and exclusive block caps returning `EDQUOT`, while reservations shield guaranteed minimum blocks.
 
 ## Clause 6: `CAS` Deduplication and Zero-Copy Tensors (`REQ-ID-006`)
 
@@ -32,7 +32,7 @@ Opt-in content-addressed indexes map `256`-bit `BLAKE3` digests to `4096 B` thro
 
 ## Clause 7: Subvolumes, Snapshots, and Agent Workspaces (`REQ-ID-007`)
 
-Subvolume managers create independent trees, support clone promotion, and reclaim unshared extents in bounded batches. Snapshots reject deletion while dependent clones exist. Rollback swaps a subvolume root atomically to an ancestor snapshot. Merkle-pruned diffs skip identical subtrees. Agent sandboxes isolate writable branches over frozen snapshots and commit only when target paths stay unchanged. Authenticated `send` and staged `receive` streams publish subvolumes atomically after `BLAKE3` verification.
+Subvolume managers create independent trees, support clone promotion, and reclaim unshared extents in bounded batches. Snapshots reject deletion while dependent clones exist. Rollback swaps a subvolume root atomically to an ancestor snapshot. Merkle-pruned diffs skip identical subtrees. Agent sandboxes isolate writable branches over frozen snapshots, authenticate edit badges against stored branch keys, and commit only when target paths stay unchanged. Authenticated `send` and staged `receive` streams publish subvolumes atomically after `BLAKE3` verification.
 
 ## Clause 8: Provenance, Attributes, and Vector Index (`REQ-ID-008`)
 
@@ -44,11 +44,11 @@ Append-only `BLAKE3` hash chains bind previous records, actor badges, model dige
 
 ## Clause 10: Operator Tooling, Accessibility, and Conformance (`REQ-ID-010`)
 
-`irondukectl` dispatches administration commands, prints the `MIT` licence notice, and populates bootable images rootlessly from directories or `TAR` archives. Plain-text British English diagnostics use metric `SI` units, respect `NO_COLOR` and `--no-colour`, and offer deterministic `JSON` output. Exit codes map outcomes onto `0` through `4`. Fault-injection conformance verifies torn-write recovery, parity repair, tamper rejection, replication, and boot fallback within `64 MB` `RSS`.
+`irondukectl` dispatches administration commands, rejects conflicting subcommands, blocks file truncation on parse errors, prints the `MIT` licence notice, and populates bootable images rootlessly. Plain-text British English diagnostics use metric `SI` units, respect `NO_COLOR` and `--no-colour`, and offer deterministic `JSON` output. Exit codes map outcomes onto `0` through `4`. Fault-injection conformance verifies torn-write recovery, parity repair, tamper rejection, replication, and boot fallback within `64 MB` `RSS`.
 
 ## Clause 11: Bootable Partition and `UEFI` Loader (`REQ-ID-011`)
 
-Partition discovery validates `GPT` header and entry `CRC32` checksums before matching the `Iron Duke` type or unique `GUID`. The read-only `UEFI` adapter maps `512 B` or `4096 B` firmware blocks into partition-bounded `4096 B` reads. Boot Environment selection tries trial or active subvolumes first and switches automatically to fallback subvolumes on failure. Kernel and `Ring-3` server images load only after `BLAKE3` Merkle verification. A `4096 B` `BootModule` hands partition `GUID`, subvolume ID, generation, and root digest to `Ring-3`.
+Partition discovery validates `GPT` header and entry `CRC32` checksums before matching the `Iron Duke` type or unique `GUID`. The read-only `UEFI` adapter maps `512 B` or `4096 B` firmware blocks into partition-bounded `4096 B` reads and checks `RAID-Z1` shard Merkle identities with positive generations. Boot Environment selection tries trial or active subvolumes first and switches automatically to fallback subvolumes on failure. Kernel and `Ring-3` server images load only after `BLAKE3` Merkle verification. A `4096 B` `BootModule` hands partition `GUID`, subvolume ID, generation, and root digest to `Ring-3`.
 
 ## Clause 12: Multi-Device Pools and Self-Healing `RAID` (`REQ-ID-012`)
 

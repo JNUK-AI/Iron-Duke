@@ -79,6 +79,7 @@ struct AuthorityDecision {
 
 /// @brief Verify that `targetInode` resides inside the subtree rooted at `badgeRootInode`.
 /// @satisfies REQ-ID-005-03
+/// @satisfies REQ-ID-005-07
 /// @param ns Mutable namespace providing directory parent links.
 /// @param badgeRootInode Root inode bounding the capability badge scope.
 /// @param targetInode Candidate target inode accessed by the caller.
@@ -89,11 +90,31 @@ struct AuthorityDecision {
     if ((badgeRootInode.value == 0ULL) || (targetInode.value == 0ULL)) {
         return false;
     }
-    return posix::isDirectoryAncestor(ns, badgeRootInode, targetInode);
+    const size_t ancSlot = posix::findInodeSlot(ns, badgeRootInode);
+    if ((ancSlot == posix::kMaxMutableNodes) || ns.inodes[ancSlot].orphanPending) {
+        return false;
+    }
+    posix::InodeId cur = targetInode;
+    for (size_t step = 0U; step < posix::kMaxMutableNodes; ++step) {
+        const size_t slot = posix::findInodeSlot(ns, cur);
+        if ((slot == posix::kMaxMutableNodes) || ns.inodes[slot].orphanPending) {
+            return false;
+        }
+        if (cur.value == badgeRootInode.value) {
+            return true;
+        }
+        const posix::InodeId parent = ns.inodes[slot].parentDir;
+        if ((parent.value == 0ULL) || (parent.value == cur.value)) {
+            return false;
+        }
+        cur = parent;
+    }
+    return false;
 }
 
 /// @brief Authorise an operation only when badge verification and `POSIX` `DAC` both pass.
 /// @satisfies REQ-ID-005-03
+/// @satisfies REQ-ID-005-07
 /// @param ctx Authority context containing key, epoch, subvolume, and subtree proof.
 /// @param badge Presented capability badge.
 /// @param creds Caller effective user and group credentials.
@@ -110,8 +131,19 @@ struct AuthorityDecision {
     }
     const uint32_t neededRights = ctx.requiredBadgeRights | minimumBadgeRightsForDac(dacReq);
     decision.badgeOutcome       = verifyBadge(ctx.badgeKey, badge, ctx.targetSubvolumeId, ctx.minEpoch, neededRights);
-    decision.dacOutcome         = evaluatePosixDac(creds, targetInode, dacReq);
-    const bool insideSubtree    = (ctx.ns != nullptr)
+    if (decision.badgeOutcome != BadgeStatus::Ok) {
+        decision.verdict = GateVerdict::DeniedByBadge;
+        return decision;
+    }
+    const bool subvolMismatch
+        = ((ctx.ns != nullptr) && (ctx.ns->subvolumeId != 0ULL) && (ctx.ns->subvolumeId != ctx.targetSubvolumeId))
+        || ((targetInode.subvolumeId != 0ULL) && (targetInode.subvolumeId != ctx.targetSubvolumeId));
+    if (subvolMismatch) {
+        decision.badgeOutcome = BadgeStatus::ScopeMismatch;
+        decision.verdict      = GateVerdict::DeniedByBadge;
+        return decision;
+    }
+    const bool insideSubtree = (ctx.ns != nullptr)
         ? verifyBadgeSubtreeConfinement(*ctx.ns, badge.subtreeRootInode, targetInode.id)
         : ctx.targetInsideBadgeSubtree;
     if (!insideSubtree) {
@@ -119,10 +151,7 @@ struct AuthorityDecision {
         decision.verdict      = GateVerdict::DeniedByBadge;
         return decision;
     }
-    if (decision.badgeOutcome != BadgeStatus::Ok) {
-        decision.verdict = GateVerdict::DeniedByBadge;
-        return decision;
-    }
+    decision.dacOutcome = evaluatePosixDac(creds, targetInode, dacReq);
     if (decision.dacOutcome != DacStatus::Allowed) {
         decision.verdict = GateVerdict::DeniedByDac;
         return decision;

@@ -2135,4 +2135,42 @@ TEST(Phase005Security, TrailingSlashSymlinkPortalAndOrphanRenameRejected)
         createNode(*ns, { 1ULL }, "bad", 3U, static_cast<PosixNodeKind>(99U), badKind), MutationStatus::InvalidArgs);
 }
 
+TEST(Phase005Security, PortalParentRestoresSubvolumeAndDepthLimitRejectsCycle)
+{
+    auto view                     = std::make_unique<PathNamespaceView>();
+    view->chrootInode             = { 1ULL };
+    view->rootSubvolumeId         = 1ULL;
+    view->dirCount                = 2U;
+    view->directories[0].dirInode = { 1ULL };
+    view->directories[1].dirInode = { 20ULL };
+    ASSERT_EQ(insertDirEntry(view->directories[0], "mnt", 3U, { 2ULL }, PosixNodeKind::Directory), DirStatus::Ok);
+    ASSERT_EQ(insertDirEntry(view->directories[0], "rootfile", 8U, { 3ULL }, PosixNodeKind::Regular), DirStatus::Ok);
+    ASSERT_EQ(insertDirEntry(view->directories[1], "child", 5U, { 21ULL }, PosixNodeKind::Regular), DirStatus::Ok);
+    SubvolumePortalTable portals { };
+    ASSERT_EQ(registerPortal(portals, { 1ULL, { 2ULL }, { 2ULL }, { 20ULL }, true }), PortalStatus::Ok);
+    ResolvedPath res { };
+    ASSERT_EQ(resolvePath(*view, "/mnt/../rootfile", 16U, res, &portals), PathStatus::Ok);
+    EXPECT_EQ(res.subvolumeId, 1ULL);
+    EXPECT_EQ(res.targetInode.value, 3ULL);
+
+    // 17-hop portal chain exceeds kMaxPortalDepth (16) and must return PortalCycle.
+    SubvolumePortalTable deepPortals { };
+    for (uint64_t s = 1ULL; s <= 17ULL; ++s) {
+        ASSERT_EQ(registerPortal(deepPortals, { s, { 100ULL + s }, { s + 1ULL }, { 100ULL + s + 1ULL }, true }),
+            PortalStatus::Ok);
+    }
+    ironduke::cow::SubvolumeId outSub { };
+    InodeId outRoot { };
+    EXPECT_EQ(traversePortal(deepPortals, 1ULL, { 101ULL }, outSub, outRoot), PortalStatus::PortalCycle);
+
+    // Trailing slash inside symlink target enforces directory resolution.
+    view->symlinkCount             = 1U;
+    view->symlinks[0].active       = true;
+    view->symlinks[0].symlinkInode = { 4ULL };
+    std::memcpy(view->symlinks[0].target, "rootfile/", 9U);
+    view->symlinks[0].targetLen = 9U;
+    ASSERT_EQ(insertDirEntry(view->directories[0], "symdir", 6U, { 4ULL }, PosixNodeKind::Symlink), DirStatus::Ok);
+    EXPECT_EQ(resolvePath(*view, "/symdir", 7U, res), PathStatus::NotDirectory);
+}
+
 } // namespace

@@ -103,6 +103,9 @@ struct ScrubStripeDescriptor {
     uint32_t verified = 0U;
     outDamagedData    = 0U;
     outDamagedParity  = 0U;
+    if (!validateParityConfig(stripe.parityConfig)) {
+        return 0U;
+    }
     for (size_t d = 0U; d < stripe.parityConfig.dataShards; ++d) {
         if ((stripe.blocks.dataBlocks[d] == nullptr) || !stripe.blocks.dataPresent[d]) {
             stripe.blocks.dataPresent[d] = false;
@@ -141,11 +144,19 @@ struct ScrubStripeDescriptor {
 /// @param stripe Stripe descriptor with damaged shard presence flags cleared.
 /// @param outHealedBlocks Output count of shards restored and verified.
 /// @return `ParityStatus::Ok` only when reconstruction and re-verification pass.
+// clean-allow: CC-001, CC-004
 [[nodiscard]] inline ParityStatus healVerifiedStripe(ScrubStripeDescriptor& stripe, uint32_t& outHealedBlocks) noexcept
 {
+    outHealedBlocks = 0U;
+    if (!validateParityConfig(stripe.parityConfig)) {
+        return ParityStatus::InvalidConfig;
+    }
     uint32_t missingCount = 0U;
     bool wasMissing[kMaxDataShards] { };
+    bool wasMissingParity[kMaxParityShards] { };
+    BlockIdentity savedIds[kMaxDataShards] { };
     for (size_t d = 0U; d < stripe.parityConfig.dataShards; ++d) {
+        savedIds[d] = stripe.actualDataIdentities[d];
         if (!stripe.blocks.dataPresent[d]) {
             wasMissing[d] = true;
             ++missingCount;
@@ -153,12 +164,12 @@ struct ScrubStripeDescriptor {
     }
     for (size_t p = 0U; p < stripe.parityConfig.parityShards; ++p) {
         if (!stripe.blocks.parityPresent[p]) {
+            wasMissingParity[p] = true;
             ++missingCount;
         }
     }
     const ParityStatus status = reconstructShards(stripe.parityConfig, stripe.blocks);
     if (status != ParityStatus::Ok) {
-        outHealedBlocks = 0U;
         return status;
     }
     if (stripe.hasActualIdentities) {
@@ -172,7 +183,17 @@ struct ScrubStripeDescriptor {
     uint8_t remParity          = 0U;
     const size_t verifiedAfter = inspectStripeIntegrity(stripe, remData, remParity);
     if ((verifiedAfter == 0U) || (remData != 0U) || (remParity != 0U)) {
-        outHealedBlocks = 0U;
+        for (size_t d = 0U; d < stripe.parityConfig.dataShards; ++d) {
+            stripe.actualDataIdentities[d] = savedIds[d];
+            if (wasMissing[d] && (stripe.blocks.dataBlocks[d] != nullptr)) {
+                volatileZero(stripe.blocks.dataBlocks[d]->bytes, sizeof(stripe.blocks.dataBlocks[d]->bytes));
+            }
+        }
+        for (size_t p = 0U; p < stripe.parityConfig.parityShards; ++p) {
+            if (wasMissingParity[p] && (stripe.blocks.parityBlocks[p] != nullptr)) {
+                volatileZero(stripe.blocks.parityBlocks[p]->bytes, sizeof(stripe.blocks.parityBlocks[p]->bytes));
+            }
+        }
         return ParityStatus::TooManyErasures;
     }
     outHealedBlocks = missingCount;
@@ -254,17 +275,36 @@ inline void scrubSingleStripe(ScrubStripeDescriptor& stripe, ScrubBatchReport& r
 [[nodiscard]] constexpr bool areStripePhysicalBlocksWritable(
     const disk::VolumeGeometry& geom, const ScrubStripeDescriptor& st) noexcept
 {
+    if (!validateParityConfig(st.parityConfig)) {
+        return false;
+    }
+    uint64_t seen[kMaxDataShards + kMaxParityShards] { };
+    size_t seenCount = 0U;
     for (size_t d = 0U; d < st.parityConfig.dataShards; ++d) {
         const disk::BlockIndex idx { st.dataPhysicalBlocks[d] };
         if (!disk::validateBlockIndex(geom, idx) || disk::isMetadataProtectedBlock(geom, idx)) {
             return false;
         }
+        for (size_t s = 0U; s < seenCount; ++s) {
+            if (seen[s] == idx.value) {
+                return false;
+            }
+        }
+        seen[seenCount] = idx.value;
+        ++seenCount;
     }
     for (size_t p = 0U; p < st.parityConfig.parityShards; ++p) {
         const disk::BlockIndex idx { st.parityPhysicalBlocks[p] };
         if (!disk::validateBlockIndex(geom, idx) || disk::isMetadataProtectedBlock(geom, idx)) {
             return false;
         }
+        for (size_t s = 0U; s < seenCount; ++s) {
+            if (seen[s] == idx.value) {
+                return false;
+            }
+        }
+        seen[seenCount] = idx.value;
+        ++seenCount;
     }
     return true;
 }

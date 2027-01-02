@@ -228,17 +228,20 @@ static_assert(sizeof(InodeWire) == 416U, "InodeWire must equal 416 B");
         || (static_cast<uint32_t>(w0 >> 32U) != kInodeVersion)) {
         return InodeStatus::CorruptWire;
     }
-    outRecord.id.value      = readLe64(8U);
-    outRecord.subvolumeId   = readLe64(16U);
-    outRecord.linkCount     = readLe64(24U);
-    outRecord.byteLength    = readLe64(32U);
-    outRecord.generation    = readLe64(40U);
-    const uint64_t w6       = readLe64(48U);
-    const uint64_t w7       = readLe64(56U);
-    outRecord.mode          = static_cast<uint32_t>(w6 & 0xFFFFFFFFULL);
-    outRecord.ownerUid      = static_cast<uint32_t>(w6 >> 32U);
-    outRecord.ownerGid      = static_cast<uint32_t>(w7 & 0xFFFFFFFFULL);
-    const uint32_t flags    = static_cast<uint32_t>(w7 >> 32U);
+    outRecord.id.value    = readLe64(8U);
+    outRecord.subvolumeId = readLe64(16U);
+    outRecord.linkCount   = readLe64(24U);
+    outRecord.byteLength  = readLe64(32U);
+    outRecord.generation  = readLe64(40U);
+    const uint64_t w6     = readLe64(48U);
+    const uint64_t w7     = readLe64(56U);
+    outRecord.mode        = static_cast<uint32_t>(w6 & 0xFFFFFFFFULL);
+    outRecord.ownerUid    = static_cast<uint32_t>(w6 >> 32U);
+    outRecord.ownerGid    = static_cast<uint32_t>(w7 & 0xFFFFFFFFULL);
+    const uint32_t flags  = static_cast<uint32_t>(w7 >> 32U);
+    if ((flags & 0xFE00U) != 0U) {
+        return InodeStatus::CorruptWire;
+    }
     outRecord.kind          = static_cast<PosixNodeKind>(flags & 0xFFU);
     outRecord.hasInlineData = (flags & 0x100U) != 0U;
     outRecord.inlineLength  = static_cast<uint16_t>((flags >> 16U) & 0xFFFFU);
@@ -252,6 +255,11 @@ static_assert(sizeof(InodeWire) == 416U, "InodeWire must equal 416 B");
         static_cast<uint32_t>(readLe64(120U) >> 32U) };
     if (!isValidInodeRecord(outRecord)) {
         return InodeStatus::CorruptWire;
+    }
+    for (size_t i = static_cast<size_t>(outRecord.inlineLength); i < kInodeInlineCapacity; ++i) {
+        if (wire.bytes[kInodeHeaderBytes + i] != 0U) {
+            return InodeStatus::CorruptWire;
+        }
     }
     for (size_t i = 0U; i < kInodeInlineCapacity; ++i) {
         outRecord.inlineBytes[i] = (i < static_cast<size_t>(outRecord.inlineLength)) ? wire.bytes[kInodeHeaderBytes + i]

@@ -139,15 +139,17 @@ struct ShadowMutationContext {
     const ShadowBlockStore& store, const BTreeChildPtr& ptr, BTreeNode& outNode) noexcept
 {
     disk::BlockBuffer raw { };
-    bool haveRaw = false;
-    if (store.cache != nullptr) {
-        haveRaw = (getCachedBlock(*store.cache, ptr.blockIdx, raw) == CacheStatus::Hit);
-    }
+    bool haveRaw    = false;
+    bool fromCache  = false;
     bool fromDevice = false;
+    if (store.cache != nullptr) {
+        haveRaw   = (getCachedBlock(*store.cache, ptr.blockIdx, raw) == CacheStatus::Hit);
+        fromCache = haveRaw;
+    }
+    if (!haveRaw && (store.deviceRead != nullptr) && !store.deviceRead(store.deviceCtx, ptr.blockIdx, raw)) {
+        return TreeStatus::CorruptNode;
+    }
     if (!haveRaw && (store.deviceRead != nullptr)) {
-        if (!store.deviceRead(store.deviceCtx, ptr.blockIdx, raw)) {
-            return TreeStatus::CorruptNode;
-        }
         haveRaw    = true;
         fromDevice = true;
     }
@@ -160,12 +162,18 @@ struct ShadowMutationContext {
             }
         }
     }
-    if (!haveRaw || !decodeNode(raw, outNode)) {
-        return TreeStatus::CorruptNode;
+    bool valid = haveRaw && decodeNode(raw, outNode)
+        && security::constantTimeDigestEqual(outNode.nodeDigest, ptr.digest)
+        && (outNode.header.nodeBlockIdx == ptr.blockIdx) && (outNode.header.generation == ptr.generation);
+    if (!valid && fromCache && (store.deviceRead != nullptr)) {
+        if (!store.deviceRead(store.deviceCtx, ptr.blockIdx, raw)) {
+            return TreeStatus::CorruptNode;
+        }
+        fromDevice = true;
+        valid      = decodeNode(raw, outNode) && security::constantTimeDigestEqual(outNode.nodeDigest, ptr.digest)
+            && (outNode.header.nodeBlockIdx == ptr.blockIdx) && (outNode.header.generation == ptr.generation);
     }
-    const bool digestOk = security::constantTimeDigestEqual(outNode.nodeDigest, ptr.digest);
-    const bool metaOk = (outNode.header.nodeBlockIdx == ptr.blockIdx) && (outNode.header.generation == ptr.generation);
-    if (!digestOk || !metaOk) {
+    if (!valid) {
         return TreeStatus::CorruptNode;
     }
     if (fromDevice && (store.cache != nullptr)) {
@@ -240,6 +248,11 @@ constexpr void rollbackShadowBlocks(
 [[nodiscard]] constexpr bool retireShadowBlocks(
     const ShadowMutationContext& ctx, const uint64_t* oldBlocks, size_t oldCount) noexcept
 {
+    if ((ctx.batch != nullptr)
+        && ((ctx.batch->retireCount > kMaxBatchStagedOps)
+            || (oldCount > (kMaxBatchStagedOps - ctx.batch->retireCount)))) {
+        return false;
+    }
     for (size_t r = 0U; r < oldCount; ++r) {
         const ExtentRange ext { oldBlocks[r], 1ULL };
         if ((ctx.batch != nullptr) && (stageRetire(*ctx.batch, ext) != BatchStatus::Ok)) {
@@ -288,27 +301,31 @@ constexpr void rollbackShadowBlocks(
     security::Digest256 digest { };
     if (ctx.store->deviceWrite != nullptr) {
         disk::BlockBuffer wire { };
-        if (!encodeNode(node, wire, &digest)) {
+        security::Digest256* const digestPtr = &digest;
+        bool ok                              = encodeNode(node, wire, digestPtr);
+        if (!ok) {
+            if ((ctx.batch == nullptr) && (reclaimUncommittedExtent(*ctx.allocator, range) != AllocStatus::Ok)) {
+                return TreeStatus::OutOfSpace;
+            }
             return TreeStatus::InvalidArgs;
         }
-        if (!ctx.store->deviceWrite(ctx.store->deviceCtx, range.startBlock, wire)) {
+        ok = ctx.store->deviceWrite(ctx.store->deviceCtx, range.startBlock, wire);
+        if (ok && (ctx.store->cache != nullptr)) {
+            ok = (pinDirty(*ctx.store->cache, range.startBlock, ctx.nextGeneration, wire) == CacheStatus::Ok);
+        }
+        if (!ok) {
             if ((ctx.batch == nullptr) && (reclaimUncommittedExtent(*ctx.allocator, range) != AllocStatus::Ok)) {
                 return TreeStatus::OutOfSpace;
             }
             return TreeStatus::OutOfSpace;
         }
-        if (ctx.store->cache != nullptr) {
-            if (pinDirty(*ctx.store->cache, range.startBlock, ctx.nextGeneration, wire) != CacheStatus::Ok) {
-                if ((ctx.batch == nullptr) && (reclaimUncommittedExtent(*ctx.allocator, range) != AllocStatus::Ok)) {
-                    return TreeStatus::OutOfSpace;
-                }
-                return TreeStatus::OutOfSpace;
-            }
-        }
     } else {
         size_t slot = kMaxShadowStoreBlocks;
         for (size_t i = 0U; i < kMaxShadowStoreBlocks; ++i) {
             if (ctx.store->occupied[i] && (ctx.store->blockIndices[i] == range.startBlock)) {
+                if ((ctx.batch == nullptr) && (reclaimUncommittedExtent(*ctx.allocator, range) != AllocStatus::Ok)) {
+                    return TreeStatus::OutOfSpace;
+                }
                 return TreeStatus::OverwriteRejected;
             }
             if (!ctx.store->occupied[i] && (slot == kMaxShadowStoreBlocks)) {
@@ -316,6 +333,9 @@ constexpr void rollbackShadowBlocks(
             }
         }
         if ((slot == kMaxShadowStoreBlocks) || !encodeNode(node, ctx.store->blocks[slot], &digest)) {
+            if ((ctx.batch == nullptr) && (reclaimUncommittedExtent(*ctx.allocator, range) != AllocStatus::Ok)) {
+                return TreeStatus::OutOfSpace;
+            }
             return TreeStatus::OutOfSpace;
         }
         ctx.store->occupied[slot]     = true;
@@ -345,11 +365,11 @@ constexpr void rollbackShadowBlocks(
         return TreeStatus::DepthExceeded;
     }
     BTreeChildPtr curPtr { root.blockIdx, root.generation, root.rootDigest };
-    for (size_t depth = 0U; depth < kMaxBTreeDepth; ++depth) {
+    for (size_t depth = 0U; depth <= static_cast<size_t>(root.level); ++depth) {
         BTreeNode node { };
         const TreeStatus rc = readVerifiedTreeNode(store, curPtr, node);
-        if (rc != TreeStatus::Ok) {
-            return rc;
+        if ((rc != TreeStatus::Ok) || (node.header.level != (root.level - static_cast<uint32_t>(depth)))) {
+            return (rc != TreeStatus::Ok) ? rc : TreeStatus::CorruptNode;
         }
         bool exact        = false;
         const size_t slot = findChildSlot(node, key, &exact);
@@ -399,26 +419,25 @@ constexpr void rollbackShadowBlocks(
         if (rc != TreeStatus::Ok) {
             return rc;
         }
-        outRoot.subvolumeId = priorRoot.subvolumeId;
-        outRoot.blockIdx    = ptr.blockIdx;
-        outRoot.generation  = ptr.generation;
-        outRoot.level       = kBTreeLeafLevel;
-        outRoot.rootDigest  = ptr.digest;
+        outRoot = { priorRoot.subvolumeId, ptr.blockIdx, ptr.generation, kBTreeLeafLevel, ptr.digest };
         return TreeStatus::Ok;
     }
     BTreeNode path[kMaxBTreeDepth] { };
     size_t childSlots[kMaxBTreeDepth] { };
     size_t depth = 0U;
     BTreeChildPtr curPtr { priorRoot.blockIdx, priorRoot.generation, priorRoot.rootDigest };
-    while (depth < kMaxBTreeDepth) {
+    while (depth <= static_cast<size_t>(priorRoot.level)) {
         const TreeStatus rc = readVerifiedTreeNode(*ctx.store, curPtr, path[depth]);
-        if (rc != TreeStatus::Ok) {
-            return rc;
+        if ((rc != TreeStatus::Ok) || (path[depth].header.level != (priorRoot.level - static_cast<uint32_t>(depth)))) {
+            return (rc != TreeStatus::Ok) ? rc : TreeStatus::CorruptNode;
         }
         const size_t slot = findChildSlot(path[depth], entry.key, nullptr);
         childSlots[depth] = slot;
         if (path[depth].header.level == kBTreeLeafLevel) {
             break;
+        }
+        if (path[depth].header.entryCount == 0U) {
+            return TreeStatus::CorruptNode;
         }
         curPtr = path[depth].entries[slot].child;
         ++depth;
@@ -439,11 +458,10 @@ constexpr void rollbackShadowBlocks(
     bool hasSplit = false;
     BTreeNodeEntry splitEntry { };
     for (size_t step = depth + 1U; step > 0U; --step) {
-        const size_t idx    = step - 1U;
-        BTreeNode& cur      = path[idx];
-        const size_t pos    = childSlots[idx];
-        oldBlocks[oldCount] = cur.header.nodeBlockIdx;
-        ++oldCount;
+        const size_t idx      = step - 1U;
+        BTreeNode& cur        = path[idx];
+        const size_t pos      = childSlots[idx];
+        oldBlocks[oldCount++] = cur.header.nodeBlockIdx;
         if (cur.header.level > kBTreeLeafLevel) {
             cur.entries[pos].child = updatedChild;
             if (compareKeys(entry.key, cur.entries[0].key) < 0) {
@@ -455,8 +473,7 @@ constexpr void rollbackShadowBlocks(
                     rollbackNew();
                     return wrc;
                 }
-                newBlocks[newCount] = updatedChild.blockIdx;
-                ++newCount;
+                newBlocks[newCount++] = updatedChild.blockIdx;
                 continue;
             }
             carryEntry  = splitEntry;
@@ -465,11 +482,7 @@ constexpr void rollbackShadowBlocks(
         } else {
             bool exact            = false;
             const size_t matchPos = findChildSlot(cur, entry.key, &exact);
-            if (exact && (matchPos != pos)) {
-                replaceSlot = true;
-            } else {
-                replaceSlot = exact;
-            }
+            replaceSlot           = exact && (matchPos < kMaxBTreeEntries);
         }
         if (replaceSlot) {
             cur.entries[pos]     = carryEntry;
@@ -478,10 +491,9 @@ constexpr void rollbackShadowBlocks(
                 rollbackNew();
                 return wrc;
             }
-            newBlocks[newCount] = updatedChild.blockIdx;
-            ++newCount;
-            hasSplit = false;
-            hasCarry = false;
+            newBlocks[newCount++] = updatedChild.blockIdx;
+            hasSplit              = false;
+            hasCarry              = false;
             continue;
         }
         BTreeNodeEntry merged[kMaxBTreeEntries + 1U] { };
@@ -506,10 +518,9 @@ constexpr void rollbackShadowBlocks(
                 rollbackNew();
                 return wrc;
             }
-            newBlocks[newCount] = updatedChild.blockIdx;
-            ++newCount;
-            hasSplit = false;
-            hasCarry = false;
+            newBlocks[newCount++] = updatedChild.blockIdx;
+            hasSplit              = false;
+            hasCarry              = false;
         } else {
             const size_t leftCount  = total / 2U;
             const size_t rightCount = total - leftCount;
@@ -530,19 +541,17 @@ constexpr void rollbackShadowBlocks(
                 rollbackNew();
                 return rrc;
             }
-            newBlocks[newCount] = rightPtr.blockIdx;
-            ++newCount;
-            const TreeStatus lrc = writeShadowTreeNode(ctx, cur, updatedChild);
+            newBlocks[newCount++] = rightPtr.blockIdx;
+            const TreeStatus lrc  = writeShadowTreeNode(ctx, cur, updatedChild);
             if (lrc != TreeStatus::Ok) {
                 rollbackNew();
                 return lrc;
             }
-            newBlocks[newCount] = updatedChild.blockIdx;
-            ++newCount;
-            splitEntry.key   = rightNode.entries[0].key;
-            splitEntry.child = rightPtr;
-            hasSplit         = true;
-            hasCarry         = true;
+            newBlocks[newCount++] = updatedChild.blockIdx;
+            splitEntry.key        = rightNode.entries[0].key;
+            splitEntry.child      = rightPtr;
+            hasSplit              = true;
+            hasCarry              = true;
         }
     }
     if (hasSplit && hasCarry) {
@@ -564,26 +573,20 @@ constexpr void rollbackShadowBlocks(
             rollbackNew();
             return rc;
         }
+        newBlocks[newCount++] = rootPtr.blockIdx;
         if (!retireOld()) {
             rollbackNew();
             return TreeStatus::OutOfSpace;
         }
-        outRoot.subvolumeId = priorRoot.subvolumeId;
-        outRoot.blockIdx    = rootPtr.blockIdx;
-        outRoot.generation  = rootPtr.generation;
-        outRoot.level       = newLevel;
-        outRoot.rootDigest  = rootPtr.digest;
+        outRoot = { priorRoot.subvolumeId, rootPtr.blockIdx, rootPtr.generation, newLevel, rootPtr.digest };
         return TreeStatus::Ok;
     }
     if (!retireOld()) {
         rollbackNew();
         return TreeStatus::OutOfSpace;
     }
-    outRoot.subvolumeId = priorRoot.subvolumeId;
-    outRoot.blockIdx    = updatedChild.blockIdx;
-    outRoot.generation  = updatedChild.generation;
-    outRoot.level       = path[0].header.level;
-    outRoot.rootDigest  = updatedChild.digest;
+    outRoot = { priorRoot.subvolumeId, updatedChild.blockIdx, updatedChild.generation, path[0].header.level,
+        updatedChild.digest };
     return TreeStatus::Ok;
 }
 
@@ -614,10 +617,10 @@ constexpr void rollbackShadowBlocks(
     size_t childSlots[kMaxBTreeDepth] { };
     size_t depth = 0U;
     BTreeChildPtr curPtr { priorRoot.blockIdx, priorRoot.generation, priorRoot.rootDigest };
-    while (depth < kMaxBTreeDepth) {
+    while (depth <= static_cast<size_t>(priorRoot.level)) {
         const TreeStatus rc = readVerifiedTreeNode(*ctx.store, curPtr, path[depth]);
-        if (rc != TreeStatus::Ok) {
-            return rc;
+        if ((rc != TreeStatus::Ok) || (path[depth].header.level != (priorRoot.level - static_cast<uint32_t>(depth)))) {
+            return (rc != TreeStatus::Ok) ? rc : TreeStatus::CorruptNode;
         }
         bool exact        = false;
         const size_t slot = findChildSlot(path[depth], key, &exact);
@@ -627,6 +630,9 @@ constexpr void rollbackShadowBlocks(
                 return TreeStatus::NotFound;
             }
             break;
+        }
+        if (path[depth].header.entryCount == 0U) {
+            return TreeStatus::CorruptNode;
         }
         curPtr = path[depth].entries[slot].child;
         ++depth;
@@ -696,8 +702,7 @@ constexpr void rollbackShadowBlocks(
                     rollbackNew();
                     return mrc;
                 }
-                newBlocks[newCount] = combinedPtr.blockIdx;
-                ++newCount;
+                newBlocks[newCount++]    = combinedPtr.blockIdx;
                 const size_t keepPos     = sibOnRight ? pos : sibPos;
                 const size_t dropPos     = sibOnRight ? sibPos : pos;
                 parent.entries[keepPos]  = BTreeNodeEntry { combined.entries[0].key, combinedPtr };
@@ -729,16 +734,14 @@ constexpr void rollbackShadowBlocks(
                 rollbackNew();
                 return crc;
             }
-            newBlocks[newCount] = childPtr.blockIdx;
-            ++newCount;
+            newBlocks[newCount++] = childPtr.blockIdx;
             BTreeChildPtr sibPtr { };
             const TreeStatus src = writeShadowTreeNode(ctx, sib, sibPtr);
             if (src != TreeStatus::Ok) {
                 rollbackNew();
                 return src;
             }
-            newBlocks[newCount] = sibPtr.blockIdx;
-            ++newCount;
+            newBlocks[newCount++]  = sibPtr.blockIdx;
             parent.entries[pos]    = BTreeNodeEntry { pending.entries[0].key, childPtr };
             parent.entries[sibPos] = BTreeNodeEntry { sib.entries[0].key, sibPtr };
             pending                = parent;
@@ -750,13 +753,11 @@ constexpr void rollbackShadowBlocks(
             rollbackNew();
             return crc;
         }
-        newBlocks[newCount] = childPtr.blockIdx;
-        ++newCount;
-        parent.entries[pos] = BTreeNodeEntry { pending.entries[0].key, childPtr };
-        pending             = parent;
+        newBlocks[newCount++] = childPtr.blockIdx;
+        parent.entries[pos]   = BTreeNodeEntry { pending.entries[0].key, childPtr };
+        pending               = parent;
     }
-    oldBlocks[oldCount] = pending.header.nodeBlockIdx;
-    ++oldCount;
+    oldBlocks[oldCount++] = pending.header.nodeBlockIdx;
     if (pending.header.entryCount == 0U) {
         if (!retireOld()) {
             rollbackNew();
@@ -780,6 +781,7 @@ constexpr void rollbackShadowBlocks(
         rollbackNew();
         return rc;
     }
+    newBlocks[newCount++] = rootPtr.blockIdx;
     if (!retireOld()) {
         rollbackNew();
         return TreeStatus::OutOfSpace;

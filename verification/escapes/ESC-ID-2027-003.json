@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2027-003",
+  "project": "ironduke",
+  "observed_revision": "fd789d952d31b4af93880f256218680586555100",
+  "vanguard_revision": "a53b90a492dad645845c2e54808e5e7865aa6feb",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "PathResolver restores portal subvolume identifiers across '..' walks, rejects portal cycles, enforces trailing-slash directories after symlink expansion, and SubvolumePortal returns PortalCycle at depth limit.",
+  "actual_behaviour": "parentStack saves curInode without a parallel subvolStack for curSubvol, resolvePath ignores PortalStatus::PortalCycle and symlink trailing slashes, and traversePortal returns PortalStatus::Ok after exhausting kMaxPortalDepth hops.",
+  "reproduction": "Resolve '/portal_dir/../secret' across subvolumes 1 and 2 (returns subvolumeId=2 for subvolume 1 inode), or traverse a 17-hop portal chain (returns PortalStatus::Ok).",
+  "severity": "high",
+  "violated_obligation": "REQ-ID-004-05",
+  "primary_cause": "ESC-MODEL",
+  "secondary_causes": [
+    "ESC-TEST"
+  ],
+  "exposure_class": "pre_release",
+  "previous_state": "validated",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase005Posix.cpp",
+  "evidence_refs": [
+    "include/ironduke/posix/PathResolver.hpp",
+    "include/ironduke/posix/SubvolumePortal.hpp",
+    "verification/smt/REQ-ID-004-11.py"
+  ],
+  "prevention_proposal": "Track parallel subvolStack on '..', return PortalCycle when depth limit leaves curSub/curDir on a portal, handle trailing slash after symlink expansion, and add REQ-ID-004-11 proof, test, and mutant.",
+  "closure_evidence": {
+    "remediation_summary": "Added parallel subvolStack restoration on '..' walks, PortalCycle to SymlinkLoop propagation, trailing-slash directory enforcement after symlink expansion, and fail-closed PortalCycle on depth exhaustion; added REQ-ID-004-11 Z3 SMT proof.",
+    "prevention_gate": "PortalParentRestoresSubvolumeAndDepthLimitRejectsCycle and strict mutant path_drop_subvol_stack_restore in resilience_audit_mutation pass.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
+}

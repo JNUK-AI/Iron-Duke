@@ -1,5 +1,5 @@
 package IronDukeVerification {
-    doc /* Formal verification traces linking disk, security, RAID, CoW, POSIX, boot, access, CAS, and workspace requirements. */
+    doc /* Formal verification traces linking all twelve Iron Duke subsystems and normative requirements. */
     private import VanguardNormative::*;
 
     verification def VerifyAtomicDiskSubstrate {
@@ -783,6 +783,23 @@ package IronDukeVerification {
         }
     }
 
+    verification def VerifyPortalParentSubvolumeRestoration {
+        doc /* Verifies portal subvolume stack restoration across parent directory steps and portal cycle rejection. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-004-11";
+            parentRequirementId = "REQ-ID-004";
+            subsystem = "Posix";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/ironduke/posix/PathResolver.hpp";
+            smtProof = "verification/smt/REQ-ID-004-11.py";
+            bmcProof = "verification/bmc/PosixNamespaceBmc.cpp";
+            runtimeTest = "tests/host/TestPhase005Posix.cpp";
+            testCategories = "unit, security, coverage";
+            testTargets = "unit_posix, security_posix_chroot, coverage_gcov";
+        }
+    }
+
     verification def VerifyBootablePartitionAndUefiLoader {
         doc /* Parent trace covering GPT discovery, read-only UEFI translation, Boot Environment fallback, verified load, and handoff. */
         @VerificationTrace {
@@ -879,6 +896,23 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase006Boot.cpp";
             testCategories = "unit, fuzz, security, system, coverage";
             testTargets = "unit_boot, fuzz_sanitisers, security_static, security_boot_tamper, system_boot_fallback, coverage_gcov";
+        }
+    }
+
+    verification def VerifyBootRaidZ1ShardIdentityVerification {
+        doc /* Verifies boot RAID-Z1 shard Merkle checks use stripe-derived block identities and positive generations. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-011-06";
+            parentRequirementId = "REQ-ID-011";
+            subsystem = "Boot";
+            status = "verified";
+            targetPhase = "Phase 6";
+            component = "include/ironduke/boot/UefiBlockAdapter.hpp";
+            smtProof = "verification/smt/REQ-ID-011-06.py";
+            bmcProof = "verification/bmc/BootLoaderBmc.cpp";
+            runtimeTest = "tests/host/TestPhase006Boot.cpp";
+            testCategories = "unit, integration, security, coverage";
+            testTargets = "unit_boot, integration_boot_raid, security_boot_tamper, coverage_gcov";
         }
     }
 
@@ -996,6 +1030,23 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase007Access.cpp";
             testCategories = "unit, resilience, security, coverage";
             testTargets = "unit_access, resilience_access_reservation, security_static, security_access_no_escalation, coverage_gcov";
+        }
+    }
+
+    verification def VerifyFailClosedSubtreeConfinementOrder {
+        doc /* Verifies badge authentication precedes subtree checks and ancestor walks fail closed on cycles or subvolume mismatches. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-005-07";
+            parentRequirementId = "REQ-ID-005";
+            subsystem = "Access";
+            status = "verified";
+            targetPhase = "Phase 7";
+            component = "include/ironduke/access/AuthorityGate.hpp";
+            smtProof = "verification/smt/REQ-ID-005-07.py";
+            tlaModel = "verification/tla/AuthorityAndReservation.tla";
+            runtimeTest = "tests/host/TestPhase007Access.cpp";
+            testCategories = "unit, security, coverage";
+            testTargets = "unit_access, security_access_no_escalation, coverage_gcov";
         }
     }
 
@@ -1230,6 +1281,23 @@ package IronDukeVerification {
             runtimeTest = "tests/host/TestPhase009Workspace.cpp";
             testCategories = "unit, fuzz, resilience, system, coverage";
             testTargets = "unit_workspace, fuzz_sanitisers, resilience_workspace_conflicts, system_workspace_send_recv, coverage_gcov";
+        }
+    }
+
+    verification def VerifyBranchEditVerificationKeyBinding {
+        doc /* Verifies agent branch edit staging binds caller badges to stored branch verification keys. */
+        @VerificationTrace {
+            requirementId = "REQ-ID-007-08";
+            parentRequirementId = "REQ-ID-007";
+            subsystem = "Workspace";
+            status = "verified";
+            targetPhase = "Phase 9";
+            component = "include/ironduke/workspace/AgentWorkspaceSandbox.hpp";
+            smtProof = "verification/smt/REQ-ID-007-08.py";
+            tlaModel = "verification/tla/SnapshotAndWorkspaceCommit.tla";
+            runtimeTest = "tests/host/TestPhase009Workspace.cpp";
+            testCategories = "unit, security, coverage";
+            testTargets = "unit_workspace, security_workspace_sandbox, coverage_gcov";
         }
     }
 

@@ -52,6 +52,9 @@ struct PoolHealthState {
 /// @return Count of online drives within `0..memberCount`.
 [[nodiscard]] constexpr uint8_t countOnlineMembers(const PoolHealthState& state) noexcept
 {
+    if (state.memberCount > kMaxPoolDevices) {
+        return 0U;
+    }
     uint8_t online = 0U;
     for (uint8_t i = 0U; i < state.memberCount; ++i) {
         if (state.members[i] == MemberHealth::Online) {
@@ -173,7 +176,7 @@ struct PoolHealthState {
 [[nodiscard]] constexpr PoolOperatingMode transitionMemberHealth(
     PoolHealthState& state, uint8_t memberSlot, MemberHealth newHealth) noexcept
 {
-    if (memberSlot >= state.memberCount) {
+    if ((state.memberCount == 0U) || (state.memberCount > kMaxPoolDevices) || (memberSlot >= state.memberCount)) {
         return PoolOperatingMode::InvalidTopology;
     }
     state.members[memberSlot] = newHealth;

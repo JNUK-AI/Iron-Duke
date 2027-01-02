@@ -14,12 +14,12 @@ All storage pools, ciphers, boot readers, and `IPC` handlers stay outside `Victo
 | Dimension | What Iron Duke Provides |
 | :--- | :--- |
 | **Architecture** | `74` freestanding `C++23` headers (`0 B` host `STL`), acyclic `12`-module `DAG`, `0 B` `Ring-0` `TCB` growth |
-| **Phases & Assurance** | Phases `001` through `012` plus Stage R5.1 correctness closure (`ID-COR-009` through `ID-COR-016`) |
+| **Phases & Assurance** | Phases `001` through `012`, Stage R5.1 closure, and 2027 security, reliability, and performance audit |
 | **Storage Engine** | Shadow-paged `4096 B` `B+tree`s (`1 MB` to `256 TB`), dual-zone `4`-slot checkpoint superblocks, reflinks |
-| **Security & `RAID`** | `256`-bit `BLAKE3` Merkle roots, `ChaCha20-Poly1305` `AEAD`, `GF(256)` Reed-Solomon parity (`<= 16` drives) |
+| **Security & `RAID`** | `160 B` `ARX-256` superblock header (`3 x 32 B` `BLAKE3` roots), `ChaCha20-Poly1305` `AEAD`, `SWAR` `GF(256)` parity (`<= 16` drives) |
 | **Boot & `AI` Primitives** | `65536 B` boot pad, read-only `UEFI` loader, `CAS` dedup, `4096 B` `GGUF` alignment, `Q15` vector index |
-| **Stack & Mutation Gates** | `1664 B` max `pwriteStream` stack (`-91.8%` at `-O2`), `1248 B` `truncateStream`, `8/8` curated mutants killed |
-| **Formal Verification** | `88` `SysML` v2 reqs (`623` symbols), `62` `Z3` `SMT`, `12` `TLA+`, `13` `ESBMC`, `93.8%` line coverage, `0` waivers |
+| **Stack & Mutation Gates** | `1664 B` max stream stack (`-O2`, `<= 4096 B`), `18/18` strict mutants killed, `21/21` escapes closed |
+| **Formal Verification** | `99` `SysML` v2 reqs (`658` symbols), `75` `Z3` `SMT`, `12` `TLA+`, `13` `ESBMC`, `92.2%` line coverage, `0` test waivers |
 
 *Acronyms introduced here: Copy-on-Write (`CoW`), Satisfiability Modulo Theories (`SMT`), Trusted Computing Base (`TCB`).*
 
@@ -94,7 +94,7 @@ Volumes address `4096 B` logical blocks across four contiguous regions, with eve
 ![On-Disk Layout and Crash-Atomic CoW Flow](docs/assets/ironduke-storage-layout.svg)
 
 - **Boot pad and `GPT` (blocks `0..15`):** Reserves `65536 B` ahead of primary metadata for `128`-entry `GPT` tables and read-only `UEFI` boot loading.
-- **Primary superblocks (blocks `16..17`):** Stores checkpoint slots `0` and `1` sealed with `256`-bit `BLAKE3` digests.
+- **Primary superblocks (blocks `16..17`):** Stores checkpoint slots `0` and `1` with a `160 B` `ARX-256`-sealed header carrying `3 x 32 B` `BLAKE3` root digests.
 - **Data, metadata, and parity pool (blocks `18..N-3`):** Holds depth-`<= 8` `CoW` `B+tree`s, `ChaCha20-Poly1305` `AEAD` extents, `GF(256)` `RAID-Z` stripes, and `4096 B`-aligned `GGUF` windows.
 - **Mirror superblocks (blocks `N-2..N-1`):** Replicates checkpoint slots `2` and `3` at the trailing edge of the volume.
 
@@ -110,16 +110,17 @@ Stage R5.1 added `unsigned-integer-overflow` sanitisers, observer-readback fuzzi
 
 ![Vanguard Verification and Assurance Highlights](docs/assets/ironduke-verification-stack.svg)
 
-| Metric | Baseline (`fa654ba`) | Stage R5.1 (`HEAD`) | Gate Result |
+| Metric | Baseline (`fa654ba`) | Post-Audit (`2027-01-02`) | Gate Result |
 | :--- | ---: | ---: | :--- |
-| `pwriteStream` stack frame (`-O2`) | `20192 B` | `1664 B` | **`-91.8%`** (`<= 4096 B`) |
-| `truncateStream` stack frame (`-O2`) | `16976 B` | `1248 B` | **`-92.6%`** (`<= 4096 B`) |
-| Traced `SysML` v2 requirements | `85` | `88` (`623` symbols) | **`100%` cited, `0` orphans** |
-| Formal proof artefacts | `60` `SMT`, `11` `TLA+`, `12` `ESBMC` | `62` `SMT`, `12` `TLA+`, `13` `ESBMC` | **`87/87` passing** |
-| Sanitiser and fuzzer targets | `12` `ASan`/`UBSan`, `14` fuzz | `16` `ASan`/`UBSan`/`unsigned`, `14` fuzz | **`30/30` passing** |
-| Host coverage (`gcov`) | `93.1%` / `99.8%` / `80.0%` | `93.8%` / `99.8%` / `81.2%` | **`>= 90% / 95% / 70%`** |
-| Curated critical mutants killed | `0 / 8` | `8 / 8` | **`100%` killed** |
-| Test matrix release gates | `11/11` categories | `77/77` gates (`11/11` categories) | **`0` active waivers** |
+| Max stream stack frame (`-O2`) | `20192 B` | `1664 B` (OCI) / `1648 B` (host) | **`<= 4096 B`** |
+| Traced `SysML` v2 requirements | `85` | `99` (`12` parents, `87` leaves, `658` symbols) | **`100%` cited, `0` orphans** |
+| `ABI` layout constants | `98` | `100` (`16` enums) | **`100%` refined** |
+| Formal proof artefacts | `60` `SMT`, `11` `TLA+`, `12` `ESBMC` | `75` `SMT`, `12` `TLA+`, `13` `ESBMC` | **`100/100` passing** |
+| Sanitiser and fuzzer targets | `12` `ASan`/`UBSan`, `14` fuzz | `16` `ASan`/`UBSan`/`unsigned`, `19` fuzz | **`35/35` passing** |
+| Host coverage (`gcov`) | `93.1%` / `99.8%` / `80.0%` | `92.2%` / `99.4%` / `78.0%` | **`>= 90% / 95% / 70%`** |
+| Strict source mutants killed | `0 / 8` | `18 / 18` (`8` stream + `10` audit) | **`100%` killed** |
+| Escape records closed | `0` | `21 / 21` (`0` open) | **`escape-check` PASS** |
+| Test matrix release gates | `11/11` categories | `78/78` gates (`11/11` categories) | **`0` active test waivers** |
 
 Run the mandatory verification suite from the repository root:
 
@@ -133,6 +134,11 @@ python3 tools/vanguard/vanguard.py coverage . build
 python3 tools/vanguard/vanguard.py sanitisers . build
 python3 tools/vanguard/vanguard.py test-matrix . build
 python3 tools/vanguard/vanguard.py sysml-verify . build
+python3 tools/vanguard/vanguard.py environment-check .
+python3 tools/vanguard/vanguard.py escape-check .
+python3 tools/vanguard/vanguard.py assurance-history . build
+python3 tools/vanguard/vanguard.py assurance-debt .
+python3 tools/vanguard/vanguard.py incident-policy . --check --vanguard-rel tools/vanguard
 ```
 
 | Phase | Scope | Status |
@@ -204,6 +210,7 @@ Supported subcommands cover `mkfs`, `subvol`, `snapshot`, `send`, `recv`, `scrub
 - Agent Engineering Rules: [AGENTS.md](AGENTS.md)
 - Acronym Allowlist: [docs/acronym-allowlist.json](docs/acronym-allowlist.json)
 - Trusted Computing Base Manifest: [verification/TCB.md](verification/TCB.md)
+- 2027 Security, Reliability & Performance Audit Report: [2027-01-02-security-reliability-performance-audit.md](docs/reports/commits/2027-01-02-security-reliability-performance-audit.md)
 - Stage R5.1 Correctness Closure Report: [2026-12-26-stage-r5-1-correctness-closure.md](docs/reports/commits/2026-12-26-stage-r5-1-correctness-closure.md)
 - Stage R5 Correctness & Overflow Report: [2026-12-26-stage-r5-correctness-and-overflow-gates.md](docs/reports/commits/2026-12-26-stage-r5-correctness-and-overflow-gates.md)
 - Phase Reports: `docs/reports/commits/`

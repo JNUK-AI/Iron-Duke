@@ -11,7 +11,7 @@
 | Covered Regions | `R6` |
 | Module | `workspace` (`include/ironduke/workspace/`) |
 | Prerequisite Phases | `005`, `007` |
-| Assigned Leaf Requirements | `REQ-ID-007-01`, `REQ-ID-007-02`, `REQ-ID-007-03`, `REQ-ID-007-04`, `REQ-ID-007-05`, `REQ-ID-007-06`, `REQ-ID-007-07` |
+| Assigned Leaf Requirements | `REQ-ID-007-01`, `REQ-ID-007-02`, `REQ-ID-007-03`, `REQ-ID-007-04`, `REQ-ID-007-05`, `REQ-ID-007-06`, `REQ-ID-007-07`, `REQ-ID-007-08` |
 | Status | `COMPLETED` |
 
 ## Objective
@@ -35,6 +35,7 @@ This phase builds the lifecycle and sandboxing module `ironduke::workspace`. It 
 | `REQ-ID-007-05` | `REQ-ID-007` | `R6` | The workspace sandbox shall provision capability-scoped writable agent branches over frozen snapshots and discard aborted branches without modifying base subvolumes. | `include/ironduke/workspace/AgentWorkspaceSandbox.hpp` | `unit`, `security`, `integration`, `resilience`, `coverage`, `Z3`, `TLA+` |
 | `REQ-ID-007-06` | `REQ-ID-007` | `R6` | The workspace committer shall commit agent deltas atomically when target paths remain unchanged since base generation or fail closed reporting conflicts. | `include/ironduke/workspace/WorkspaceCommitter.hpp` | `unit`, `integration`, `resilience`, `system`, `coverage`, `Z3`, `TLA+` |
 | `REQ-ID-007-07` | `REQ-ID-007` | `R6` | The replication engine shall emit BLAKE3-authenticated full or incremental snapshot streams and publish received temporary subvolumes atomically after digest verification. | `include/ironduke/workspace/SnapshotSendReceive.hpp` | `unit`, `fuzz`, `resilience`, `system`, `coverage`, `Z3`, `ESBMC` |
+| `REQ-ID-007-08` | `REQ-ID-007` | `R6` | Agent branch edit staging shall verify caller badges against the stored branch verification key. | `include/ironduke/workspace/AgentWorkspaceSandbox.hpp` | `unit`, `security`, `coverage`, `Z3`, `TLA+` |
 
 ## Model-First and `SysML` v2 Deliverables
 

@@ -93,7 +93,8 @@ struct SpaceReservationGuard {
         const uint64_t guar = guard.entries[i].guaranteedBlocks;
         const uint64_t used = guard.entries[i].usedBlocks;
         if (guar > used) {
-            total += (guar - used);
+            const uint64_t delta = guar - used;
+            total                = (delta > (UINT64_MAX - total)) ? UINT64_MAX : (total + delta);
         }
     }
     return total;
@@ -109,7 +110,8 @@ struct SpaceReservationGuard {
 [[nodiscard]] constexpr ReservationStatus setReservation(
     SpaceReservationGuard& guard, cow::SubvolumeId subvolumeId, uint64_t guaranteedBlocks) noexcept
 {
-    if (subvolumeId.value == 0ULL) {
+    if ((subvolumeId.value == 0ULL) || (guard.totalPoolBlocks == 0ULL)
+        || (guard.totalUsedBlocks > guard.totalPoolBlocks)) {
         return ReservationStatus::InvalidArgs;
     }
     size_t idx      = kMaxReservationEntries;
@@ -156,7 +158,8 @@ struct SpaceReservationGuard {
 [[nodiscard]] constexpr ReservationStatus canAllocateForSubvolume(
     const SpaceReservationGuard& guard, cow::SubvolumeId subvolumeId, uint64_t requestBlocks) noexcept
 {
-    if (subvolumeId.value == 0ULL) {
+    if ((subvolumeId.value == 0ULL) || (guard.totalPoolBlocks == 0ULL)
+        || (guard.totalUsedBlocks > guard.totalPoolBlocks)) {
         return ReservationStatus::InvalidArgs;
     }
     const uint64_t freePool = guard.totalPoolBlocks - guard.totalUsedBlocks;
@@ -228,7 +231,8 @@ struct SpaceReservationGuard {
 [[nodiscard]] constexpr ReservationStatus releaseReservedUsage(
     SpaceReservationGuard& guard, cow::SubvolumeId subvolumeId, uint64_t releaseBlocks) noexcept
 {
-    if (subvolumeId.value == 0ULL) {
+    if ((subvolumeId.value == 0ULL) || (guard.totalPoolBlocks == 0ULL)
+        || (guard.totalUsedBlocks > guard.totalPoolBlocks)) {
         return ReservationStatus::InvalidArgs;
     }
     for (size_t i = 0U; i < kMaxReservationEntries; ++i) {
@@ -257,7 +261,8 @@ struct SpaceReservationGuard {
 [[nodiscard]] constexpr ReservationStatus removeReservationEntry(
     SpaceReservationGuard& guard, cow::SubvolumeId subvolumeId) noexcept
 {
-    if (subvolumeId.value == 0ULL) {
+    if ((subvolumeId.value == 0ULL) || (guard.totalPoolBlocks == 0ULL)
+        || (guard.totalUsedBlocks > guard.totalPoolBlocks)) {
         return ReservationStatus::InvalidArgs;
     }
     for (size_t i = 0U; i < kMaxReservationEntries; ++i) {

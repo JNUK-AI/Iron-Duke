@@ -11,7 +11,7 @@
 | Covered Regions | `R10` |
 | Module | `boot` (`include/ironduke/boot/`) |
 | Prerequisite Phases | `003`, `005` |
-| Assigned Leaf Requirements | `REQ-ID-011-01`, `REQ-ID-011-02`, `REQ-ID-011-03`, `REQ-ID-011-04`, `REQ-ID-011-05` |
+| Assigned Leaf Requirements | `REQ-ID-011-01`, `REQ-ID-011-02`, `REQ-ID-011-03`, `REQ-ID-011-04`, `REQ-ID-011-05`, `REQ-ID-011-06` |
 | Status | `COMPLETED` |
 
 ## Objective
@@ -33,6 +33,7 @@ This phase builds the freestanding read-only pre-kernel boot module `ironduke::b
 | `REQ-ID-011-03` | `REQ-ID-011` | `R10` | The boot environment selector shall try the trial or active boot subvolume first and switch automatically to the fallback subvolume on failure. | `include/ironduke/boot/BootEnvironmentSelector.hpp` | `unit`, `resilience`, `system`, `coverage`, `Z3`, `TLA+` |
 | `REQ-ID-011-04` | `REQ-ID-011` | `R10` | The verified boot loader shall load kernel and Ring-3 server images only after every read block passes BLAKE3 Merkle verification. | `include/ironduke/boot/VerifiedBootLoader.hpp` | `unit`, `security`, `resilience`, `system`, `coverage`, `Z3`, `ESBMC` |
 | `REQ-ID-011-05` | `REQ-ID-011` | `R10` | The rootfs handoff codec shall pack the partition GUID, selected subvolume identifier, generation, and BLAKE3 root digest inside one 4096 B BootModule. | `include/ironduke/boot/RootfsHandoffWire.hpp` | `unit`, `fuzz`, `security`, `system`, `coverage`, `Z3`, `ESBMC` |
+| `REQ-ID-011-06` | `REQ-ID-011` | `R10` | Boot RAID-Z1 shard reads shall verify Merkle digests using stripe-derived block identities and positive generations. | `include/ironduke/boot/UefiBlockAdapter.hpp` | `unit`, `integration`, `security`, `coverage`, `Z3`, `ESBMC` |
 
 ## Model-First and `SysML` v2 Deliverables
 

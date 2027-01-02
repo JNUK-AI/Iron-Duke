@@ -144,9 +144,16 @@ constexpr void recordAllocStatus(FileStreamContext& ctx, cow::AllocStatus st) no
         outSlot = kMaxStreamDataBlocks;
         return false;
     }
-    size_t slot = 0U;
-    while (pool.occupied[slot]) {
-        ++slot;
+    size_t slot = kMaxStreamDataBlocks;
+    for (size_t i = 0U; i < kMaxStreamDataBlocks; ++i) {
+        if (!pool.occupied[i]) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot == kMaxStreamDataBlocks) {
+        outSlot = kMaxStreamDataBlocks;
+        return false;
     }
     pool.blocks[slot]       = payload;
     pool.blockIndices[slot] = physicalBlock;
@@ -257,23 +264,36 @@ constexpr void releaseStagedPoolSlots(StreamDataPool& pool, const uint16_t* slot
     }
     const uint64_t avail = inode.byteLength - offset;
     const size_t toRead  = (static_cast<uint64_t>(len) < avail) ? len : static_cast<size_t>(avail);
-    const uint64_t blkSz = static_cast<uint64_t>(disk::kBlockBytes);
+    if (map.isInline) {
+        for (size_t i = 0U; i < toRead; ++i) {
+            const uint64_t pos = offset + static_cast<uint64_t>(i);
+            outBuf[i]          = (pos < kMaxInlineBytes) ? map.inlineData[pos] : static_cast<uint8_t>(0U);
+        }
+        if (toRead > 0U) {
+            inode.accessTime = now;
+        }
+        return { StreamStatus::Ok, toRead, inode.byteLength };
+    }
+    const uint64_t blkSz     = static_cast<uint64_t>(disk::kBlockBytes);
+    uint64_t cachedBlk       = UINT64_MAX;
+    const uint8_t* cachedPtr = nullptr;
     for (size_t i = 0U; i < toRead; ++i) {
-        const uint64_t pos = offset + static_cast<uint64_t>(i);
-        if (map.isInline) {
-            outBuf[i] = (pos < kMaxInlineBytes) ? map.inlineData[pos] : static_cast<uint8_t>(0U);
-            continue;
+        const uint64_t pos    = offset + static_cast<uint64_t>(i);
+        const uint64_t blkIdx = pos / blkSz;
+        if (blkIdx != cachedBlk) {
+            const BlockLookupResult hit = lookupLogicalBlock(map, blkIdx);
+            if (hit.isHole) {
+                cachedPtr = nullptr;
+            } else {
+                const size_t slot = findPoolSlot(pool, hit.physicalBlock);
+                if (slot == kMaxStreamDataBlocks) {
+                    return { StreamStatus::CorruptExtent, i, inode.byteLength };
+                }
+                cachedPtr = pool.blocks[slot].bytes;
+            }
+            cachedBlk = blkIdx;
         }
-        const BlockLookupResult hit = lookupLogicalBlock(map, pos / blkSz);
-        if (hit.isHole) {
-            outBuf[i] = 0U;
-            continue;
-        }
-        const size_t slot = findPoolSlot(pool, hit.physicalBlock);
-        if (slot == kMaxStreamDataBlocks) {
-            return { StreamStatus::CorruptExtent, i, inode.byteLength };
-        }
-        outBuf[i] = pool.blocks[slot].bytes[pos % blkSz];
+        outBuf[i] = (cachedPtr == nullptr) ? static_cast<uint8_t>(0U) : cachedPtr[pos % blkSz];
     }
     if (toRead > 0U) {
         inode.accessTime = now;
@@ -372,6 +392,10 @@ constexpr void publishStagedStreamState(
     const uint64_t endPos = offset + static_cast<uint64_t>(len);
     const uint64_t newLen = (endPos > inode.byteLength) ? endPos : inode.byteLength;
     if (map.isInline && (newLen <= kMaxInlineBytes)) {
+        for (uint64_t z = inode.byteLength; z < offset; ++z) {
+            map.inlineData[z]    = 0U;
+            inode.inlineBytes[z] = 0U;
+        }
         for (size_t i = 0U; i < len; ++i) {
             const size_t pos       = static_cast<size_t>(offset) + i;
             map.inlineData[pos]    = data[i];
@@ -392,8 +416,11 @@ constexpr void publishStagedStreamState(
     const uint64_t lastBlk      = (endPos - 1ULL) / blkSz;
     const bool needsInlinePromo = map.isInline && (map.byteLength > 0ULL) && (firstBlk > 0ULL);
     const uint64_t blkSpan      = (lastBlk - firstBlk) + 1ULL; // clean-allow: MISRA-M23-042
-    const uint64_t freeSlots    = static_cast<uint64_t>(kMaxStreamDataBlocks - pool.count);
-    const uint64_t promoSlots   = needsInlinePromo ? 1ULL : 0ULL;
+    if (pool.count > kMaxStreamDataBlocks) {
+        return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
+    }
+    const uint64_t freeSlots  = static_cast<uint64_t>(kMaxStreamDataBlocks - pool.count);
+    const uint64_t promoSlots = needsInlinePromo ? 1ULL : 0ULL;
     if ((promoSlots > freeSlots) || (blkSpan > (freeSlots - promoSlots))) {
         return { StreamStatus::OutOfSpace, 0U, inode.byteLength };
     }

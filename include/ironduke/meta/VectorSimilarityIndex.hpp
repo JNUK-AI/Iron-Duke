@@ -108,7 +108,7 @@ struct VectorSimilarityIndex {
     if ((inodeId == 0ULL) || (vec.dims != index.dims)) {
         return VectorIndexStatus::InvalidArgs;
     }
-    if (index.bucketCount == 0U) {
+    if ((index.bucketCount == 0U) || (index.bucketCount > kMaxCentroidBuckets)) {
         return VectorIndexStatus::NoCentroids;
     }
     size_t bestBucket = 0U;
@@ -146,7 +146,7 @@ struct VectorSimilarityIndex {
     if ((query.dims != index.dims) || (maxHits == 0U) || (maxHits > kMaxTopKResults)) {
         return VectorIndexStatus::InvalidArgs;
     }
-    if (index.bucketCount == 0U) {
+    if ((index.bucketCount == 0U) || (index.bucketCount > kMaxCentroidBuckets)) {
         return VectorIndexStatus::NoCentroids;
     }
     for (size_t i = 0U; i < kMaxTopKResults; ++i) {
@@ -154,6 +154,9 @@ struct VectorSimilarityIndex {
     }
     for (size_t b = 0U; b < index.bucketCount; ++b) {
         const CentroidBucket& bucket = index.buckets[b];
+        if (bucket.count > kMaxVectorsPerBucket) {
+            return VectorIndexStatus::InvalidArgs;
+        }
         for (size_t v = 0U; v < bucket.count; ++v) {
             const VectorHit cand { bucket.inodeIds[v], dotProductQ15(bucket.vectors[v], query) };
             size_t pos = outCount;
@@ -279,7 +282,7 @@ struct VectorSimilarityIndex {
     if ((query.dims != index.dims) || (maxHits == 0U) || (maxHits > kMaxTopKResults) || (probeBuckets == 0U)) {
         return VectorIndexStatus::InvalidArgs;
     }
-    if (index.bucketCount == 0U) {
+    if ((index.bucketCount == 0U) || (index.bucketCount > kMaxCentroidBuckets)) {
         return VectorIndexStatus::NoCentroids;
     }
     size_t order[kMaxCentroidBuckets] { };
@@ -290,7 +293,7 @@ struct VectorSimilarityIndex {
     }
     for (size_t i = 0U; i < index.bucketCount; ++i) {
         for (size_t j = i + 1U; j < index.bucketCount; ++j) {
-            if (scores[j] > scores[i]) {
+            if ((scores[j] > scores[i]) || ((scores[j] == scores[i]) && (order[j] < order[i]))) {
                 const int64_t ts = scores[i];
                 scores[i]        = scores[j];
                 scores[j]        = ts;
@@ -306,6 +309,9 @@ struct VectorSimilarityIndex {
     const size_t scanCount = (probeBuckets < index.bucketCount) ? probeBuckets : index.bucketCount;
     for (size_t s = 0U; s < scanCount; ++s) {
         const CentroidBucket& bucket = index.buckets[order[s]];
+        if (bucket.count > kMaxVectorsPerBucket) {
+            return VectorIndexStatus::InvalidArgs;
+        }
         for (size_t v = 0U; v < bucket.count; ++v) {
             const VectorHit cand { bucket.inodeIds[v], dotProductQ15(bucket.vectors[v], query) };
             size_t pos = outCount;

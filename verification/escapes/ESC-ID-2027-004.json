@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2027-004",
+  "project": "ironduke",
+  "observed_revision": "fd789d952d31b4af93880f256218680586555100",
+  "vanguard_revision": "a53b90a492dad645845c2e54808e5e7865aa6feb",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "CommandRouter::parseArgs rejects conflicting subcommands and refuses command assignment after parse errors; irondukectl checks parse errors before opening image files with 64-bit offsets and fsync barriers.",
+  "actual_behaviour": "parseArgs lets later tokens overwrite out.command to CliCommand::Mkfs after parseError or another subcommand; main.cpp calls openImageAdapter with 'w+b' before checking args.parseError, uses long fseek/ftell, and omits fsync.",
+  "reproduction": "Invoke 'irondukectl --bogus mkfs existing.img' or parseArgs with ['scrub', 'mkfs', 'existing.img'] (sets CliCommand::Mkfs and truncates existing.img).",
+  "severity": "high",
+  "violated_obligation": "REQ-ID-010-01",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-BOUND"
+  ],
+  "exposure_class": "pre_release",
+  "previous_state": "validated",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase012Cli.cpp",
+  "evidence_refs": [
+    "include/ironduke/cli/CommandRouter.hpp",
+    "src/irondukectl/main.cpp"
+  ],
+  "prevention_proposal": "Freeze out.command on parseError or duplicate subcommands, route parse errors before openImageAdapter, use fseeko/ftello and fsync, and add regression test and strict source mutant.",
+  "closure_evidence": {
+    "remediation_summary": "Updated CommandRouter::parseArgs to freeze out.command to Unknown on parse errors or duplicate subcommands, and updated src/irondukectl/main.cpp to reject parse errors before openImageAdapter and use 64-bit fseeko/ftello plus fsync barriers.",
+    "prevention_gate": "ParseArgsRejectsPostErrorAndDuplicateSubcommandOverwrites and strict mutant cli_allow_cmd_after_parse_error in resilience_audit_mutation pass.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
+}

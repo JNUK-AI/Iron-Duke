@@ -212,6 +212,18 @@ struct StreamReceiveContext {
         if ((packet.deltas[d].bytes[0] > 2U) || (packet.deltas[d].bytes[1] > 1U)) {
             return StreamStatus::CorruptStream;
         }
+        for (size_t p = 2U; p < 8U; ++p) {
+            if (packet.deltas[d].bytes[p] != 0U) {
+                return StreamStatus::CorruptStream;
+            }
+        }
+        uint64_t deltaBlk = 0ULL;
+        for (size_t b = 0U; b < 8U; ++b) {
+            deltaBlk = deltaBlk | (static_cast<uint64_t>(packet.deltas[d].bytes[24U + b]) << (b * 8U));
+        }
+        if (deltaBlk >= disk::kMaxVolumeBlocks) {
+            return StreamStatus::CorruptStream;
+        }
         if ((packet.deltas[d].bytes[0] == 2U) && (packet.deltas[d].bytes[1] != 0U)) {
             return StreamStatus::CorruptStream;
         }
@@ -484,15 +496,23 @@ struct StreamReceiveContext {
     uint64_t writtenRamBlocks[kMaxStreamDeltas] { };
     size_t writtenRamCount = 0U;
     auto drainStaging      = [&]() noexcept {
+        const uint64_t drainGen = (targetGen > dstCtx.allocator->committedGeneration)
+            ? targetGen
+            : ((dstCtx.allocator->committedGeneration == UINT64_MAX) ? UINT64_MAX
+                                                                     : (dstCtx.allocator->committedGeneration + 1ULL));
         for (size_t pass = 0U; pass <= kMaxSubvolOwnedExtents; ++pass) {
             const DeleteBatchResult del = deleteSubvolumeBatch(
-                dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, targetGen);
+                dstMgr, *dstCtx.allocator, recvCtx.tempStagingId, kMaxDeleteReclaimBatch, drainGen);
             if ((del.status != SubvolMgrStatus::Ok) || del.completed) {
                 break;
             }
         }
     };
     auto rollbackPayloads = [&]() noexcept {
+        size_t sSlot = 0U;
+        if (findSubvolumeSlot(dstMgr, recvCtx.tempStagingId, sSlot)) {
+            dstMgr.slots[sSlot].extentCount = 0U;
+        }
         for (size_t w = 0U; w < writtenRamCount; ++w) {
             for (size_t s = 0U; s < cow::kMaxShadowStoreBlocks; ++s) {
                 if (!dstCtx.store->occupied[s] || (dstCtx.store->blockIndices[s] != writtenRamBlocks[w])) {
@@ -509,6 +529,11 @@ struct StreamReceiveContext {
         }
         while (allocExtCount > 0U) {
             --allocExtCount;
+            if (dstCtx.store->cache != nullptr) {
+                for (uint64_t off = 0ULL; off < allocExts[allocExtCount].blockCount; ++off) {
+                    cow::releaseAbortedShadowBlock(dstCtx.store, allocExts[allocExtCount].startBlock + off);
+                }
+            }
             if (cow::reclaimUncommittedExtent(*dstCtx.allocator, allocExts[allocExtCount]) != cow::AllocStatus::Ok) {
                 break;
             }
@@ -571,8 +596,9 @@ struct StreamReceiveContext {
                 return StreamStatus::TreeFailure;
             }
             if (dstCtx.store->cache != nullptr) {
-                if (cow::putCleanBlock(*dstCtx.store->cache, dstExt.startBlock, targetGen, packet.payloads[d])
-                    != cow::CacheStatus::Ok) {
+                const cow::CacheStatus crc
+                    = cow::putCleanBlock(*dstCtx.store->cache, dstExt.startBlock, targetGen, packet.payloads[d]);
+                if ((crc != cow::CacheStatus::Ok) && (crc != cow::CacheStatus::AllPinnedFull)) {
                     allocExts[allocExtCount] = dstExt;
                     ++allocExtCount;
                     abortAllTree();

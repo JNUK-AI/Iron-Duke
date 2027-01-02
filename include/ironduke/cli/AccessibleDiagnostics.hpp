@@ -147,7 +147,7 @@ struct DiagnosticRecord {
     };
     auto pushStr = [&](const char* s, bool sanitize) constexpr noexcept -> bool {
         const char hex[] = "0123456789abcdef";
-        for (size_t i = 0U; (s != nullptr) && (s[i] != '\0'); ++i) {
+        for (size_t i = 0U; (s != nullptr) && (i < kMaxDiagMessageBytes) && (s[i] != '\0'); ++i) {
             const uint8_t b = static_cast<uint8_t>(s[i]);
             if (sanitize && ((b == '"') || (b == '\\'))) {
                 if (!pushChar('\\') || !pushChar(s[i])) {
@@ -198,10 +198,14 @@ struct DiagnosticRecord {
         }
         return true;
     };
+    const IronDukeExitCode safeCode
+        = (static_cast<uint8_t>(rec.code) <= static_cast<uint8_t>(IronDukeExitCode::StorageFault))
+        ? rec.code
+        : IronDukeExitCode::UsageError;
     bool ok        = pushStr("{\"code\":", false);
-    ok             = ok && (pushU64(static_cast<uint64_t>(rec.code)));
+    ok             = ok && (pushU64(static_cast<uint64_t>(safeCode)));
     ok             = ok && (pushStr(",\"label\":\"", false));
-    ok             = ok && (pushStr(exitCodeLabel(rec.code), false));
+    ok             = ok && (pushStr(exitCodeLabel(safeCode), false));
     ok             = ok && (pushStr("\",\"bytes\":", false));
     ok             = ok && (pushU64(rec.bytesMetric));
     ok             = ok && (pushStr(",\"message\":\"", false));

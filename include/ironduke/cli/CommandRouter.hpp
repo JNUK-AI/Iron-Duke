@@ -106,41 +106,51 @@ struct ParsedArgs {
         out.parseError = true;
         return out;
     }
+    bool haveCommand = false;
+    auto assignCmd   = [&](CliCommand cmd) constexpr noexcept {
+        if (out.parseError || haveCommand) {
+            out.command    = CliCommand::Unknown;
+            out.parseError = true;
+            return;
+        }
+        out.command = cmd;
+        haveCommand = true;
+    };
     for (int i = 1; i < argc; ++i) {
         const char* arg = argv[i];
         if ((strEq(arg, "--help")) || (strEq(arg, "-h"))) {
-            out.command = CliCommand::Help;
+            assignCmd(CliCommand::Help);
         } else if ((strEq(arg, "--version")) || (strEq(arg, "-v"))) {
-            out.command = CliCommand::Version;
+            assignCmd(CliCommand::Version);
         } else if ((strEq(arg, "--no-colour")) || (strEq(arg, "--no-color"))) {
             out.noColour = true;
         } else if (strEq(arg, "--json")) {
             out.mode = OutputMode::Json;
         } else if (strEq(arg, "mkfs")) {
-            out.command = CliCommand::Mkfs;
+            assignCmd(CliCommand::Mkfs);
         } else if (strEq(arg, "subvol")) {
-            out.command = CliCommand::Subvol;
+            assignCmd(CliCommand::Subvol);
         } else if (strEq(arg, "snapshot")) {
-            out.command = CliCommand::Snapshot;
+            assignCmd(CliCommand::Snapshot);
         } else if (strEq(arg, "send")) {
-            out.command = CliCommand::Send;
+            assignCmd(CliCommand::Send);
         } else if (strEq(arg, "recv")) {
-            out.command = CliCommand::Recv;
+            assignCmd(CliCommand::Recv);
         } else if (strEq(arg, "scrub")) {
-            out.command = CliCommand::Scrub;
+            assignCmd(CliCommand::Scrub);
         } else if (strEq(arg, "workspace")) {
-            out.command = CliCommand::Workspace;
+            assignCmd(CliCommand::Workspace);
         } else if (strEq(arg, "provenance")) {
-            out.command = CliCommand::Provenance;
+            assignCmd(CliCommand::Provenance);
         } else if (strEq(arg, "vector")) {
-            out.command = CliCommand::Vector;
+            assignCmd(CliCommand::Vector);
         } else if (strEq(arg, "bootenv")) {
-            out.command = CliCommand::Bootenv;
+            assignCmd(CliCommand::Bootenv);
         } else if (strEq(arg, "conformance")) {
-            out.command = CliCommand::Conformance;
+            assignCmd(CliCommand::Conformance);
         } else {
-            const bool isPositional = (out.command != CliCommand::Unknown) && (out.targetPath == nullptr)
-                && (arg != nullptr) && (arg[0] != '-') && (arg[0] != '\0');
+            const bool isPositional = !out.parseError && (out.command != CliCommand::Unknown)
+                && (out.targetPath == nullptr) && (arg != nullptr) && (arg[0] != '-') && (arg[0] != '\0');
             if (isPositional) {
                 out.targetPath = arg;
             } else {

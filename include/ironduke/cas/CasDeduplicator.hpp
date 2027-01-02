@@ -148,12 +148,16 @@ struct CasDeduplicator {
     }
     const uint64_t blocks = static_cast<uint64_t>(byteLen / static_cast<size_t>(disk::kBlockBytes));
     cow::ExtentRange freshRange { };
-    if (cow::allocateExtent(*ctx.allocator, blocks, freshRange) != cow::AllocStatus::Ok) {
+    const bool allocOk = (ctx.batch != nullptr)
+        ? (cow::allocateStaged(*ctx.batch, *ctx.allocator, blocks, freshRange) == cow::BatchStatus::Ok)
+        : (cow::allocateExtent(*ctx.allocator, blocks, freshRange) == cow::AllocStatus::Ok);
+    if (!allocOk) {
         outOutcome.status = DedupStatus::OutOfSpace;
         return outOutcome.status;
     }
     if (insertDigest(dedup.index, ctx, CasEntry { digest, freshRange, byteLen }) != CasIndexStatus::Ok) {
-        if (cow::reclaimUncommittedExtent(*ctx.allocator, freshRange) != cow::AllocStatus::Ok) {
+        if ((ctx.batch == nullptr)
+            && (cow::reclaimUncommittedExtent(*ctx.allocator, freshRange) != cow::AllocStatus::Ok)) {
             outOutcome.status = DedupStatus::IndexFailure;
             return outOutcome.status;
         }
@@ -210,10 +214,10 @@ struct CasDeduplicator {
     if (!foundExtent) {
         return DedupStatus::IndexFailure;
     }
-    if (cow::releaseExtent(*ctx.allocator, entry.extent, retireGeneration) != cow::AllocStatus::Ok) {
+    if (wasLastRef && (removeDigest(dedup.index, ctx, digest) != CasIndexStatus::Ok)) {
         return DedupStatus::IndexFailure;
     }
-    if (wasLastRef && (removeDigest(dedup.index, ctx, digest) != CasIndexStatus::Ok)) {
+    if (cow::releaseExtent(*ctx.allocator, entry.extent, retireGeneration) != cow::AllocStatus::Ok) {
         return DedupStatus::IndexFailure;
     }
     return DedupStatus::Ok;
@@ -231,7 +235,8 @@ struct CasDeduplicator {
     const uint8_t* payload, size_t byteLen) noexcept
 {
     DedupOutcome outcome { };
-    if ((payload == nullptr) || (ctx.allocator == nullptr) || !isValidDedupChunkSize(byteLen)) {
+    if ((payload == nullptr) || (ctx.allocator == nullptr) || !isValidDedupChunkSize(byteLen)
+        || ((mode != WriteMode::Standard) && (mode != WriteMode::CasOptIn))) {
         outcome.status = DedupStatus::InvalidChunk;
         return outcome;
     }

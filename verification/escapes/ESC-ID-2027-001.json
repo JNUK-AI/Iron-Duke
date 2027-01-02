@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2027-001",
+  "project": "ironduke",
+  "observed_revision": "fd789d952d31b4af93880f256218680586555100",
+  "vanguard_revision": "a53b90a492dad645845c2e54808e5e7865aa6feb",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "AgentWorkspaceSandbox::stageBranchEdit authenticates callerBadge strictly against the stored branch badgeVerifyKey.",
+  "actual_behaviour": "stageBranchEdit authenticates callerBadge against caller-supplied badgeKey without comparing badgeKey to sandbox.branches[slot].badgeVerifyKey, allowing an attacker to stage edits using an arbitrary forged key.",
+  "reproduction": "Open an agent branch with key K1, mint a badge using unrelated key K2, and call stageBranchEdit with that badge and K2 (returns SandboxStatus::Ok).",
+  "severity": "critical",
+  "violated_obligation": "REQ-ID-007-05",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-SPEC"
+  ],
+  "exposure_class": "pre_release",
+  "previous_state": "validated",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase009Workspace.cpp",
+  "evidence_refs": [
+    "include/ironduke/workspace/AgentWorkspaceSandbox.hpp",
+    "verification/smt/REQ-ID-007-08.py"
+  ],
+  "prevention_proposal": "Compare badgeKey to sandbox.branches[slot].badgeVerifyKey using constantTimeDigestEqual, add REQ-ID-007-08 SMT proof, regression test, and strict source mutant.",
+  "closure_evidence": {
+    "remediation_summary": "Added constantTimeDigestEqual(badgeKey, sandbox.branches[slot].badgeVerifyKey) guard in AgentWorkspaceSandbox::stageBranchEdit and added REQ-ID-007-08 Z3 SMT proof.",
+    "prevention_gate": "FailedCommitPreservesLiveRootAndBranchIdReuseSucceeds and strict mutant sandbox_skip_stored_key_check in resilience_audit_mutation pass.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
+}

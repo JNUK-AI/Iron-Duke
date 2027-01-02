@@ -292,9 +292,13 @@ struct CommitOutcome {
     mgr.slots[baseSlot].generation      = newRoot.generation;
     mgr.slots[baseSlot].rootDigest      = newRoot.rootDigest;
     const cow::SubvolumeId branchSubvol = sandbox.branches[branchSlot].branchSubvolumeId;
+    const uint64_t baseRetireGen        = (newRoot.generation > ctx.allocator->committedGeneration)
+        ? newRoot.generation
+        : ctx.allocator->committedGeneration;
+    const uint64_t branchRetireGen      = (baseRetireGen == UINT64_MAX) ? UINT64_MAX : (baseRetireGen + 1ULL);
     for (size_t pass = 0U; pass < kMaxSubvolOwnedExtents + 1U; ++pass) {
         const DeleteBatchResult del
-            = deleteSubvolumeBatch(mgr, *ctx.allocator, branchSubvol, kMaxDeleteReclaimBatch, newRoot.generation);
+            = deleteSubvolumeBatch(mgr, *ctx.allocator, branchSubvol, kMaxDeleteReclaimBatch, branchRetireGen);
         if ((del.status != SubvolMgrStatus::Ok) || del.completed) {
             break;
         }

@@ -162,6 +162,9 @@ struct LeafCollectBuffer {
         if ((stackLen + entryCount) > kMaxDiffWorkStack) {
             return DiffStatus::InvalidTree;
         }
+        if (entryCount == 0U) {
+            return DiffStatus::CorruptTree;
+        }
         for (size_t i = 0U; i < entryCount; ++i) {
             stack[stackLen] = node.entries[i].child;
             ++stackLen;

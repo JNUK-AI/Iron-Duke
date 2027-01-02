@@ -11,7 +11,7 @@
 | Covered Regions | `R3` |
 | Module | `posix` (`include/ironduke/posix/`) |
 | Prerequisite Phases | `004` |
-| Assigned Leaf Requirements | `REQ-ID-004-01`, `REQ-ID-004-02`, `REQ-ID-004-03`, `REQ-ID-004-04`, `REQ-ID-004-05`, `REQ-ID-004-06`, `REQ-ID-004-07`, `REQ-ID-004-08` |
+| Assigned Leaf Requirements | `REQ-ID-004-01`, `REQ-ID-004-02`, `REQ-ID-004-03`, `REQ-ID-004-04`, `REQ-ID-004-05`, `REQ-ID-004-06`, `REQ-ID-004-07`, `REQ-ID-004-08`, `REQ-ID-004-09`, `REQ-ID-004-10`, `REQ-ID-004-11` |
 | Status | `COMPLETED` |
 
 ## Objective
@@ -36,6 +36,9 @@ This phase builds the `POSIX.1-2024` namespace module `ironduke::posix` atop `ir
 | `REQ-ID-004-06` | `REQ-ID-004` | `R3` | The namespace mutator shall execute atomic link, unlink, FIFO, directory, and cycle-free rename transitions while reclaiming zero-link inodes after descriptor closure. | `include/ironduke/posix/NamespaceMutations.hpp` | `unit`, `integration`, `resilience`, `system`, `coverage`, `Z3`, `TLA+` |
 | `REQ-ID-004-07` | `REQ-ID-004` | `R3` | The subvolume portal resolver shall traverse nested subvolume attachment directories transparently while assigning distinct device identifiers and rejecting cross-subvolume hard links with EXDEV. | `include/ironduke/posix/SubvolumePortal.hpp` | `unit`, `integration`, `security`, `coverage`, `Z3` |
 | `REQ-ID-004-08` | `REQ-ID-004` | `R3` | The reflink cloner shall create file-level copy-on-write clones within or across subvolumes by incrementing shared extent reference counts without copying blocks. | `include/ironduke/posix/ReflinkCloner.hpp` | `unit`, `integration`, `performance`, `coverage`, `Z3`, `ESBMC` |
+| `REQ-ID-004-09` | `REQ-ID-004` | `R3` | The file stream engine shall translate allocator status exhaustively and stage inline promotions with centralised pool slot rollback. | `include/ironduke/posix/FileStreamIo.hpp` | `unit`, `resilience`, `coverage`, `Z3`, `TLA+`, `ESBMC` |
+| `REQ-ID-004-10` | `REQ-ID-004` | `R3` | The directory B+tree shall clear mirrored raw filename slots whenever a shadow-backed directory entry is removed. | `include/ironduke/posix/DirectoryBTree.hpp` | `unit`, `fuzz`, `coverage`, `Z3`, `ESBMC` |
+| `REQ-ID-004-11` | `REQ-ID-004` | `R3` | Path resolution shall restore portal subvolume identifiers across parent directory walks and reject portal cycles. | `include/ironduke/posix/PathResolver.hpp` | `unit`, `security`, `coverage`, `Z3`, `ESBMC` |
 
 ## Model-First and `SysML` v2 Deliverables
 

@@ -239,6 +239,9 @@ TEST(Phase011System, SupervisedRestartRemountsLatestCheckpoint)
     ASSERT_EQ(commitLiveCheckpoint(life, adapter, 22ULL, nullptr, 0U), LifecycleStatus::Ok);
     EXPECT_EQ(life.mountedGeneration, 2ULL);
     ASSERT_EQ(shutdownCleanly(life, adapter, 25ULL), LifecycleStatus::Ok);
+    EXPECT_EQ(life.state, ironduke::ipc::ServerState::Stopped);
+    EXPECT_EQ(shutdownCleanly(life, adapter, 25ULL), LifecycleStatus::InvalidState);
+    EXPECT_EQ(life.state, ironduke::ipc::ServerState::Stopped);
     EXPECT_EQ(life.state, ServerState::Stopped);
 
     // Simulate supervised restart recovering generation 3 cleanly.

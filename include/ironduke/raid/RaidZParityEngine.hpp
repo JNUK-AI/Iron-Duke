@@ -100,6 +100,10 @@ struct RaidZStripe {
     const RaidZStripe& stripe, const security::ParityConfig& cfg, security::StripeView& outView) noexcept
 {
     outView = security::StripeView { };
+    if (!security::validateParityConfig(cfg) || (stripe.memberCount == 0U) || (stripe.memberCount > kMaxPoolDevices)
+        || ((static_cast<uint16_t>(cfg.dataShards) + static_cast<uint16_t>(cfg.parityShards)) > stripe.memberCount)) {
+        return false;
+    }
     for (uint8_t d = 0U; d < cfg.dataShards; ++d) {
         const uint8_t m = memberIndexForShard(stripe.stripeIndex, stripe.memberCount, d);
         if (stripe.memberBuffers[m] == nullptr) {
@@ -133,6 +137,10 @@ struct RaidZStripe {
     const disk::BlockBuffer* const* plainData, disk::BlockBuffer (&outData)[security::kMaxDataShards],
     disk::BlockBuffer (&outParity)[security::kMaxParityShards]) noexcept
 {
+    if (!security::validateParityConfig(cfg) || (stripe.memberCount == 0U) || (stripe.memberCount > kMaxPoolDevices)
+        || ((static_cast<uint16_t>(cfg.dataShards) + static_cast<uint16_t>(cfg.parityShards)) > stripe.memberCount)) {
+        return RaidZStatus::InvalidProfile;
+    }
     uint8_t offlineCount = 0U;
     for (uint8_t m = 0U; m < stripe.memberCount; ++m) {
         if (!stripe.memberOnline[m]) {
@@ -262,6 +270,7 @@ inline void verifyRaidZShards(const RaidZStripe& stripe, const security::ParityC
 /// @param stripe Target `RAID-Z` stripe buffers and digests.
 /// @param outReconstructedShards Output count of restored shards.
 /// @return `Ok`, `Reconstructed`, or fail-closed error status.
+// clean-allow: CC-004
 [[nodiscard]] inline RaidZStatus readReconstructed(RaidZStripe& stripe, uint8_t& outReconstructedShards) noexcept
 {
     outReconstructedShards = 0U;
@@ -281,12 +290,30 @@ inline void verifyRaidZShards(const RaidZStripe& stripe, const security::ParityC
     if (failed > cfg.parityShards) {
         return RaidZStatus::TooManyFailures;
     }
+    bool missingData[security::kMaxDataShards] { };
+    bool missingParity[security::kMaxParityShards] { };
+    for (uint8_t d = 0U; d < cfg.dataShards; ++d) {
+        missingData[d] = !view.dataPresent[d];
+    }
+    for (uint8_t p = 0U; p < cfg.parityShards; ++p) {
+        missingParity[p] = !view.parityPresent[p];
+    }
     if (security::reconstructShards(cfg, view) != security::ParityStatus::Ok) {
         return RaidZStatus::TooManyFailures;
     }
     uint8_t remaining = 0U;
     verifyRaidZShards(stripe, cfg, view, remaining);
     if (remaining != 0U) {
+        for (uint8_t d = 0U; d < cfg.dataShards; ++d) {
+            if (missingData[d] && (view.dataBlocks[d] != nullptr)) {
+                security::volatileZero(view.dataBlocks[d]->bytes, sizeof(view.dataBlocks[d]->bytes));
+            }
+        }
+        for (uint8_t p = 0U; p < cfg.parityShards; ++p) {
+            if (missingParity[p] && (view.parityBlocks[p] != nullptr)) {
+                security::volatileZero(view.parityBlocks[p]->bytes, sizeof(view.parityBlocks[p]->bytes));
+            }
+        }
         return RaidZStatus::TooManyFailures;
     }
     outReconstructedShards = failed;

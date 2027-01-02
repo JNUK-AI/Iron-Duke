@@ -644,6 +644,21 @@ TEST(Phase006Security, AuditForgedRootSpoofedSubvolAndRotatedRaidZ1)
     BlockBuffer out { };
     ASSERT_EQ(readRaidZ1StripeDataBlock(readers, m4k, req, out), UefiReadStatus::Ok);
     EXPECT_EQ(out.bytes[0], 0x11U);
+
+    // Domain-separated rotated RAID-Z1 read with non-zero subvolumeId and distinct fsBlockIdx.
+    ironduke::boot::RaidZ1ReadRequest merkleReq { };
+    merkleReq.fsBlockIdx      = 0ULL;
+    merkleReq.targetDataShard = 1U;
+    merkleReq.stripeIndex     = 1ULL;
+    merkleReq.subvolumeId     = 1ULL;
+    merkleReq.generation      = 1ULL;
+    merkleReq.expectedDigest  = ironduke::security::computeBlockMerkleDigest(d1, { 1ULL, 3ULL, 1ULL });
+    ASSERT_EQ(readRaidZ1StripeDataBlock(readers, m4k, merkleReq, out), UefiReadStatus::Ok);
+    EXPECT_EQ(out.bytes[0], 0x22U);
+
+    // generation == 0 with non-zero subvolumeId must fail closed.
+    merkleReq.generation = 0ULL;
+    EXPECT_EQ(readRaidZ1StripeDataBlock(readers, m4k, merkleReq, out), UefiReadStatus::QuorumLost);
 }
 
 } // namespace

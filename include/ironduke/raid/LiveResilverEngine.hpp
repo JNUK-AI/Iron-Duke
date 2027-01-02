@@ -94,7 +94,8 @@ struct ResilverStripeEntry {
     PoolHealthState& poolHealth, uint8_t replacementSlot, uint64_t totalStripes, ResilverCursor& outCursor) noexcept
 {
     outCursor = ResilverCursor { };
-    if ((replacementSlot >= poolHealth.memberCount) || (totalStripes == 0ULL)) {
+    if ((poolHealth.memberCount == 0U) || (poolHealth.memberCount > kMaxPoolDevices)
+        || (replacementSlot >= poolHealth.memberCount) || (totalStripes == 0ULL)) {
         return ResilverStatus::InvalidArguments;
     }
     const MemberHealth priorState       = poolHealth.members[replacementSlot];
@@ -119,7 +120,8 @@ struct ResilverStripeEntry {
     uint8_t targetSlot, const ResilverStripeEntry& entry, uint32_t& outBlocksWritten) noexcept
 {
     outBlocksWritten = 0U;
-    if ((entry.mirrorMembers == nullptr) || (targetSlot >= kMaxPoolDevices)) {
+    if ((entry.mirrorMembers == nullptr) || (targetSlot >= kMaxPoolDevices) || (entry.mirrorRoute.replicaCount == 0U)
+        || (entry.mirrorRoute.replicaCount > kMaxPoolDevices)) {
         return false;
     }
     bool participates = false;
@@ -160,7 +162,8 @@ struct ResilverStripeEntry {
     uint8_t targetSlot, const ResilverStripeEntry& entry, uint32_t& outBlocksWritten) noexcept
 {
     outBlocksWritten = 0U;
-    if ((entry.raidZStripe == nullptr) || (targetSlot >= entry.raidZStripe->memberCount)) {
+    if ((entry.raidZStripe == nullptr) || (entry.raidZStripe->memberCount == 0U)
+        || (entry.raidZStripe->memberCount > kMaxPoolDevices) || (targetSlot >= entry.raidZStripe->memberCount)) {
         return false;
     }
     if (entry.raidZStripe->memberBuffers[targetSlot] == nullptr) {
@@ -223,7 +226,8 @@ inline void processResilverEntry(
     if ((entries == nullptr) || (entryCount == 0U) || (entryCount > kMaxResilverBatchStripes) || cursor.completed) {
         return false;
     }
-    if ((cursor.targetSlot >= poolHealth.memberCount) || (cursor.nextStripeIndex > cursor.totalPoolStripes)) {
+    if ((poolHealth.memberCount == 0U) || (poolHealth.memberCount > kMaxPoolDevices)
+        || (cursor.targetSlot >= poolHealth.memberCount) || (cursor.nextStripeIndex > cursor.totalPoolStripes)) {
         return false;
     }
     return entryCount <= (cursor.totalPoolStripes - cursor.nextStripeIndex);

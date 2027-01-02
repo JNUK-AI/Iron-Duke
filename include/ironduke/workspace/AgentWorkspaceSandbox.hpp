@@ -245,6 +245,7 @@ struct AgentWorkspaceSandbox {
 
 /// @brief Stage one path edit inside an active capability-scoped agent branch.
 /// @satisfies REQ-ID-007-05
+/// @satisfies REQ-ID-007-08
 /// @param sandbox Sandbox table owning the active branch.
 /// @param branchId Target active branch identifier.
 /// @param badgeKey Server `32 B` key verifying `callerBadge`.
@@ -262,6 +263,9 @@ struct AgentWorkspaceSandbox {
     }
     if (sandbox.branches[slot].state != BranchState::Active) {
         return SandboxStatus::BranchNotActive;
+    }
+    if (!security::constantTimeDigestEqual(badgeKey, sandbox.branches[slot].badgeVerifyKey)) {
+        return SandboxStatus::BadgeDenied;
     }
     const uint64_t targetSubvol = sandbox.branches[slot].branchSubvolumeId.value;
     const uint64_t minEpoch     = sandbox.branches[slot].agentBadge.epoch;

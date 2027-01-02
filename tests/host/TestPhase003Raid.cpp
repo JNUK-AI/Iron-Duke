@@ -532,6 +532,11 @@ TEST(Phase003Fault, TopologyRejectionQuorumCollapseAndWriteHoles)
     initHealthyPool(rsState, 2U, RaidProfile::Raid0, RaidProfile::Raid0);
     ResilverCursor cur { };
     EXPECT_EQ(initResilverCursor(rsState, 5U, 1ULL, cur), ResilverStatus::InvalidArguments);
+    PoolHealthState badPool { };
+    badPool.memberCount = 20U;
+    EXPECT_EQ(transitionMemberHealth(badPool, 18U, MemberHealth::Faulted), PoolOperatingMode::InvalidTopology);
+    EXPECT_EQ(countOnlineMembers(badPool), 0U);
+    EXPECT_FALSE(canServeProfile(RaidProfile::Raid1, badPool));
     EXPECT_EQ(initResilverCursor(rsState, 0U, 1ULL, cur), ResilverStatus::QuorumLost);
     // Failing quorum check must not fault a healthy member.
     EXPECT_EQ(rsState.members[0], MemberHealth::Online);

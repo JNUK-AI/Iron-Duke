@@ -82,7 +82,7 @@
   <text x="283" y="181" text-anchor="middle" class="mono pill-text">Slot 0</text>
   <rect x="316" y="164" width="54" height="26" rx="4" fill="#67e8f9"/>
   <text x="343" y="181" text-anchor="middle" class="mono pill-text">Slot 1</text>
-  <text x="313" y="216" text-anchor="middle" class="sans blk-desc">BLAKE3 sealed</text>
+  <text x="313" y="216" text-anchor="middle" class="sans blk-desc">ARX-256 sealed</text>
 
   <!-- Region 3: Data, Metadata & Parity Pool -->
   <rect x="400" y="94" width="600" height="146" rx="6" fill="#0b111b" stroke="#6685a6" stroke-width="1.4"/>

@@ -150,11 +150,29 @@ struct DirectoryBTree {
     return DirStatus::Ok;
 }
 
+/// @brief Return true when reserved header and trailing name padding bytes are zero.
+/// @satisfies REQ-ID-004-10
+/// @param wire Candidate `320 B` directory entry wire buffer.
+/// @param nameLen Declared entry name byte length.
+/// @return True when all padding bytes outside `[32, 32 + nameLen)` equal zero.
+[[nodiscard]] constexpr bool hasCanonicalDirEntryPadding(
+    const uint8_t (&wire)[kDirEntryWireBytes], uint8_t nameLen) noexcept
+{
+    for (size_t i = 18U; i < kDirEntryDigestOffset; ++i) {
+        const bool inName = (i >= 32U) && (i < (32U + static_cast<size_t>(nameLen)));
+        if (!inName && (wire[i] != 0U)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// @brief Decode and digest-verify one `320 B` directory entry wire record.
 /// @satisfies REQ-ID-004-02
 /// @param wire Candidate `320 B` wire buffer.
 /// @param outEntry Output entry populated on success.
 /// @return `DirStatus::Ok` or `CorruptWire`.
+// clean-allow: CC-004
 [[nodiscard]] constexpr DirStatus decodeDirEntry(const uint8_t (&wire)[kDirEntryWireBytes], DirEntry& outEntry) noexcept
 {
     security::Digest256 stored { };
@@ -172,7 +190,8 @@ struct DirectoryBTree {
     }
     const uint8_t nameLen = wire[17U];
     const uint32_t kVal   = static_cast<uint32_t>(wire[16U]);
-    if ((inodeVal == 0ULL) || (kVal < 1U) || (kVal > 5U) || (nameLen == 0U)) {
+    if ((inodeVal == 0ULL) || (kVal < 1U) || (kVal > 5U) || (nameLen == 0U)
+        || !hasCanonicalDirEntryPadding(wire, nameLen)) {
         return DirStatus::CorruptWire;
     }
     outEntry.nameHash          = hashVal;
@@ -183,7 +202,8 @@ struct DirectoryBTree {
     for (size_t i = 0U; i < kMaxNameBytes + 1U; ++i) {
         outEntry.name[i] = (i < static_cast<size_t>(nameLen)) ? static_cast<char>(wire[32U + i]) : '\0';
     }
-    if (!isValidEntryName(outEntry.name, static_cast<size_t>(nameLen))) {
+    if (!isValidEntryName(outEntry.name, static_cast<size_t>(nameLen))
+        || (hashVal != hashEntryName(outEntry.name, static_cast<size_t>(nameLen)))) {
         return DirStatus::CorruptWire;
     }
     return DirStatus::Ok;
@@ -321,9 +341,14 @@ struct DirectoryBTree {
         if (!security::constantTimeDigestEqual(val.digest, dig)) {
             return DirStatus::NotFound;
         }
+        const uint32_t kindVal = static_cast<uint32_t>((val.blockIdx >> 8U) & 0xFFU);
+        const size_t metaLen   = static_cast<size_t>(val.blockIdx & 0xFFU);
+        if ((val.generation == 0ULL) || (kindVal < 1U) || (kindVal > 5U) || (metaLen != len)) {
+            return DirStatus::CorruptWire;
+        }
         outEntry.nameHash    = lo;
         outEntry.targetInode = InodeId { val.generation };
-        outEntry.kind        = static_cast<PosixNodeKind>((val.blockIdx >> 8U) & 0xFFU);
+        outEntry.kind        = static_cast<PosixNodeKind>(kindVal);
         outEntry.nameLength  = static_cast<uint8_t>(len);
         outEntry.active      = true;
         for (size_t c = 0U; c < kMaxNameBytes + 1U; ++c) {

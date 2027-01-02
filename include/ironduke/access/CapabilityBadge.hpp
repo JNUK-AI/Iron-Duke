@@ -276,7 +276,26 @@ constexpr void encodeBadgeWire(const CapabilityBadge& badge, CapabilityBadgeWire
     if ((parentBadge.subtreeRootInode.value == 0ULL) || (childSubtreeInode.value == 0ULL)) {
         return false;
     }
-    return posix::isDirectoryAncestor(ns, parentBadge.subtreeRootInode, childSubtreeInode);
+    const size_t ancSlot = posix::findInodeSlot(ns, parentBadge.subtreeRootInode);
+    if ((ancSlot == posix::kMaxMutableNodes) || ns.inodes[ancSlot].orphanPending) {
+        return false;
+    }
+    posix::InodeId cur = childSubtreeInode;
+    for (size_t step = 0U; step < posix::kMaxMutableNodes; ++step) {
+        const size_t slot = posix::findInodeSlot(ns, cur);
+        if ((slot == posix::kMaxMutableNodes) || ns.inodes[slot].orphanPending) {
+            return false;
+        }
+        if (cur.value == parentBadge.subtreeRootInode.value) {
+            return true;
+        }
+        const posix::InodeId parent = ns.inodes[slot].parentDir;
+        if ((parent.value == 0ULL) || (parent.value == cur.value)) {
+            return false;
+        }
+        cur = parent;
+    }
+    return false;
 }
 
 } // namespace ironduke::access

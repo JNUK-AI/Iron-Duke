@@ -77,7 +77,7 @@ struct Q15Vector {
     for (size_t iter = 0U; iter < 40U; ++iter) {
         scaledNorm = 0.5 * (scaledNorm + (scaledNormSq / scaledNorm));
     }
-    if (!(maxAbs * scaledNorm > 1.0e-9)) {
+    if (maxAbs < (1.0e-9 / scaledNorm)) {
         return QuantStatus::ZeroNorm;
     }
     outVec.dims = static_cast<uint16_t>(dims);

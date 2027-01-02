@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <unistd.h>
 
 namespace {
 
@@ -22,8 +23,12 @@ uint32_t hostReadBackend(
     if ((backend.fp == nullptr) || (len < need)) {
         return 0U;
     }
-    const long off = static_cast<long>(lba * static_cast<uint64_t>(ironduke::disk::kSectorBytes));
-    if (std::fseek(backend.fp, off, SEEK_SET) != 0) {
+    const uint64_t maxLba = static_cast<uint64_t>(INT64_MAX) / static_cast<uint64_t>(ironduke::disk::kSectorBytes);
+    if (lba > maxLba) {
+        return 0U;
+    }
+    const off_t off = static_cast<off_t>(lba * static_cast<uint64_t>(ironduke::disk::kSectorBytes));
+    if (::fseeko(backend.fp, off, SEEK_SET) != 0) {
         return 0U;
     }
     const size_t got = std::fread(dst, 1U, need, backend.fp);
@@ -44,8 +49,12 @@ uint32_t hostWriteBackend(
     if ((backend.fp == nullptr) || (len < need)) {
         return 0U;
     }
-    const long off = static_cast<long>(lba * static_cast<uint64_t>(ironduke::disk::kSectorBytes));
-    if (std::fseek(backend.fp, off, SEEK_SET) != 0) {
+    const uint64_t maxLba = static_cast<uint64_t>(INT64_MAX) / static_cast<uint64_t>(ironduke::disk::kSectorBytes);
+    if (lba > maxLba) {
+        return 0U;
+    }
+    const off_t off = static_cast<off_t>(lba * static_cast<uint64_t>(ironduke::disk::kSectorBytes));
+    if (::fseeko(backend.fp, off, SEEK_SET) != 0) {
         return 0U;
     }
     const size_t put = std::fwrite(src, 1U, need, backend.fp);
@@ -61,13 +70,30 @@ uint32_t hostWriteSectors(void* ctx, uint64_t lba, uint32_t count, const uint8_t
 /// @brief Flush pending stdio writes on `backend`.
 bool hostFlushBackend(const HostFileBackend& backend) noexcept
 {
-    return (backend.fp != nullptr) && (std::fflush(backend.fp) == 0);
+    if ((backend.fp == nullptr) || (std::fflush(backend.fp) != 0)) {
+        return false;
+    }
+    const int fd = ::fileno(backend.fp);
+    return (fd >= 0) && (::fsync(fd) == 0);
 }
 
 /// @brief Flush pending stdio writes on `HostFileBackend`.
 bool hostFlush(void* ctx) noexcept
 {
     return (ctx != nullptr) && hostFlushBackend(*static_cast<const HostFileBackend*>(ctx));
+}
+
+/// @brief Size and flush a newly created image file for `totalBlocks` `4096 B` blocks.
+[[nodiscard]] bool resizeNewImageBackend(HostFileBackend& backend, uint64_t totalBlocks) noexcept
+{
+    const uint64_t maxBlocks = static_cast<uint64_t>(INT64_MAX) / static_cast<uint64_t>(ironduke::disk::kBlockBytes);
+    if ((totalBlocks == 0ULL) || (totalBlocks > maxBlocks)) {
+        return false;
+    }
+    const uint64_t imageBytes = totalBlocks * static_cast<uint64_t>(ironduke::disk::kBlockBytes);
+    const uint8_t zero        = 0U;
+    return (::fseeko(backend.fp, static_cast<off_t>(imageBytes - 1ULL), SEEK_SET) == 0)
+        && (std::fwrite(&zero, 1U, 1U, backend.fp) == 1U) && hostFlushBackend(backend);
 }
 
 /// @brief Open or create an image file and attach it to `adapter`.
@@ -83,20 +109,15 @@ void openImageAdapter(
         return;
     }
     if (createNew) {
-        const uint64_t imageBytes = args.totalBlocks * static_cast<uint64_t>(ironduke::disk::kBlockBytes);
-        const uint8_t zero        = 0U;
-        if ((std::fseek(backend.fp, static_cast<long>(imageBytes - 1ULL), SEEK_SET) != 0)
-            || (std::fwrite(&zero, 1U, 1U, backend.fp) != 1U) || (std::fflush(backend.fp) != 0)) {
-            if (std::fclose(backend.fp) != 0) {
-                backend.fp = nullptr;
-            }
-            backend.fp = nullptr;
+        if (!resizeNewImageBackend(backend, args.totalBlocks)) {
+            const int closeRc = std::fclose(backend.fp);
+            backend.fp        = (closeRc == 0) ? nullptr : nullptr;
             return;
         }
         backend.totalSectors = args.totalBlocks * ironduke::disk::kSectorsPerBlockU64;
-    } else if (std::fseek(backend.fp, 0L, SEEK_END) == 0) {
-        const long sz        = std::ftell(backend.fp);
-        backend.totalSectors = (sz > 0L) ? (static_cast<uint64_t>(sz) / ironduke::disk::kSectorBytes) : 0ULL;
+    } else if (::fseeko(backend.fp, 0, SEEK_END) == 0) {
+        const off_t sz       = ::ftello(backend.fp);
+        backend.totalSectors = (sz > 0) ? (static_cast<uint64_t>(sz) / ironduke::disk::kSectorBytes) : 0ULL;
     } else {
         backend.totalSectors = 0ULL;
     }
@@ -130,7 +151,11 @@ int main(int argc, char** argv)
     }
     HostFileBackend backend { };
     ironduke::ipc::BlkIpcAdapter adapter { };
-    openImageAdapter(args, backend, adapter);
+    const bool needsImage = !args.parseError && (args.command != ironduke::cli::CliCommand::Unknown)
+        && (args.command != ironduke::cli::CliCommand::Conformance);
+    if (needsImage) {
+        openImageAdapter(args, backend, adapter);
+    }
     ironduke::cli::DiagnosticRecord diag { };
     ironduke::ipc::BlkIpcAdapter* const ptr    = adapter.connected ? &adapter : nullptr;
     const ironduke::cli::IronDukeExitCode code = ironduke::cli::executeCommand(args, ptr, diag);

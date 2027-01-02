@@ -1,5 +1,5 @@
 package IronDukeAbiProtocol {
-    doc /* Normative ABI opcodes, disk, security, RAID, CoW, POSIX, boot, access, CAS, and Phase 009 workspace constants. */
+    doc /* Normative ABI opcodes and wire constants across all twelve Iron Duke subsystems. */
     private import ScalarValues::*;
 
     part def IronDukeOps {

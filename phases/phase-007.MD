@@ -11,7 +11,7 @@
 | Covered Regions | `R4` |
 | Module | `access` (`include/ironduke/access/`) |
 | Prerequisite Phases | `005` |
-| Assigned Leaf Requirements | `REQ-ID-005-01`, `REQ-ID-005-02`, `REQ-ID-005-03`, `REQ-ID-005-04`, `REQ-ID-005-05`, `REQ-ID-005-06` |
+| Assigned Leaf Requirements | `REQ-ID-005-01`, `REQ-ID-005-02`, `REQ-ID-005-03`, `REQ-ID-005-04`, `REQ-ID-005-05`, `REQ-ID-005-06`, `REQ-ID-005-07` |
 | Status | `COMPLETED` |
 
 ## Objective
@@ -34,6 +34,7 @@ This phase builds the security and resource-governance module `ironduke::access`
 | `REQ-ID-005-04` | `REQ-ID-005` | `R4` | The advisory lock table shall split and coalesce byte-range locks per subvolume inode and release process locks upon descriptor closure. | `include/ironduke/access/AdvisoryLockTable.hpp` | `unit`, `integration`, `resilience`, `coverage`, `Z3`, `ESBMC` |
 | `REQ-ID-005-05` | `REQ-ID-005` | `R4` | The quota tracker shall enforce per-subvolume referenced logical byte, inode, and exclusive physical block limits while rejecting excess allocations with EDQUOT. | `include/ironduke/access/SubvolumeQuotaTracker.hpp` | `unit`, `security`, `resilience`, `coverage`, `Z3`, `ESBMC` |
 | `REQ-ID-005-06` | `REQ-ID-005` | `R4` | The reservation guard shall protect guaranteed per-subvolume minimum block reservations and deny unreserved peer writes that encroach upon reserved blocks. | `include/ironduke/access/SpaceReservationGuard.hpp` | `unit`, `resilience`, `security`, `coverage`, `Z3`, `TLA+` |
+| `REQ-ID-005-07` | `REQ-ID-005` | `R4` | Subtree confinement shall authenticate capability badges first and reject ancestor cycles or subvolume mismatches. | `include/ironduke/access/AuthorityGate.hpp` | `unit`, `security`, `coverage`, `Z3`, `TLA+` |
 
 ## Model-First and `SysML` v2 Deliverables
 

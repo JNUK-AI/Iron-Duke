@@ -84,7 +84,7 @@ concept FirmwareBlockReader = requires(const Reader& reader, uint64_t startLba, 
     }
     const uint64_t lbasPerBlock  = is512 ? 8ULL : 1ULL;
     const uint64_t totalFsBlocks = lbaCount / lbasPerBlock;
-    if (totalFsBlocks < disk::kMinVolumeBlocks) {
+    if ((totalFsBlocks < disk::kMinVolumeBlocks) || (totalFsBlocks > disk::kMaxVolumeBlocks)) {
         return UefiReadStatus::InvalidMedia;
     }
     return UefiReadStatus::Ok;
@@ -205,15 +205,24 @@ struct RaidZ1ReadRequest {
 
 /// @brief Verify one decoded `RAID-Z1` target shard against its expected digest.
 /// @satisfies REQ-ID-011-02
+/// @satisfies REQ-ID-011-06
 /// @param blk Candidate `4096 B` block buffer to verify.
 /// @param req Stripe read request carrying expected digest and Merkle identity.
 /// @return `true` when the block digest matches `req.expectedDigest`.
 [[nodiscard]] constexpr bool verifyRaidZ1TargetShard(
     const disk::BlockBuffer& blk, const RaidZ1ReadRequest& req) noexcept
 {
-    const security::Digest256 got = (req.subvolumeId != 0ULL)
-        ? security::computeBlockMerkleDigest(blk, { req.subvolumeId, req.fsBlockIdx, req.generation })
-        : security::hashBlock(blk);
+    if (req.subvolumeId == 0ULL) {
+        return security::constantTimeDigestEqual(security::hashBlock(blk), req.expectedDigest);
+    }
+    uint64_t stripeBase   = 0ULL;
+    uint64_t shardBlockId = 0ULL;
+    if ((req.generation == 0ULL) || !disk::checkedMultiply(req.stripeIndex, 2ULL, stripeBase)
+        || !disk::checkedAdd(stripeBase, static_cast<uint64_t>(req.targetDataShard), shardBlockId)) {
+        return false;
+    }
+    const security::Digest256 got
+        = security::computeBlockMerkleDigest(blk, { req.subvolumeId, shardBlockId, req.generation });
     return security::constantTimeDigestEqual(got, req.expectedDigest);
 }
 
@@ -226,6 +235,7 @@ struct RaidZ1ReadRequest {
 /// @param outBlock Output `4096 B` data block buffer (zeroed on failure).
 /// @return `UefiReadStatus::Ok`, `InvalidMedia`, or `QuorumLost`.
 template <typename Reader>
+// clean-allow: CC-001, CC-004
 [[nodiscard]] constexpr UefiReadStatus readRaidZ1StripeDataBlock(const Reader* const (&readers)[3],
     const FirmwareMediaDescriptor& media, const RaidZ1ReadRequest& req, disk::BlockBuffer& outBlock) noexcept
 {
@@ -245,32 +255,37 @@ template <typename Reader>
         present[s]        = ok;
         health.members[s] = ok ? raid::MemberHealth::Online : raid::MemberHealth::Faulted;
     }
+    auto zeroShards = [&]() constexpr noexcept {
+        for (size_t s = 0U; s < 3U; ++s) {
+            security::volatileZero(shards[s].bytes, sizeof(shards[s].bytes));
+        }
+    };
     if (!raid::canBootUefiDegraded(health)) {
+        zeroShards();
         outBlock = disk::BlockBuffer { };
         return UefiReadStatus::QuorumLost;
     }
     if (present[req.targetDataShard]) {
         if (verifyRaidZ1TargetShard(shards[req.targetDataShard], req)) {
             outBlock = shards[req.targetDataShard];
+            zeroShards();
             return UefiReadStatus::Ok;
         }
         present[req.targetDataShard] = false;
     }
     security::StripeView view { };
-    view.dataBlocks[0]    = &shards[0];
-    view.dataBlocks[1]    = &shards[1];
-    view.parityBlocks[0]  = &shards[2];
-    view.dataPresent[0]   = present[0];
-    view.dataPresent[1]   = present[1];
-    view.parityPresent[0] = present[2];
-    const security::ParityConfig cfg { 2U, 1U };
-    const security::ParityStatus rc = security::reconstructShards(cfg, view, static_cast<size_t>(disk::kBlockBytes));
-    if ((rc != security::ParityStatus::Ok) || !verifyRaidZ1TargetShard(shards[req.targetDataShard], req)) {
-        outBlock = disk::BlockBuffer { };
-        return UefiReadStatus::QuorumLost;
+    for (size_t i = 0U; i < 2U; ++i) {
+        view.dataBlocks[i]  = &shards[i];
+        view.dataPresent[i] = present[i];
     }
-    outBlock = shards[req.targetDataShard];
-    return UefiReadStatus::Ok;
+    view.parityBlocks[0]  = &shards[2];
+    view.parityPresent[0] = present[2];
+    const security::ParityStatus rc
+        = security::reconstructShards({ 2U, 1U }, view, static_cast<size_t>(disk::kBlockBytes));
+    const bool ok = (rc == security::ParityStatus::Ok) && verifyRaidZ1TargetShard(shards[req.targetDataShard], req);
+    outBlock      = ok ? shards[req.targetDataShard] : disk::BlockBuffer { };
+    zeroShards();
+    return ok ? UefiReadStatus::Ok : UefiReadStatus::QuorumLost;
 }
 
 } // namespace ironduke::boot

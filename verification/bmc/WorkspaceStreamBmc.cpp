@@ -1,4 +1,5 @@
-// @esbmc-extra-flags: --unwind 36
+// @esbmc-extra-flags: --unwind 66
+#include "ironduke/cow/ArcBlockCache.hpp"
 #include "ironduke/workspace/MerkleTreeDiff.hpp"
 #include "ironduke/workspace/SnapshotSendReceive.hpp"
 
@@ -127,6 +128,10 @@ int main()
                dstSnaps, dstMgr, nullCtx, { key, ironduke::cow::SubvolumeId { 99ULL }, 0U }, badDelta)
         == StreamStatus::InvalidArgs);
     assert(dstSnaps.snapshotCount == 0U);
+    ironduke::cow::ArcBlockCache<2U> bmcCache { };
+    ironduke::disk::BlockBuffer bmcBlk { };
+    bmcBlk.bytes[0] = d0.bytes[0];
+    assert(ironduke::cow::putCleanBlock(bmcCache, 20ULL, 1ULL, bmcBlk) == ironduke::cow::CacheStatus::Ok);
 
 #ifdef IRONDUKE_BMC_VACUITY_PROBE
     __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");

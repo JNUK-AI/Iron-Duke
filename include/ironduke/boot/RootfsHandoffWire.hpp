@@ -149,7 +149,10 @@ constexpr void stampCanonicalBootModuleName(char (&outName)[kBootModuleNameBytes
 [[nodiscard]] constexpr HandoffStatus decodeHandoff(
     const BootModuleWire& wire, RootfsHandoffDescriptor& outDesc) noexcept
 {
-    for (size_t i = kBootHandoffPayloadBytes; i < kBootHandoffDigestOffset; ++i) {
+    if (wire.bytes[9U] > 1U) {
+        return HandoffStatus::CorruptWire;
+    }
+    for (size_t i = 10U; i < kBootHandoffDigestOffset; i = (i == 15U) ? kBootHandoffPayloadBytes : (i + 1U)) {
         if (wire.bytes[i] != 0U) {
             return HandoffStatus::CorruptWire;
         }

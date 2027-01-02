@@ -98,7 +98,9 @@ struct SmpServerDispatcher {
 [[nodiscard]] constexpr DispatchStatus acquireLockOrdered(
     SmpServerDispatcher& dispatcher, size_t workerIdx, LockRank rank) noexcept
 {
-    if ((workerIdx >= kMaxWorkers) || (rank == LockRank::None)) {
+    if ((workerIdx >= kMaxWorkers)
+        || ((rank != LockRank::ReadShared) && (rank != LockRank::CommitExclusive)
+            && (rank != LockRank::CheckpointFlush))) {
         return DispatchStatus::InvalidArgs;
     }
     WorkerSlot& w = dispatcher.workers[workerIdx];
@@ -114,7 +116,8 @@ struct SmpServerDispatcher {
         ++dispatcher.activeReaders;
         return DispatchStatus::Ok;
     }
-    const size_t otherReaders = dispatcher.activeReaders - (w.holdingRead ? 1U : 0U);
+    const size_t otherReaders = (w.holdingRead && (dispatcher.activeReaders > 0U)) ? (dispatcher.activeReaders - 1U)
+                                                                                   : dispatcher.activeReaders;
     if (rank == LockRank::CommitExclusive) {
         if (dispatcher.commitLockHeld || dispatcher.flushLockHeld || (otherReaders > 0U)) {
             return DispatchStatus::Busy;
@@ -143,7 +146,9 @@ struct SmpServerDispatcher {
 [[nodiscard]] constexpr DispatchStatus releaseLockOrdered(
     SmpServerDispatcher& dispatcher, size_t workerIdx, LockRank rank) noexcept
 {
-    if ((workerIdx >= kMaxWorkers) || (rank == LockRank::None)) {
+    if ((workerIdx >= kMaxWorkers)
+        || ((rank != LockRank::ReadShared) && (rank != LockRank::CommitExclusive)
+            && (rank != LockRank::CheckpointFlush))) {
         return DispatchStatus::InvalidArgs;
     }
     WorkerSlot& w = dispatcher.workers[workerIdx];

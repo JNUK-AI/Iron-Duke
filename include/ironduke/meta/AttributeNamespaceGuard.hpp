@@ -40,6 +40,14 @@ enum class AttrAuthStatus : uint8_t {
 /// @return Matching `AttrNamespace` enum value or `Unknown`.
 [[nodiscard]] constexpr AttrNamespace classifyNamespace(const char* name, size_t nameLen) noexcept
 {
+    if (name == nullptr) {
+        return AttrNamespace::Unknown;
+    }
+    for (size_t i = 0U; i < nameLen; ++i) {
+        if (name[i] == '\0') {
+            return AttrNamespace::Unknown;
+        }
+    }
     auto matchesPrefix = [&](const char* prefix, size_t pLen) constexpr noexcept -> bool {
         if ((name == nullptr) || (nameLen <= pLen)) {
             return false;

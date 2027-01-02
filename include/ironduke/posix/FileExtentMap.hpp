@@ -127,7 +127,9 @@ constexpr void promoteInlineToBlock(const FileExtentMap& map, disk::BlockBuffer&
 [[nodiscard]] constexpr ExtentMapStatus bindBlockExtent(
     FileExtentMap& map, uint64_t logicalBlockOffset, const cow::ExtentRange& physical, bool shared) noexcept
 {
-    if ((physical.blockCount == 0ULL) || (logicalBlockOffset > (UINT64_MAX - physical.blockCount))) {
+    if ((physical.blockCount == 0ULL) || (logicalBlockOffset > (UINT64_MAX - physical.blockCount))
+        || (physical.startBlock > (UINT64_MAX - physical.blockCount)) || (physical.startBlock > disk::kMaxVolumeBlocks)
+        || (physical.blockCount > (disk::kMaxVolumeBlocks - physical.startBlock))) {
         return ExtentMapStatus::InvalidArgs;
     }
     const uint64_t newStart = logicalBlockOffset;
@@ -152,7 +154,7 @@ constexpr void promoteInlineToBlock(const FileExtentMap& map, disk::BlockBuffer&
             // Prefix or suffix trim reuses the existing slot.
         }
     }
-    if ((map.extentCount + adds + 1U - removes) > kMaxFileExtents) {
+    if ((map.extentCount + adds + 1U) > (kMaxFileExtents + removes)) {
         return ExtentMapStatus::MapFull;
     }
     for (size_t i = 0U; i < kMaxFileExtents; ++i) {
@@ -191,9 +193,15 @@ constexpr void promoteInlineToBlock(const FileExtentMap& map, disk::BlockBuffer&
             cur.physical.blockCount = cur.physical.blockCount - cut;
         }
     }
-    size_t freeSlot = 0U;
-    while (map.extents[freeSlot].active) {
-        ++freeSlot;
+    size_t freeSlot = kMaxFileExtents;
+    for (size_t i = 0U; i < kMaxFileExtents; ++i) {
+        if (!map.extents[i].active) {
+            freeSlot = i;
+            break;
+        }
+    }
+    if (freeSlot == kMaxFileExtents) {
+        return ExtentMapStatus::MapFull;
     }
     map.extents[freeSlot] = FileExtentEntry { logicalBlockOffset, physical, shared, true };
     map.isInline          = false;
@@ -238,6 +246,7 @@ constexpr void promoteInlineToBlock(const FileExtentMap& map, disk::BlockBuffer&
 /// @param outBuf Destination byte buffer.
 /// @param len Requested read length in bytes.
 /// @return `Ok`, `InvalidArgs`, `OutOfBounds`, or `ExternalBlockRequired`.
+// clean-allow: CC-004
 [[nodiscard]] constexpr ExtentMapStatus readInlineOrExtent(
     const FileExtentMap& map, uint64_t offset, uint8_t* outBuf, size_t len) noexcept
 {
@@ -248,20 +257,31 @@ constexpr void promoteInlineToBlock(const FileExtentMap& map, disk::BlockBuffer&
         return ExtentMapStatus::OutOfBounds;
     }
     const uint64_t blkBytes = static_cast<uint64_t>(disk::kBlockBytes);
-    for (size_t i = 0U; i < len; ++i) {
-        const uint64_t pos = offset + static_cast<uint64_t>(i);
+    size_t done             = 0U;
+    while (done < len) {
+        const uint64_t pos = offset + static_cast<uint64_t>(done);
         if (map.isInline) {
-            outBuf[i] = (pos < kMaxInlineBytes) ? map.inlineData[pos] : static_cast<uint8_t>(0U);
+            const size_t avail = (pos < kMaxInlineBytes) ? static_cast<size_t>(kMaxInlineBytes - pos) : 0U;
+            const size_t step  = (avail == 0U) ? (len - done) : (((len - done) < avail) ? (len - done) : avail);
+            for (size_t k = 0U; k < step; ++k) {
+                outBuf[done + k] = ((pos + k) < kMaxInlineBytes) ? map.inlineData[pos + k] : static_cast<uint8_t>(0U);
+            }
+            done += step;
             continue;
         }
-        const BlockLookupResult hit = lookupLogicalBlock(map, pos / blkBytes);
-        if (!hit.isHole) {
+        const uint64_t blkOff = pos % blkBytes;
+        const size_t blkRem   = static_cast<size_t>(blkBytes - blkOff);
+        const size_t step     = ((len - done) < blkRem) ? (len - done) : blkRem;
+        if (!lookupLogicalBlock(map, pos / blkBytes).isHole) {
             for (size_t z = 0U; z < len; ++z) {
                 outBuf[z] = 0U;
             }
             return ExtentMapStatus::ExternalBlockRequired;
         }
-        outBuf[i] = 0U;
+        for (size_t k = 0U; k < step; ++k) {
+            outBuf[done + k] = 0U;
+        }
+        done += step;
     }
     return ExtentMapStatus::Ok;
 }

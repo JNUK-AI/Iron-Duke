@@ -116,13 +116,11 @@ struct PreparedSuperblock {
         return false;
     }
     BlockIndex sbBlock { };
-    BlockBuffer sbWire { };
-    if (!slotBlockIndex(volGeom, slot, sbBlock) || !encodeSuperblock(nextHeader, sbWire)) {
+    if (!slotBlockIndex(volGeom, slot, sbBlock) || !encodeSuperblock(nextHeader, out.wire)) {
         return false;
     }
     out.slot  = slot;
     out.block = sbBlock;
-    out.wire  = sbWire;
     return true;
 }
 

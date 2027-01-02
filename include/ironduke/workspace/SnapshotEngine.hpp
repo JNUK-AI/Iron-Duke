@@ -220,10 +220,12 @@ struct SnapshotEngine {
         return SnapshotStatus::TableFull;
     }
     const SubvolumeDescriptor snapDesc = mgr.slots[mgrSnapSlot];
-    if (snapDesc.generation == UINT64_MAX) {
+    const uint64_t baseGen
+        = (snapDesc.generation > alloc.committedGeneration) ? snapDesc.generation : alloc.committedGeneration;
+    if (baseGen == UINT64_MAX) {
         return SnapshotStatus::InvalidArgs;
     }
-    const uint64_t nextGen = snapDesc.generation + 1ULL;
+    const uint64_t nextGen = baseGen + 1ULL;
     if (!shareTrackedExtents(alloc, snapDesc, nextGen)) {
         return SnapshotStatus::ExtentRefError;
     }
@@ -311,15 +313,15 @@ constexpr void syncSnapshotDependents(SnapshotEngine& engine, const SubvolumeMan
         || (mgr.slots[mgrSnapSlot].dependentCount > 0U)) {
         return SnapshotStatus::DependentClonesExist;
     }
+    const cow::SubvolumeStatus rmRc = cow::removeSnapshotRoot(mgr.rootTree, snapshotId);
+    if ((rmRc != cow::SubvolumeStatus::Ok) && (rmRc != cow::SubvolumeStatus::NotFound)) {
+        return SnapshotStatus::ExtentRefError;
+    }
     for (size_t i = 0U; i < mgr.slots[mgrSnapSlot].extentCount; ++i) {
         if (cow::releaseExtent(alloc, mgr.slots[mgrSnapSlot].trackedExtents[i], retireGeneration)
             != cow::AllocStatus::Ok) {
             return SnapshotStatus::ExtentRefError;
         }
-    }
-    const cow::SubvolumeStatus rmRc = cow::removeSnapshotRoot(mgr.rootTree, snapshotId);
-    if ((rmRc != cow::SubvolumeStatus::Ok) && (rmRc != cow::SubvolumeStatus::NotFound)) {
-        return SnapshotStatus::ExtentRefError;
     }
     mgr.slots[mgrSnapSlot].dependentMirror = nullptr;
     mgr.slots[mgrSnapSlot]                 = SubvolumeDescriptor { };

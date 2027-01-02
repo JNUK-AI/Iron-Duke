@@ -1538,8 +1538,53 @@ category = "resilience"
 driver = "source_mutation"
 fault_injection = true
 strict_mutation_match = true
-min_tests = 5
+min_tests = 10
 timeout_s = 60
+
+[[testing.gates.mutants]]
+id = "sandbox_skip_stored_key_check"
+file = "include/ironduke/workspace/AgentWorkspaceSandbox.hpp"
+target = "    if (!security::constantTimeDigestEqual(badgeKey, sandbox.branches[slot].badgeVerifyKey)) {\n        return SandboxStatus::BadgeDenied;\n    }"
+replacement = "    // mutant: omit stored branch verification key check"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase009Workspace.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_sbx_key"]
+check_cmd = ["{build_dir}/mut_sbx_key", "--gtest_filter=*FailedCommitPreservesLiveRootAndBranchIdReuseSucceeds*"]
+expected_failure_regex = "\\[  FAILED  \\] Phase009Fault\\.FailedCommitPreservesLiveRootAndBranchIdReuseSucceeds"
+
+[[testing.gates.mutants]]
+id = "authority_fail_open_on_cycle"
+file = "include/ironduke/access/AuthorityGate.hpp"
+target = "        cur = parent;\n    }\n    return false;\n}\n\n/// @brief Authorise an operation"
+replacement = "        cur = parent;\n    }\n    return true;\n}\n\n/// @brief Authorise an operation"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase007Access.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_auth_cycle"]
+check_cmd = ["{build_dir}/mut_auth_cycle", "--gtest_filter=*AuthorityGateFailClosedCycleOrderAndBounds*"]
+expected_failure_regex = "\\[  FAILED  \\] Phase007Security\\.AuthorityGateFailClosedCycleOrderAndBounds"
+
+[[testing.gates.mutants]]
+id = "path_drop_subvol_stack_restore"
+file = "include/ironduke/posix/PathResolver.hpp"
+target = "                curInode  = parentStack[depth];\n                curSubvol = subvolStack[depth];"
+replacement = "                curInode  = parentStack[depth];"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase005Posix.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_path_subvol"]
+check_cmd = ["{build_dir}/mut_path_subvol", "--gtest_filter=*PortalParentRestoresSubvolumeAndDepthLimitRejectsCycle*"]
+expected_failure_regex = "\\[  FAILED  \\] Phase005Security\\.PortalParentRestoresSubvolumeAndDepthLimitRejectsCycle"
+
+[[testing.gates.mutants]]
+id = "boot_raidz1_wrong_shard_block_id"
+file = "include/ironduke/boot/UefiBlockAdapter.hpp"
+target = "        = security::computeBlockMerkleDigest(blk, { req.subvolumeId, shardBlockId, req.generation });"
+replacement = "        = security::computeBlockMerkleDigest(blk, { req.subvolumeId, req.fsBlockIdx, req.generation });"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase006Boot.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_boot_raidz"]
+check_cmd = ["{build_dir}/mut_boot_raidz", "--gtest_filter=*AuditForgedRootSpoofedSubvolAndRotatedRaidZ1*"]
+expected_failure_regex = "\\[  FAILED  \\] Phase006Security\\.AuditForgedRootSpoofedSubvolAndRotatedRaidZ1"
+
+[[testing.gates.mutants]]
+id = "cli_allow_cmd_after_parse_error"
+file = "include/ironduke/cli/CommandRouter.hpp"
+target = "        if (out.parseError || haveCommand) {"
+replacement = "        if (false) {"
+build_cmd = ["g++", "-std=c++23", "-O1", "-I{source_root}/include", "{source_root}/tests/host/TestPhase012Cli.cpp", "-lgtest", "-lgtest_main", "-lpthread", "-o", "{build_dir}/mut_cli_parse"]
+check_cmd = ["{build_dir}/mut_cli_parse", "--gtest_filter=*ParseArgsRejectsPostErrorAndDuplicateSubcommandOverwrites*"]
+expected_failure_regex = "\\[  FAILED  \\] Phase012Security\\.ParseArgsRejectsPostErrorAndDuplicateSubcommandOverwrites"
 
 [[testing.gates.mutants]]
 id = "scrubber_skip_metadata_guard"
@@ -1590,7 +1635,7 @@ expected_failure_regex = "\\[  FAILED  \\] Phase009Security\\.AuditShadowSnapsho
 id = "accessibility_svg_diagrams"
 category = "accessibility"
 driver = "svg_accessibility"
-svg_roots = ["docs/assets", "docs/reports/commits/figures/2026-12-26-stage-r5-1-correctness-closure-stack.svg", "docs/reports/commits/figures/2026-12-28-audit-remediation-architecture.svg"]
+svg_roots = ["docs/assets", "docs/reports/commits/figures/2026-12-26-stage-r5-1-correctness-closure-stack.svg", "docs/reports/commits/figures/2026-12-28-audit-remediation-architecture.svg", "docs/reports/commits/figures/2027-01-02-audit-remediation-metrics.svg"]
 min_text_contrast = 7.0
 min_ui_contrast = 3.0
 min_font_px = 10.5

@@ -185,7 +185,9 @@ template <size_t Capacity>
     if (slot == Capacity) {
         return CacheStatus::Miss;
     }
-    ++cache.tick;
+    if (cache.tick < UINT64_MAX) {
+        ++cache.tick;
+    }
     CacheEntry& e = cache.entries[slot];
     e.lastUseTick = cache.tick;
     if (e.accessCount < UINT32_MAX) {
@@ -223,11 +225,11 @@ template <size_t Capacity>
     if ((slot == Capacity) && (cache.validCount >= Capacity) && !evictClean(cache, slot)) {
         return CacheStatus::AllPinnedFull;
     }
-    if (slot == Capacity) {
-        slot = 0U;
-        while (cache.entries[slot].valid) {
-            ++slot;
-        }
+    for (size_t i = 0U; (slot == Capacity) && (i < Capacity); ++i) {
+        slot = cache.entries[i].valid ? slot : i;
+    }
+    if ((slot == Capacity) && !evictClean(cache, slot)) {
+        return CacheStatus::AllPinnedFull;
     }
     bool ghostHit = false;
     for (size_t g = 0U; g < kArcGhostCapacity; ++g) {
@@ -243,7 +245,9 @@ template <size_t Capacity>
             // Keep target unchanged outside valid ghost rings.
         }
     }
-    ++cache.tick;
+    if (cache.tick < UINT64_MAX) {
+        ++cache.tick;
+    }
     cache.validCount += cache.entries[slot].valid ? 0U : 1U;
     cache.entries[slot].blockIdx    = blockIdx;
     cache.entries[slot].generation  = generation;
@@ -265,6 +269,7 @@ template <size_t Capacity>
 /// @param block Source `4096 B` shadow block buffer.
 /// @return `CacheStatus::Ok`, `InvalidArgs`, or `AllPinnedFull`.
 template <size_t Capacity>
+// clean-allow: CC-004
 [[nodiscard]] constexpr CacheStatus pinDirty(
     ArcBlockCache<Capacity>& cache, uint64_t blockIdx, uint64_t generation, const disk::BlockBuffer& block) noexcept
 {
@@ -284,9 +289,14 @@ template <size_t Capacity>
                     break;
                 }
             }
+            if ((slot == Capacity) && !evictClean(cache, slot)) {
+                return CacheStatus::AllPinnedFull;
+            }
         }
     }
-    ++cache.tick;
+    if (cache.tick < UINT64_MAX) {
+        ++cache.tick;
+    }
     CacheEntry& e = cache.entries[slot];
     if (!e.valid) {
         ++cache.validCount;

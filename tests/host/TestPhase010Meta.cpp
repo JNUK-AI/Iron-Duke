@@ -442,6 +442,12 @@ TEST(Phase010Security, TypedAttributeLengthAndVectorScaling)
     wireInt[8] = 'k';
     TypedAttribute out { };
     EXPECT_EQ(decodeAttribute(wireInt, 9U, out), AttrStatus::CorruptWire);
+    uint8_t nullNameWire[16] { };
+    nullNameWire[0] = static_cast<uint8_t>(AttrKind::Bytes);
+    nullNameWire[2] = 6U;
+    std::memcpy(nullNameWire + 8U, "user\0x", 6U);
+    EXPECT_EQ(decodeAttribute(nullNameWire, sizeof(nullNameWire), out), AttrStatus::CorruptWire);
+    EXPECT_EQ(classifyNamespace("user\0x", 6U), AttrNamespace::Unknown);
 
     uint8_t wireDig[16] { };
     wireDig[0] = static_cast<uint8_t>(AttrKind::Digest256);

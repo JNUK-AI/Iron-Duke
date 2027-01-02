@@ -271,10 +271,10 @@ struct TarHeaderMeta {
 [[nodiscard]] constexpr FormatStatus storeTarInlineSlot(
     posix::MutableNamespace& ns, size_t slot, const uint8_t* payload, uint64_t fileSize) noexcept
 {
-    ns.inodes[slot].inode.byteLength = fileSize;
     if (fileSize > posix::kInodeInlineCapacity) {
         return FormatStatus::InvalidArgs;
     }
+    ns.inodes[slot].inode.byteLength = fileSize;
     if (fileSize == 0ULL) {
         return FormatStatus::Ok;
     }
@@ -418,8 +418,8 @@ template <disk::BlockDevice Dev>
     }
     posix::InodeRecord& outInode = *target.inode;
     posix::FileExtentMap& outMap = *target.extentMap;
-    outInode.byteLength          = fileSize;
     if (fileSize == 0ULL) {
+        outInode.byteLength = 0ULL;
         return FormatStatus::Ok;
     }
     if (fileSize <= posix::kInodeInlineCapacity) {
@@ -436,16 +436,19 @@ template <disk::BlockDevice Dev>
     if (cow::allocateExtent(alloc, blocks, range) != cow::AllocStatus::Ok) {
         return FormatStatus::TableFull;
     }
-    const FormatStatus wrc = writeTarExtentBlocks(dev, range, payload, fileSize, blocks);
-    if (wrc != FormatStatus::Ok) {
-        return wrc;
+    FormatStatus rc = writeTarExtentBlocks(dev, range, payload, fileSize, blocks);
+    if (rc == FormatStatus::Ok) {
+        rc = (posix::bindBlockExtent(outMap, 0ULL, range, false) == posix::ExtentMapStatus::Ok)
+            ? FormatStatus::Ok
+            : FormatStatus::TableFull;
+    }
+    if (rc != FormatStatus::Ok) {
+        return (cow::reclaimUncommittedExtent(alloc, range) == cow::AllocStatus::Ok) ? rc : FormatStatus::DeviceFault;
     }
     outInode.hasInlineData = false;
     outInode.inlineLength  = 0U;
-    if (posix::bindBlockExtent(outMap, 0ULL, range, false) != posix::ExtentMapStatus::Ok) {
-        return FormatStatus::TableFull;
-    }
-    outMap.byteLength = fileSize;
+    outInode.byteLength    = fileSize;
+    outMap.byteLength      = fileSize;
     return FormatStatus::Ok;
 }
 

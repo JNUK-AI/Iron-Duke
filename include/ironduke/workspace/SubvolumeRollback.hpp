@@ -163,7 +163,9 @@ struct RollbackResult {
         result.status = RollbackStatus::ExtentError;
         return result;
     }
-    if (!releaseReplacedExtents(alloc, oldTarget, snapDesc, newGen, result)) {
+    const cow::SubvolumeRootEntry restored { targetId, snapDesc.rootBlockIdx, newGen, snapDesc.rootDigest, false,
+        true };
+    if (cow::upsertRoot(mgr.rootTree, restored) != cow::SubvolumeStatus::Ok) {
         for (size_t i = 0U; i < snapDesc.extentCount; ++i) {
             if (cow::releaseExtent(alloc, snapDesc.trackedExtents[i], newGen) != cow::AllocStatus::Ok) {
                 break;
@@ -172,9 +174,18 @@ struct RollbackResult {
         result.status = RollbackStatus::ExtentError;
         return result;
     }
-    const cow::SubvolumeRootEntry restored { targetId, snapDesc.rootBlockIdx, newGen, snapDesc.rootDigest, false,
-        true };
-    if (cow::upsertRoot(mgr.rootTree, restored) != cow::SubvolumeStatus::Ok) {
+    if (!releaseReplacedExtents(alloc, oldTarget, snapDesc, newGen, result)) {
+        const cow::SubvolumeRootEntry revertRoot { targetId, oldTarget.rootBlockIdx, oldTarget.generation,
+            oldTarget.rootDigest, false, true };
+        if (cow::upsertRoot(mgr.rootTree, revertRoot) != cow::SubvolumeStatus::Ok) {
+            result.status = RollbackStatus::ExtentError;
+            return result;
+        }
+        for (size_t i = 0U; i < snapDesc.extentCount; ++i) {
+            if (cow::releaseExtent(alloc, snapDesc.trackedExtents[i], newGen) != cow::AllocStatus::Ok) {
+                break;
+            }
+        }
         result.status = RollbackStatus::ExtentError;
         return result;
     }

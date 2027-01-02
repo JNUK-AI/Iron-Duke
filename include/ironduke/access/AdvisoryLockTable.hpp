@@ -160,13 +160,14 @@ constexpr void coalesceScratchLocks(ByteRangeLock* scratch, size_t& count) noexc
 [[nodiscard]] constexpr LockStatus applyLock(AdvisoryLockTable& table, const ByteRangeLock& req) noexcept
 {
     if ((req.subvolumeId == 0ULL) || (req.inodeId.value == 0ULL) || (req.ownerPid == 0ULL)
-        || (req.startOffset >= req.endOffset)) {
+        || (req.startOffset >= req.endOffset)
+        || ((req.kind != LockKind::Shared) && (req.kind != LockKind::Exclusive) && (req.kind != LockKind::Unlock))) {
         return LockStatus::InvalidRange;
     }
     if (hasConflictingPeerLock(table, req)) {
         return LockStatus::LockConflict;
     }
-    constexpr size_t kScratchCap = kMaxAdvisoryLocks + 3U;
+    constexpr size_t kScratchCap = (2U * kMaxAdvisoryLocks) + 2U;
     ByteRangeLock scratch[kScratchCap] { };
     size_t sCount = 0U;
     for (size_t i = 0U; i < kMaxAdvisoryLocks; ++i) {
@@ -176,22 +177,34 @@ constexpr void coalesceScratchLocks(ByteRangeLock* scratch, size_t& count) noexc
         }
         const bool sameOwner = isSameOwnerTarget(cur, req);
         if (!sameOwner || !intervalsOverlap(cur.startOffset, cur.endOffset, req.startOffset, req.endOffset)) {
+            if (sCount >= kScratchCap) {
+                return LockStatus::TableFull;
+            }
             scratch[sCount] = cur;
             ++sCount;
             continue;
         }
         if (cur.startOffset < req.startOffset) {
+            if (sCount >= kScratchCap) {
+                return LockStatus::TableFull;
+            }
             scratch[sCount]           = cur;
             scratch[sCount].endOffset = req.startOffset;
             ++sCount;
         }
         if (cur.endOffset > req.endOffset) {
+            if (sCount >= kScratchCap) {
+                return LockStatus::TableFull;
+            }
             scratch[sCount]             = cur;
             scratch[sCount].startOffset = req.endOffset;
             ++sCount;
         }
     }
     if (req.kind != LockKind::Unlock) {
+        if (sCount >= kScratchCap) {
+            return LockStatus::TableFull;
+        }
         scratch[sCount]        = req;
         scratch[sCount].active = true;
         ++sCount;

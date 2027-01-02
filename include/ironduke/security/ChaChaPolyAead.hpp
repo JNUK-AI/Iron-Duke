@@ -261,10 +261,10 @@ constexpr void poly1305ProcessBlock(
         keyW[2] |= static_cast<uint64_t>(oneTimeKey[16U + i]) << sh;
         keyW[3] |= static_cast<uint64_t>(oneTimeKey[24U + i]) << sh;
     }
-    const uint64_t rLo  = keyW[0] & 0x0FFFFFFC0FFFFFFFULL;
-    const uint64_t rHi  = keyW[1] & 0x0FFFFFFC0FFFFFFCULL;
-    const uint64_t r[5] = { rLo & kPolyLimbMask, (rLo >> 26U) & kPolyLimbMask,
-        ((rLo >> 52U) | (rHi << 12U)) & kPolyLimbMask, (rHi >> 14U) & kPolyLimbMask, rHi >> 40U };
+    const uint64_t rLo = keyW[0] & 0x0FFFFFFC0FFFFFFFULL;
+    const uint64_t rHi = keyW[1] & 0x0FFFFFFC0FFFFFFCULL;
+    uint64_t r[5] { rLo & kPolyLimbMask, (rLo >> 26U) & kPolyLimbMask, ((rLo >> 52U) | (rHi << 12U)) & kPolyLimbMask,
+        (rHi >> 14U) & kPolyLimbMask, rHi >> 40U };
     uint64_t acc[5] { };
     const uint8_t* segPtr[2] = { aad, ciphertext };
     const size_t segLen[2]   = { (aad == nullptr) ? 0U : aadLen, (ciphertext == nullptr) ? 0U : ctLen };
@@ -331,7 +331,11 @@ constexpr void poly1305ProcessBlock(
         }
         for (size_t i = 0U; i < 5U; ++i) {
             volatile uint64_t* aSlot = &acc[i];
+            volatile uint64_t* rSlot = &r[i];
+            volatile uint64_t* gSlot = &g[i];
             *aSlot                   = 0ULL;
+            *rSlot                   = 0ULL;
+            *gSlot                   = 0ULL;
         }
     }
     return tag;
@@ -366,16 +370,16 @@ constexpr void poly1305ProcessBlock(
         otk[i] = otkStream[i];
     }
     volatileZero(otkStream, sizeof(otkStream));
+    uint8_t stream[kChaChaBlockBytes] { };
     for (uint32_t blk = 0U; blk < kAeadBlocksPerBlock; ++blk) {
-        uint8_t stream[kChaChaBlockBytes] { };
         chacha20Block(key, blk + 1U, nonce, stream);
         const size_t base = static_cast<size_t>(blk) * kChaChaBlockBytes;
         for (size_t i = 0U; i < kChaChaBlockBytes; ++i) {
             const uint32_t x = static_cast<uint32_t>(plainBlock.bytes[base + i]) ^ static_cast<uint32_t>(stream[i]);
             outCipherBlock.bytes[base + i] = static_cast<uint8_t>(x);
         }
-        volatileZero(stream, sizeof(stream));
     }
+    volatileZero(stream, sizeof(stream));
     outTag = poly1305Mac(
         otk, aadWire, kBlockIdentityWireBytes, outCipherBlock.bytes, static_cast<size_t>(disk::kBlockBytes));
     volatileZero(otk, sizeof(otk));
@@ -419,16 +423,16 @@ constexpr void poly1305ProcessBlock(
         volatileZero(outPlainBlock.bytes, sizeof(outPlainBlock.bytes));
         return false;
     }
+    uint8_t stream[kChaChaBlockBytes] { };
     for (uint32_t blk = 0U; blk < kAeadBlocksPerBlock; ++blk) {
-        uint8_t stream[kChaChaBlockBytes] { };
         chacha20Block(key, blk + 1U, nonce, stream);
         const size_t base = static_cast<size_t>(blk) * kChaChaBlockBytes;
         for (size_t i = 0U; i < kChaChaBlockBytes; ++i) {
             const uint32_t x = static_cast<uint32_t>(cipherBlock.bytes[base + i]) ^ static_cast<uint32_t>(stream[i]);
             outPlainBlock.bytes[base + i] = static_cast<uint8_t>(x);
         }
-        volatileZero(stream, sizeof(stream));
     }
+    volatileZero(stream, sizeof(stream));
     return true;
 }
 

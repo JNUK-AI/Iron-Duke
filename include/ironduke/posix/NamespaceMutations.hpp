@@ -129,7 +129,7 @@ struct MutableNamespace {
     if (ns.inodes[pSlot].inode.kind != PosixNodeKind::Directory) {
         return MutationStatus::NotDirectory;
     }
-    if (ns.inodes[pSlot].orphanPending) {
+    if (ns.inodes[pSlot].orphanPending || (ns.nextInodeNumber == UINT64_MAX)) {
         return MutationStatus::NotFound;
     }
     size_t freeSlot = kMaxMutableNodes;
@@ -188,11 +188,14 @@ struct MutableNamespace {
     if (ns.inodes[pSlot].inode.kind != PosixNodeKind::Directory) {
         return MutationStatus::NotDirectory;
     }
-    if (ns.inodes[pSlot].orphanPending) {
+    if (ns.inodes[pSlot].orphanPending || (ns.nextInodeNumber == UINT64_MAX)) {
         return MutationStatus::NotFound;
     }
     if (ns.inodes[tSlot].inode.kind == PosixNodeKind::Directory) {
         return MutationStatus::InvalidArgs;
+    }
+    if (ns.inodes[tSlot].inode.linkCount == UINT64_MAX) {
+        return MutationStatus::TableFull;
     }
     const DirStatus drc = insertDirEntry(ns.dirs[pSlot], name, nameLen, target, ns.inodes[tSlot].inode.kind);
     if (drc == DirStatus::AlreadyExists) {
@@ -297,7 +300,7 @@ struct MutableNamespace {
         || (ns.inodes[dSlot].inode.kind != PosixNodeKind::Directory)) {
         return MutationStatus::NotDirectory;
     }
-    if (ns.inodes[dSlot].orphanPending) {
+    if (ns.inodes[sSlot].orphanPending || ns.inodes[dSlot].orphanPending) {
         return MutationStatus::NotFound;
     }
     DirEntry moved { };
@@ -593,12 +596,31 @@ struct MutableNamespace {
         finaliseBatch(batchD, origDCtx);
     }
     if (dShadow) {
+        if (hasDst) {
+            clearMirroredDirEntry(ns.dirs[dSlot], dstName, dLen, hashEntryName(dstName, dLen));
+        }
         ns.dirs[dSlot].btreeRoot = stagedDRoot;
         ns.dirs[dSlot].count     = stagedDCount;
+        for (size_t i = 0U; i < kMaxDirectoryEntries; ++i) {
+            if (!ns.dirs[dSlot].entries[i].active) {
+                ns.dirs[dSlot].entries[i].nameHash    = hashEntryName(dstName, dLen);
+                ns.dirs[dSlot].entries[i].targetInode = moved.targetInode;
+                ns.dirs[dSlot].entries[i].kind        = moved.kind;
+                ns.dirs[dSlot].entries[i].nameLength  = static_cast<uint8_t>(dLen);
+                ns.dirs[dSlot].entries[i].active      = true;
+                for (size_t c = 0U; c < kMaxNameBytes + 1U; ++c) {
+                    ns.dirs[dSlot].entries[i].name[c] = (c < dLen) ? dstName[c] : '\0';
+                }
+                break;
+            }
+        }
     }
-    if (sShadow && !sameDir) {
-        ns.dirs[sSlot].btreeRoot = stagedSRoot;
-        ns.dirs[sSlot].count     = stagedSCount;
+    if (sShadow) {
+        clearMirroredDirEntry(ns.dirs[sSlot], srcName, sLen, hashEntryName(srcName, sLen));
+        if (!sameDir) {
+            ns.dirs[sSlot].btreeRoot = stagedSRoot;
+            ns.dirs[sSlot].count     = stagedSCount;
+        }
     }
     if (hasDst && (cSlot != kMaxMutableNodes)) {
         if (collide.kind == PosixNodeKind::Directory) {
@@ -620,7 +642,7 @@ struct MutableNamespace {
     }
     if ((moved.kind == PosixNodeKind::Directory) && !sameDir) {
         ns.inodes[sSlot].inode.linkCount -= (ns.inodes[sSlot].inode.linkCount > 0ULL) ? 1ULL : 0ULL;
-        ns.inodes[dSlot].inode.linkCount += 1ULL;
+        ns.inodes[dSlot].inode.linkCount += (ns.inodes[dSlot].inode.linkCount < UINT64_MAX) ? 1ULL : 0ULL;
     }
     return MutationStatus::Ok;
 }

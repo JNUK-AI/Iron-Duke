@@ -11,7 +11,7 @@
 | Covered Regions | `R1` |
 | Module | `disk` (`include/ironduke/disk/`) |
 | Prerequisite Phases | None |
-| Assigned Leaf Requirements | `REQ-ID-001-01`, `REQ-ID-001-02`, `REQ-ID-001-03`, `REQ-ID-001-04`, `REQ-ID-001-05`, `REQ-ID-001-06`, `REQ-ID-001-07` |
+| Assigned Leaf Requirements | `REQ-ID-001-01`, `REQ-ID-001-02`, `REQ-ID-001-03`, `REQ-ID-001-04`, `REQ-ID-001-05`, `REQ-ID-001-06`, `REQ-ID-001-07`, `REQ-ID-001-08` |
 | Status | `COMPLETED` |
 
 ## Objective
@@ -36,6 +36,7 @@ This phase establishes the `MIT`-licensed repository foundation, `SysML` v2 base
 | `REQ-ID-001-05` | `REQ-ID-001` | `R1` | The superblock ring shall reserve blocks 0 to 15 and place primary slots at blocks 16 and 17 plus two trailing mirror slots. | `include/ironduke/disk/SuperblockRing.hpp` | `unit`, `resilience`, `coverage`, `Z3`, `TLA+` |
 | `REQ-ID-001-06` | `REQ-ID-001` | `R1` | The checkpoint committer shall flush written shadow blocks before writing the next superblock slot and execute a second flush barrier before commit completion. | `include/ironduke/disk/CheckpointCommitter.hpp` | `unit`, `integration`, `resilience`, `coverage`, `TLA+` |
 | `REQ-ID-001-07` | `REQ-ID-001` | `R1` | The mount recovery selector shall mount the valid superblock slot bearing the highest 64-bit generation and fail closed when zero valid slots exist. | `include/ironduke/disk/MountRecovery.hpp` | `unit`, `resilience`, `system`, `coverage`, `Z3`, `TLA+` |
+| `REQ-ID-001-08` | `REQ-ID-001` | `R1` | The checked arithmetic module shall validate unsigned additions, multiplications, ranges, alignments, ceiling divisions, and inclusive spans without wraparound. | `include/ironduke/disk/CheckedArithmetic.hpp` | `unit`, `fuzz`, `coverage`, `Z3`, `ESBMC` |
 
 ## Model-First and `SysML` v2 Deliverables
 

@@ -183,6 +183,11 @@ int main()
     size_t pLen   = 0U;
     extractNextComponent("/a", 2U, pPos, pStart, pLen);
     assert(pLen == 1U);
+    const ironduke::posix::SubvolumePortalTable emptyPortals { };
+    ironduke::cow::SubvolumeId portalSub { };
+    InodeId portalRoot { };
+    assert(ironduke::posix::traversePortal(emptyPortals, 1ULL, InodeId { 1ULL }, portalSub, portalRoot)
+        == ironduke::posix::PortalStatus::NotFound);
 
     // 10. Stage R5 checked arithmetic rejects UINT64_MAX write and truncate without mutation.
     const uint8_t b1[1] = { fill };

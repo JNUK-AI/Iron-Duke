@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2027-002",
+  "project": "ironduke",
+  "observed_revision": "fd789d952d31b4af93880f256218680586555100",
+  "vanguard_revision": "a53b90a492dad645845c2e54808e5e7865aa6feb",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "AuthorityGate authenticates capability badges before subtree checks, matches subvolume identifiers, and fails closed on missing or cyclic parent chains.",
+  "actual_behaviour": "isDirectoryAncestor returns true immediately when ancestor == candidate even if missing or orphanPending and returns true when the 64-step parent walk exhausts on a cycle; authoriseOperation checks subtree confinement before badge MAC authentication and skips subvolume matching.",
+  "reproduction": "Call verifyBadgeSubtreeConfinement with a cyclic parent chain or non-existent matching inode (returns true), or call authoriseOperation with an invalid badge outside subtree (returns ScopeMismatch instead of AuthenticationFailed).",
+  "severity": "critical",
+  "violated_obligation": "REQ-ID-005-03",
+  "primary_cause": "ESC-PROOF",
+  "secondary_causes": [
+    "ESC-TEST"
+  ],
+  "exposure_class": "pre_release",
+  "previous_state": "validated",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase007Access.cpp",
+  "evidence_refs": [
+    "include/ironduke/access/AuthorityGate.hpp",
+    "include/ironduke/access/CapabilityBadge.hpp",
+    "verification/smt/REQ-ID-005-07.py"
+  ],
+  "prevention_proposal": "Fail closed in isDirectoryAncestor on missing/orphan inodes and cycle exhaustion, authenticate badges before subtree checks, enforce subvolume ID matching, and add REQ-ID-005-07 proof, test, and mutant.",
+  "closure_evidence": {
+    "remediation_summary": "Updated AuthorityGate and CapabilityBadge to authenticate badge MACs before subtree confinement checks, validate subvolume matching, and fail closed on missing/orphan inodes and parent-chain cycles; added REQ-ID-005-07 Z3 SMT proof.",
+    "prevention_gate": "AuthorityGateFailClosedCycleOrderAndBounds and strict mutant authority_fail_open_on_cycle in resilience_audit_mutation pass.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
+}

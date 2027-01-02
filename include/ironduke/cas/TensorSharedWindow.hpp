@@ -178,8 +178,8 @@ struct TensorWindowMapper {
     }
     acc = security::computeBlockMerkleDigest(blocks[0], { subvolumeId, startBlock, generation });
     for (size_t i = 1U; i < blockCount; ++i) {
-        const security::Digest256 cur
-            = security::computeBlockMerkleDigest(blocks[i], { subvolumeId, startBlock + i, generation });
+        const security::Digest256 cur = security::computeBlockMerkleDigest(
+            blocks[i], { subvolumeId, (startBlock <= (UINT64_MAX - i)) ? (startBlock + i) : UINT64_MAX, generation });
         uint8_t pair[security::kBlake3DigestBytes * 2U] { };
         for (size_t b = 0U; b < security::kBlake3DigestBytes; ++b) {
             pair[b]                                = acc.bytes[b];
@@ -188,6 +188,17 @@ struct TensorWindowMapper {
         acc = security::hashBytes(pair, sizeof(pair));
     }
     return acc;
+}
+
+/// @brief Verify `4096 B` file alignment and volume block bounds for a tensor window extent.
+/// @satisfies REQ-ID-006-05
+/// @param req Candidate shared tensor export request.
+/// @return True when file offset and physical extent stay aligned inside volume limits.
+[[nodiscard]] constexpr bool isAlignedWindowExtent(const TensorExportRequest& req) noexcept
+{
+    const uint64_t alignMask = static_cast<uint64_t>(kTensorAlignBytes - 1U);
+    return ((req.alignedFileOffset & alignMask) == 0ULL) && (req.extent.startBlock >= cow::kFirstAllocatableBlock)
+        && (req.extent.startBlock <= (disk::kMaxVolumeBlocks - req.extent.blockCount));
 }
 
 /// @brief Validate identifiers, protection flags, `4 MB` limit, and `4096 B` alignment of an export request.
@@ -206,8 +217,7 @@ struct TensorWindowMapper {
         || (req.extent.blockCount > static_cast<uint64_t>(kMaxWindowPages))) {
         return WindowStatus::SizeExceeded;
     }
-    const uint64_t alignMask = static_cast<uint64_t>(kTensorAlignBytes - 1U);
-    if (((req.alignedFileOffset & alignMask) != 0ULL) || (req.extent.startBlock < cow::kFirstAllocatableBlock)) {
+    if (!isAlignedWindowExtent(req)) {
         return WindowStatus::UnalignedExtent;
     }
     uint64_t expectedPages = 0ULL;
@@ -278,6 +288,9 @@ struct TensorWindowMapper {
     }
     if (pinExtent(pinTable, req.subvolumeId, req.extent) != PinStatus::Ok) {
         return WindowStatus::PinFailed;
+    }
+    if (mapper.nextWindowId == UINT64_MAX) {
+        return WindowStatus::TableFull;
     }
     const size_t pages        = static_cast<size_t>(req.extent.blockCount);
     const uint64_t assignedId = mapper.nextWindowId++;

@@ -112,6 +112,9 @@ struct ServerLifecycle {
     if (lifecycle.state != ServerState::Mounted) {
         return LifecycleStatus::InvalidState;
     }
+    if (lifecycle.mountedGeneration == UINT64_MAX) {
+        return LifecycleStatus::CheckpointFailed;
+    }
     if (!adapter.isInitialised()) {
         return LifecycleStatus::DeviceError;
     }
@@ -148,6 +151,9 @@ struct ServerLifecycle {
 [[nodiscard]] inline LifecycleStatus shutdownCleanly(
     ServerLifecycle& lifecycle, BlkIpcAdapter& adapter, uint64_t finalRoot) noexcept
 {
+    if (lifecycle.state != ServerState::Mounted) {
+        return LifecycleStatus::InvalidState;
+    }
     const LifecycleStatus crc = commitLiveCheckpoint(lifecycle, adapter, finalRoot, nullptr, 0U);
     if (crc != LifecycleStatus::Ok) {
         lifecycle.state = ServerState::Faulted;

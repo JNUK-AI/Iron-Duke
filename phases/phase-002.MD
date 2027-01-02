@@ -11,7 +11,7 @@
 | Covered Regions | `R2` |
 | Module | `security` (`include/ironduke/security/`) |
 | Prerequisite Phases | `001` |
-| Assigned Leaf Requirements | `REQ-ID-002-01`, `REQ-ID-002-02`, `REQ-ID-002-03`, `REQ-ID-002-04`, `REQ-ID-002-05`, `REQ-ID-002-06`, `REQ-ID-002-07` |
+| Assigned Leaf Requirements | `REQ-ID-002-01`, `REQ-ID-002-02`, `REQ-ID-002-03`, `REQ-ID-002-04`, `REQ-ID-002-05`, `REQ-ID-002-06`, `REQ-ID-002-07`, `REQ-ID-002-08` |
 | Status | `COMPLETED` |
 
 ## Objective
@@ -35,6 +35,7 @@ This phase builds the freestanding cryptographic and self-healing module `irondu
 | `REQ-ID-002-05` | `REQ-ID-002` | `R2` | The volatile zeroiser shall overwrite key material and plaintext scratch buffers with zero bytes before releasing memory. | `include/ironduke/security/VolatileZeroiser.hpp` | `unit`, `security`, `coverage`, `ESBMC` |
 | `REQ-ID-002-06` | `REQ-ID-002` | `R2` | The Reed-Solomon codec shall encode and reconstruct one to three GF(256) parity shards across data stripes of 4096 B blocks. | `include/ironduke/security/ReedSolomonParity.hpp` | `unit`, `resilience`, `fuzz`, `performance`, `coverage`, `Z3`, `ESBMC` |
 | `REQ-ID-002-07` | `REQ-ID-002` | `R2` | The online scrubber shall verify bounded block batches, rewrite healed blocks safely, and isolate unrecoverable corruption with fail-closed error records. | `include/ironduke/security/OnlineScrubber.hpp` | `unit`, `resilience`, `integration`, `system`, `coverage`, `TLA+` |
+| `REQ-ID-002-08` | `REQ-ID-002` | `R2` | The online scrubber shall reject physical block addresses inside boot pad or superblock ring regions before writing repaired shards. | `include/ironduke/security/OnlineScrubber.hpp` | `unit`, `security`, `resilience`, `coverage`, `Z3` |
 
 ## Model-First and `SysML` v2 Deliverables
 

@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-ID-2027-006",
+  "project": "ironduke",
+  "observed_revision": "fd789d952d31b4af93880f256218680586555100",
+  "vanguard_revision": "a53b90a492dad645845c2e54808e5e7865aa6feb",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Shadow B+tree, POSIX rename, CAS release, snapshot, rollback, send/receive, TAR import, and server lifecycle operations maintain atomic rollback, zero leaks, and mirror consistency.",
+  "actual_behaviour": "ShadowBTree leaked blocks on encode/retire errors; shadow renameEntry left stale ns.dirs[].entries[]; CasDeduplicator released extents before removeDigest; receiveSnapshotStream double-reclaimed extents on abort leaving Deleting zombie slots; VolumeFormatter leaked TAR extents; ServerLifecycle::shutdownCleanly corrupted Stopped to Faulted.",
+  "reproduction": "Trigger retireOld failure in ShadowBTree::insertShadow, shadow renameEntry inspecting raw ns.dirs[].entries[], aborted receiveSnapshotStream inspecting dstMgr slots, or shutdownCleanly on a Stopped server.",
+  "severity": "high",
+  "violated_obligation": "REQ-ID-007-07",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-MODEL"
+  ],
+  "exposure_class": "pre_release",
+  "previous_state": "validated",
+  "state": "closed",
+  "disposition": "fixed",
+  "owner": "ironduke-maintainers",
+  "verification_link": "tests/host/TestPhase009Workspace.cpp",
+  "evidence_refs": [
+    "include/ironduke/cow/ShadowBTree.hpp",
+    "include/ironduke/posix/NamespaceMutations.hpp",
+    "include/ironduke/cas/CasDeduplicator.hpp",
+    "include/ironduke/workspace/SnapshotSendReceive.hpp",
+    "include/ironduke/cli/VolumeFormatter.hpp",
+    "include/ironduke/ipc/ServerLifecycle.hpp"
+  ],
+  "prevention_proposal": "Track new root blocks before retirement, synchronise raw mirror slots in shadow rename, remove index entries before extent release, eliminate send/receive double-reclaim, reclaim failed TAR allocations, and preserve Stopped state.",
+  "closure_evidence": {
+    "remediation_summary": "Fixed ShadowBTree root tracking and error rollback, synchronised raw directory mirrors in shadow renameEntry, ordered removeDigest before releaseExtent in CasDeduplicator, removed double-reclaim in receiveSnapshotStream, reclaimed failed TAR allocations in VolumeFormatter, and preserved Stopped state in ServerLifecycle::shutdownCleanly.",
+    "prevention_gate": "SubvolumeRollback, SnapshotSendReceive, and ServerLifecycle regression tests pass with gcov >= 80% per file and all 18/18 strict mutants killed.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  }
+}

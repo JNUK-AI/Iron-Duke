@@ -252,6 +252,7 @@ constexpr void extractNextComponent(
 
 /// @brief Resolve a path inside `chroot` confinement with a `40`-hop symlink limit.
 /// @satisfies REQ-ID-004-05
+/// @satisfies REQ-ID-004-11
 /// @param view Namespace snapshot defining `chroot` root, directories, and symlinks.
 /// @param rawPath Input path bytes to resolve.
 /// @param rawLen Byte length of `rawPath`.
@@ -273,7 +274,7 @@ constexpr void extractNextComponent(
             return PathStatus::InvalidPath;
         }
     }
-    const bool trailingSlashRequired = (rawPath[rawLen - 1U] == '/');
+    bool trailingSlashRequired = (rawPath[rawLen - 1U] == '/');
     char work[kMaxPathBytes] { };
     for (size_t i = 0U; i < rawLen; ++i) {
         work[i] = rawPath[i];
@@ -285,6 +286,7 @@ constexpr void extractNextComponent(
     uint32_t hops      = 0U;
     size_t pos         = 0U;
     InodeId parentStack[64] { };
+    uint64_t subvolStack[64] { };
     char nameStack[64][kMaxNameBytes + 1U] { };
     size_t nameLens[64] { };
     size_t depth = 0U;
@@ -310,9 +312,11 @@ constexpr void extractNextComponent(
             }
             if (depth > 0U) {
                 --depth;
-                curInode = parentStack[depth];
+                curInode  = parentStack[depth];
+                curSubvol = subvolStack[depth];
             } else {
-                curInode = view.chrootInode;
+                curInode  = view.chrootInode;
+                curSubvol = view.rootSubvolumeId;
             }
             continue;
         }
@@ -346,7 +350,10 @@ constexpr void extractNextComponent(
                 work[i] = nextWork[i];
             }
             workLen = nextLen;
-            pos     = 0U;
+            if ((workLen > 0U) && (work[workLen - 1U] == '/')) {
+                trailingSlashRequired = true;
+            }
+            pos = 0U;
             if (sym.target[0] == '/') {
                 curInode  = view.chrootInode;
                 curSubvol = view.rootSubvolumeId;
@@ -358,6 +365,7 @@ constexpr void extractNextComponent(
             return PathStatus::PathTooLong;
         }
         parentStack[depth] = curInode;
+        subvolStack[depth] = curSubvol;
         nameLens[depth]    = compLen;
         for (size_t c = 0U; c < compLen; ++c) {
             nameStack[depth][c] = work[compStart + c];
@@ -367,7 +375,11 @@ constexpr void extractNextComponent(
         if ((portals != nullptr) && isPortalAttachment(*portals, curSubvol, curInode)) {
             cow::SubvolumeId targetSub { };
             InodeId targetRoot { };
-            if (traversePortal(*portals, curSubvol, curInode, targetSub, targetRoot) == PortalStatus::Ok) {
+            const PortalStatus pRc = traversePortal(*portals, curSubvol, curInode, targetSub, targetRoot);
+            if (pRc == PortalStatus::PortalCycle) {
+                return PathStatus::SymlinkLoop;
+            }
+            if (pRc == PortalStatus::Ok) {
                 curSubvol = targetSub.value;
                 curInode  = targetRoot;
             }

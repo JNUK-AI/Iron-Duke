@@ -11,7 +11,7 @@
 | Covered Regions | `R9` |
 | Module | `cli` (`include/ironduke/cli/`) |
 | Prerequisite Phases | `011` |
-| Assigned Leaf Requirements | `REQ-ID-010-01`, `REQ-ID-010-02`, `REQ-ID-010-03`, `REQ-ID-010-04`, `REQ-ID-010-05` |
+| Assigned Leaf Requirements | `REQ-ID-010-01`, `REQ-ID-010-02`, `REQ-ID-010-03`, `REQ-ID-010-04`, `REQ-ID-010-05`, `REQ-ID-010-06`, `REQ-ID-010-07` |
 | Status | `COMPLETED` |
 
 ## Objective
@@ -33,6 +33,8 @@ This final phase delivers the unified operator tool `irondukectl` (`ironduke::cl
 | `REQ-ID-010-03` | `REQ-ID-010` | `R9` | The diagnostic formatter shall emit plain-text British English metric SI messages respecting NO_COLOR and --no-colour flags alongside deterministic JSON output. | `include/ironduke/cli/AccessibleDiagnostics.hpp` | `accessibility`, `usability`, `unit`, `coverage`, `Z3` |
 | `REQ-ID-010-04` | `REQ-ID-010` | `R9` | The exit classifier shall map success, usage, integrity, conflict, and storage fault outcomes deterministically onto exit codes 0 through 4. | `include/ironduke/cli/ExitCodeClassifier.hpp` | `usability`, `smoke`, `unit`, `coverage`, `Z3` |
 | `REQ-ID-010-05` | `REQ-ID-010` | `R9` | The conformance runner shall verify torn-write recovery, Reed-Solomon repair, tamper rejection, snapshot replication, and boot fallback within 64 MB RSS. | `include/ironduke/cli/FaultConformanceRunner.hpp` | `system`, `resilience`, `security`, `performance`, `integration`, `coverage` |
+| `REQ-ID-010-06` | `REQ-ID-010` | `R9` | The volume formatter shall parse TAR headers strictly, rejecting invalid octal sizes, absolute paths, and oversized inline payloads. | `include/ironduke/cli/VolumeFormatter.hpp` | `unit`, `integration`, `coverage`, `Z3` |
+| `REQ-ID-010-07` | `REQ-ID-010` | `R9` | The volume formatter shall persist TAR file payloads exceeding 256 B into allocated 4096 B device extents. | `include/ironduke/cli/VolumeFormatter.hpp` | `unit`, `integration`, `coverage`, `Z3` |
 
 ## Model-First and `SysML` v2 Deliverables
 

@@ -1,5 +1,5 @@
 package IronDukeArchitecture {
-    doc /* Acyclic module DAG and structural architecture for Iron Duke Phase 001 through Phase 009. */
+    doc /* Acyclic module DAG and structural architecture across all twelve Iron Duke subsystems. */
     private import ScalarValues::*;
 
     part def ModuleDagSpec {

@@ -129,7 +129,34 @@ struct StripeView {
 /// @param sliceBytes Number of bytes to accumulate.
 constexpr void accumulateScaledBlock(uint8_t* dst, const uint8_t* src, uint8_t factor, size_t sliceBytes) noexcept
 {
-    for (size_t i = 0U; i < sliceBytes; ++i) {
+    if (factor == 0U) {
+        return;
+    }
+    size_t i = 0U;
+    while ((i + 8U) <= sliceBytes) {
+        uint64_t x = 0ULL;
+        uint64_t d = 0ULL;
+        for (size_t b = 0U; b < 8U; ++b) {
+            x |= static_cast<uint64_t>(src[i + b]) << static_cast<unsigned int>(b * 8U);
+            d |= static_cast<uint64_t>(dst[i + b]) << static_cast<unsigned int>(b * 8U);
+        }
+        uint64_t prod = 0ULL;
+        uint64_t acc  = x;
+        uint8_t coeff = factor;
+        for (size_t bit = 0U; bit < 8U; ++bit) {
+            const uint64_t mask = static_cast<uint64_t>(coeff & 1U) * UINT64_MAX;
+            prod ^= acc & mask;
+            const uint64_t hi = (acc & 0x8080808080808080ULL) >> 7U;
+            acc               = ((acc & 0x7F7F7F7F7F7F7F7FULL) << 1U) ^ (hi * 0x1DULL);
+            coeff             = static_cast<uint8_t>(static_cast<uint32_t>(coeff) >> 1U);
+        }
+        d ^= prod;
+        for (size_t b = 0U; b < 8U; ++b) {
+            dst[i + b] = static_cast<uint8_t>((d >> static_cast<unsigned int>(b * 8U)) & 0xFFULL);
+        }
+        i += 8U;
+    }
+    for (; i < sliceBytes; ++i) {
         const uint32_t acc = static_cast<uint32_t>(dst[i]) ^ static_cast<uint32_t>(gfMul(factor, src[i]));
         dst[i]             = static_cast<uint8_t>(acc);
     }

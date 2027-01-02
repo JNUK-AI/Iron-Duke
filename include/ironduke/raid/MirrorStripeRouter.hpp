@@ -152,6 +152,9 @@ struct MemberFrameView {
 [[nodiscard]] constexpr RouteStatus writeMirrored(
     const ExtentRoute& route, const disk::BlockBuffer& sourceBlock, MemberFrameView& ioMembers) noexcept
 {
+    if ((route.replicaCount == 0U) || (route.replicaCount > kMaxPoolDevices)) {
+        return RouteStatus::InvalidProfile;
+    }
     uint8_t written = 0U;
     for (uint8_t r = 0U; r < route.replicaCount; ++r) {
         const uint8_t m = route.members[r];
@@ -180,6 +183,10 @@ struct MemberFrameView {
     MemberFrameView& ioMembers, disk::BlockBuffer& outVerifiedBlock, uint8_t& outHealedReplicas) noexcept
 {
     outHealedReplicas = 0U;
+    if ((route.replicaCount == 0U) || (route.replicaCount > kMaxPoolDevices)) {
+        security::volatileZero(outVerifiedBlock.bytes, sizeof(outVerifiedBlock.bytes));
+        return RouteStatus::InvalidProfile;
+    }
     bool replicaOk[kMaxPoolDevices] { };
     bool haveValid      = false;
     uint8_t onlineCount = 0U;
@@ -249,6 +256,9 @@ template <disk::BlockDevice Dev>
 [[nodiscard]] inline RouteStatus writeMirroredOnDevices(Dev* const (&devices)[kMaxPoolDevices],
     const bool (&online)[kMaxPoolDevices], const ExtentRoute& route, const disk::BlockBuffer& sourceBlock) noexcept
 {
+    if ((route.replicaCount == 0U) || (route.replicaCount > kMaxPoolDevices)) {
+        return RouteStatus::InvalidProfile;
+    }
     uint8_t written = 0U;
     for (uint8_t r = 0U; r < route.replicaCount; ++r) {
         const uint8_t m = route.members[r];
@@ -280,6 +290,10 @@ template <disk::BlockDevice Dev>
     const bool (&online)[kMaxPoolDevices], const ExtentRoute& route, const security::ParentPointer& parent,
     disk::BlockBuffer& outVerifiedBlock) noexcept
 {
+    if ((route.replicaCount == 0U) || (route.replicaCount > kMaxPoolDevices)) {
+        security::volatileZero(outVerifiedBlock.bytes, sizeof(outVerifiedBlock.bytes));
+        return RouteStatus::InvalidProfile;
+    }
     bool replicaOk[kMaxPoolDevices] { };
     bool haveValid      = false;
     uint8_t onlineCount = 0U;

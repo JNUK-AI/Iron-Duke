@@ -1,5 +1,5 @@
 package IronDukeRequirements {
-    doc /* Normative Phase 001 through Phase 009 requirements for Iron Duke storage, security, RAID, CoW, POSIX, boot, access, CAS, and workspace. */
+    doc /* Normative requirements across all twelve Iron Duke storage, security, RAID, CoW, POSIX, boot, access, CAS, workspace, metadata, IPC, and CLI modules. */
     private import VanguardNormative::*;
 
     requirement def <'REQ-ID-001'> AtomicDiskSubstrate {
@@ -519,6 +519,17 @@ package IronDukeRequirements {
         }
     }
 
+    requirement def <'REQ-ID-004-11'> PortalParentSubvolumeRestoration :> PosixNamespaceAndFiles {
+        doc /* Path resolution shall restore portal subvolume identifiers across parent directory walks and reject portal cycles. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 4: Path and Symlink Resolution";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
     requirement def <'REQ-ID-011'> BootablePartitionAndUefiLoader {
         doc /* The boot module shall discover Iron Duke GPT partitions, select verified boot environment subvolumes, load kernel artefacts, and pass rootfs descriptors. */
         @NormativeRef {
@@ -580,6 +591,17 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 11: Rootfs BootModule Handoff";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-011-06'> BootRaidZ1ShardIdentityVerification :> BootablePartitionAndUefiLoader {
+        doc /* Boot RAID-Z1 shard reads shall verify Merkle digests using stripe-derived block identities and positive generations. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 11: UEFI Block Adapter";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }
@@ -657,6 +679,17 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 5: Space Reservations";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-005-07'> FailClosedSubtreeConfinementOrder :> AccessControlLocksAndQuotas {
+        doc /* Subtree confinement shall authenticate capability badges first and reject ancestor cycles or subvolume mismatches. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 5: Dual Authority Gate";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }
@@ -811,6 +844,17 @@ package IronDukeRequirements {
             'standard' = "Iron Duke Standard";
             volume = "1";
             clause = "Clause 7: Authenticated Send and Receive Streams";
+            normType = "shall";
+            uri = "docs/ironduke-standard.md";
+        }
+    }
+
+    requirement def <'REQ-ID-007-08'> BranchEditVerificationKeyBinding :> SubvolumesSnapshotsAndAgentWorkspaces {
+        doc /* Agent branch edit staging shall verify caller badges against the stored branch verification key. */
+        @NormativeRef {
+            'standard' = "Iron Duke Standard";
+            volume = "1";
+            clause = "Clause 7: Agent Workspace Sandboxes";
             normType = "shall";
             uri = "docs/ironduke-standard.md";
         }

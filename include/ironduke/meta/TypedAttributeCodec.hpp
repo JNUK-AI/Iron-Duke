@@ -250,8 +250,26 @@ struct TypedAttribute {
     if (wireLen < (8U + static_cast<size_t>(nLen) + bodyLen)) {
         return AttrStatus::CorruptWire;
     }
+    for (size_t i = 0U; i < static_cast<size_t>(nLen); ++i) {
+        if (wire[8U + i] == 0U) {
+            return AttrStatus::CorruptWire;
+        }
+    }
+    if (!isSpilled && (kind == AttrKind::Utf8) && !isValidUtf8(wire + 8U + static_cast<size_t>(nLen), vLen)) {
+        return AttrStatus::InvalidUtf8;
+    }
+    if (!isSpilled && (kind == AttrKind::Float64)) {
+        uint64_t bits = 0ULL;
+        for (size_t b = 0U; b < 8U; ++b) {
+            bits = bits | (static_cast<uint64_t>(wire[8U + static_cast<size_t>(nLen) + b]) << (b * 8U));
+        }
+        const uint64_t expMask = 0x7FF0000000000000ULL;
+        if ((bits & expMask) == expMask) {
+            return AttrStatus::NonFiniteFloat;
+        }
+    }
     outAttr          = TypedAttribute { };
-    outAttr.kind     = static_cast<AttrKind>(kVal);
+    outAttr.kind     = kind;
     outAttr.spilled  = isSpilled;
     outAttr.nameLen  = nLen;
     outAttr.valueLen = vLen;
@@ -260,22 +278,6 @@ struct TypedAttribute {
     }
     for (size_t i = 0U; i < bodyLen; ++i) {
         outAttr.inlineValue[i] = wire[8U + static_cast<size_t>(nLen) + i];
-    }
-    if (!isSpilled && (outAttr.kind == AttrKind::Utf8) && !isValidUtf8(outAttr.inlineValue, vLen)) {
-        return AttrStatus::InvalidUtf8;
-    }
-    if (!isSpilled && (outAttr.kind == AttrKind::Float64)) {
-        if (vLen != 8U) {
-            return AttrStatus::CorruptWire;
-        }
-        uint64_t bits = 0ULL;
-        for (size_t b = 0U; b < 8U; ++b) {
-            bits = bits | (static_cast<uint64_t>(outAttr.inlineValue[b]) << (b * 8U));
-        }
-        const uint64_t expMask = 0x7FF0000000000000ULL;
-        if ((bits & expMask) == expMask) {
-            return AttrStatus::NonFiniteFloat;
-        }
     }
     return AttrStatus::Ok;
 }

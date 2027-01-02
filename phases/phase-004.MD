@@ -11,7 +11,7 @@
 | Covered Regions | `R3` |
 | Module | `cow` (`include/ironduke/cow/`) |
 | Prerequisite Phases | `001`, `002`, `003` |
-| Assigned Leaf Requirements | `REQ-ID-003-01`, `REQ-ID-003-02`, `REQ-ID-003-03`, `REQ-ID-003-04`, `REQ-ID-003-05`, `REQ-ID-003-06` |
+| Assigned Leaf Requirements | `REQ-ID-003-01`, `REQ-ID-003-02`, `REQ-ID-003-03`, `REQ-ID-003-04`, `REQ-ID-003-05`, `REQ-ID-003-06`, `REQ-ID-003-07`, `REQ-ID-003-08`, `REQ-ID-003-09`, `REQ-ID-003-10` |
 | Status | `COMPLETED` |
 
 ## Objective
@@ -34,6 +34,10 @@ This phase builds the shadow-paged Copy-on-Write (`CoW`) storage core `ironduke:
 | `REQ-ID-003-04` | `REQ-ID-003` | `R3` | The transaction batcher shall abort incomplete multi-block mutations and release staged shadow allocations with zero leaks on space exhaustion. | `include/ironduke/cow/TransactionBatch.hpp` | `unit`, `resilience`, `integration`, `coverage`, `Z3`, `TLA+` |
 | `REQ-ID-003-05` | `REQ-ID-003` | `R3` | The block cache shall retain at most 4 MB of cached 4096 B blocks and pin dirty shadow blocks until checkpoint flush. | `include/ironduke/cow/ArcBlockCache.hpp` | `unit`, `performance`, `resilience`, `coverage`, `Z3`, `ESBMC` |
 | `REQ-ID-003-06` | `REQ-ID-003` | `R3` | The subvolume root tree shall map each 64-bit subvolume identifier to its independent B+tree root pointer, generation, and read-only state. | `include/ironduke/cow/SubvolumeRootTree.hpp` | `unit`, `integration`, `coverage`, `Z3`, `ESBMC` |
+| `REQ-ID-003-07` | `REQ-ID-003` | `R3` | The extent allocator shall reclaim uncommitted single-reference extents through an owning rollback helper without leaking tracking slots. | `include/ironduke/cow/ExtentAllocator.hpp` | `unit`, `resilience`, `coverage`, `Z3` |
+| `REQ-ID-003-08` | `REQ-ID-003` | `R3` | The shadow B+tree shall reclaim aborted RAM slots and uncommitted shadow blocks when mutations fail or batches abort. | `include/ironduke/cow/ShadowBTree.hpp` | `unit`, `resilience`, `coverage`, `Z3`, `ESBMC` |
+| `REQ-ID-003-09` | `REQ-ID-003` | `R3` | The ARC block cache shall evict uncommitted dirty shadow blocks when their owning transaction batch aborts. | `include/ironduke/cow/ArcBlockCache.hpp` | `unit`, `resilience`, `coverage`, `Z3`, `ESBMC` |
+| `REQ-ID-003-10` | `REQ-ID-003` | `R3` | The subvolume root tree shall remove deleted snapshot roots from shadow B+tree storage without leaving stale entries. | `include/ironduke/cow/SubvolumeRootTree.hpp` | `unit`, `integration`, `coverage`, `Z3`, `ESBMC` |
 
 ## Model-First and `SysML` v2 Deliverables
 

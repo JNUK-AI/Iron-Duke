@@ -420,4 +420,24 @@ TEST(Phase012System, AuditExecuteCommandJsonEscapingAndTarExtents)
     EXPECT_EQ(renderJson(rec, jsonOut, jsonLen), true);
 }
 
+TEST(Phase012Security, ParseArgsRejectsPostErrorAndDuplicateSubcommandOverwrites)
+{
+    const char* badThenMkfs[] = { "irondukectl", "--bogus", "mkfs", "existing.img" };
+    const ParsedArgs p1       = parseArgs(4, badThenMkfs);
+    EXPECT_TRUE(p1.parseError);
+    EXPECT_EQ(p1.command, CliCommand::Unknown);
+
+    const char* twoCmds[] = { "irondukectl", "scrub", "mkfs", "existing.img" };
+    const ParsedArgs p2   = parseArgs(4, twoCmds);
+    EXPECT_TRUE(p2.parseError);
+    EXPECT_EQ(p2.command, CliCommand::Unknown);
+
+    DiagnosticRecord outOfRange { static_cast<IronDukeExitCode>(99U), 0ULL, 8U, "bad code" };
+    char jsonOut[kMaxDiagOutputBytes] { };
+    size_t jsonLen = 0U;
+    ASSERT_TRUE(renderJson(outOfRange, jsonOut, jsonLen));
+    EXPECT_NE(std::strstr(jsonOut, "\"code\":1"), nullptr);
+    EXPECT_NE(std::strstr(jsonOut, "\"label\":\"usage-error\""), nullptr);
+}
+
 } // namespace

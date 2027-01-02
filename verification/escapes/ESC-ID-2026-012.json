@@ -2,12 +2,12 @@
   "schema_version": 1,
   "escape_id": "ESC-ID-2026-012",
   "project": "ironduke",
-  "observed_revision": "35a5d4d3e2aac60f3de16e243723149d33efa624",
-  "vanguard_revision": "c5b245dcfed2835d2a05f7f7e288559cf1de5c73",
+  "observed_revision": "fd789d952d31b4af93880f256218680586555100",
+  "vanguard_revision": "a53b90a492dad645845c2e54808e5e7865aa6feb",
   "environment": "native-linux-x86_64",
-  "expected_behaviour": "UefiBlockAdapter::readRaidZ1StripeDataBlock reads rotated RAID-Z1 stripes written by RaidZParityEngine::writeFullStripe and verifies domain-separated Merkle digests.",
-  "actual_behaviour": "readRaidZ1StripeDataBlock hardcodes unrotated shard positions and checks raw hashBlock, returning UefiReadStatus::QuorumLost (5) on stripeIndex=1 even when all 3 drives are online and healthy.",
-  "reproduction": "Write a 2+1 RAID-Z1 stripe at stripeIndex=1 via raid::writeFullStripe and read shard 0 via boot::readRaidZ1StripeDataBlock (returns QuorumLost=5).",
+  "expected_behaviour": "UefiBlockAdapter::readRaidZ1StripeDataBlock reads rotated RAID-Z1 stripes written by RaidZParityEngine::writeFullStripe and verifies domain-separated Merkle digests using stripe-derived shard block identities and positive generations.",
+  "actual_behaviour": "Recurrence: UefiBlockAdapter::verifyRaidZ1TargetShard hashes BlockIdentity{req.subvolumeId, req.fsBlockIdx, req.generation} and accepts generation 0 instead of RaidZParityEngine's {req.subvolumeId, req.stripeIndex * dataShards + req.targetDataShard, req.generation}. TestPhase006Boot.cpp left req.subvolumeId == 0 and matching offsets, masking the mismatch.",
+  "reproduction": "Write a 2+1 RAID-Z1 stripe at stripeIndex=1 with non-zero subvolumeId via raid::writeFullStripe and read shard 0 with distinct fsBlockIdx via boot::readRaidZ1StripeDataBlock.",
   "severity": "high",
   "violated_obligation": "REQ-ID-011-02",
   "primary_cause": "ESC-TEST",
@@ -15,20 +15,41 @@
     "ESC-MODEL"
   ],
   "exposure_class": "pre_release",
+  "previous_state": "validated",
   "state": "closed",
   "disposition": "fixed",
+  "recurrence_detected": false,
   "owner": "ironduke-maintainers",
   "verification_link": "tests/host/TestPhase006Boot.cpp",
   "evidence_refs": [
     "include/ironduke/boot/UefiBlockAdapter.hpp",
-    "include/ironduke/raid/RaidZParityEngine.hpp"
+    "include/ironduke/raid/RaidZParityEngine.hpp",
+    "verification/smt/REQ-ID-011-06.py"
   ],
-  "prevention_proposal": "Align UefiBlockAdapter shard rotation and Merkle digest computation with RaidZParityEngine and add cross-module RAID-Z1 boot read tests.",
-  "previous_state": "validated",
-  "recurrence_detected": false,
-  "closure_evidence": {
+  "prevention_proposal": "Align verifyRaidZ1TargetShard with stripe-derived shard block identity, reject generation 0, add REQ-ID-011-06 SMT proof, add non-zero subvolumeId rotated RAID-Z1 test, and add strict source mutant.",
+  "prior_closure_evidence": {
     "remediation_summary": "Added stripeIndex, subvolumeId, and generation to RaidZ1ReadRequest in UefiBlockAdapter and aligned rotation and Merkle verification with RaidZParityEngine.",
     "prevention_gate": "AuditForgedRootSpoofedSubvolAndRotatedRaidZ1 in TestPhase006Boot.cpp passes.",
+    "verified_gates": [
+      "format",
+      "dag",
+      "doxygen",
+      "ste100",
+      "code-standards",
+      "coverage",
+      "sanitisers",
+      "test-matrix",
+      "sysml-verify",
+      "environment-check",
+      "escape-check",
+      "assurance-history",
+      "assurance-debt",
+      "incident-policy"
+    ]
+  },
+  "closure_evidence": {
+    "remediation_summary": "Updated UefiBlockAdapter::verifyRaidZ1TargetShard to compute shardBlockId = stripeIndex * 2 + targetDataShard and reject generation == 0; resolved recurrence and added REQ-ID-011-06 Z3 SMT proof with full UefiReadStatus domain coverage.",
+    "prevention_gate": "AuditForgedRootSpoofedSubvolAndRotatedRaidZ1 and strict mutant boot_raidz1_wrong_shard_block_id in resilience_audit_mutation pass.",
     "verified_gates": [
       "format",
       "dag",
